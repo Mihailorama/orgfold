@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
+from uuid import UUID
 
 import asyncpg
 import httpx2
@@ -289,6 +290,16 @@ class Retry(ApplicationError):
         super().__init__(message, type="CrmRetry")
 
 
+def _solidtime_id(value: object) -> str:
+    if isinstance(value, str):
+        try:
+            if str(UUID(value)) == value.lower():
+                return value.lower()
+        except ValueError:
+            pass
+    raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
+
+
 class CrmActivities:
     def __init__(
         self,
@@ -481,20 +492,29 @@ class CrmActivities:
 
     async def _solidtime_report(self, crm: Crm, e: CrmEvent) -> str:
         try:
-            doc = obj(json.loads(await self.files.get(e.solidtimeKey)))
+            decoded = json.loads(await self.files.get(e.solidtimeKey))
         except NotFound:
-            doc = {}
-        except json.JSONDecodeError:
-            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True) from None
-        stored_company = doc.get("companyId")
-        legacy_company = stored_company if isinstance(stored_company, str) else ""
-        company_id = (e.solidtimeCompanyId or legacy_company).lower()
-        if not doc or doc.get("delivered") is True:
-            if company_id and await crm.has_company_note(e.eventId, company_id):
+            if e.solidtimeCompanyId and await crm.has_company_note(
+                e.eventId, _solidtime_id(e.solidtimeCompanyId)
+            ):
                 return "note"
-            raise ApplicationError("The CRM snapshot expired before delivery", non_retryable=True)
-        if not company_id or legacy_company.lower() != company_id:
+            raise ApplicationError(
+                "The CRM snapshot expired before delivery", non_retryable=True
+            ) from None
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True) from None
+        if not isinstance(decoded, dict):
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
+        doc = obj(decoded)
+        stored_company = _solidtime_id(doc.get("companyId"))
+        company_id = _solidtime_id(e.solidtimeCompanyId) if e.solidtimeCompanyId else stored_company
+        if stored_company != company_id:
             raise ApplicationError("The CRM snapshot target changed", non_retryable=True)
+        client_id = _solidtime_id(doc["clientId"]) if "clientId" in doc else None
+        if doc.get("delivered") is True:
+            if await crm.has_company_note(e.eventId, company_id):
+                return "note"
+            raise ApplicationError("The delivered CRM note could not be found", non_retryable=True)
         title, body = doc.get("title"), doc.get("body")
         if not isinstance(title, str) or not isinstance(body, str):
             raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
@@ -502,11 +522,8 @@ class CrmActivities:
             raise ApplicationError("The mapped CRM company does not exist", non_retryable=True)
         await crm.note(e.eventId, title, body, None, company_id)
         # Keep only a marker so a concurrent request cannot recreate the snapshot after delivery.
-        client_id = doc.get("clientId")
-        marker = {
-            "clientId": client_id if isinstance(client_id, str) else None,
-            "companyId": company_id,
-            "delivered": True,
-        }
+        marker = {"companyId": company_id, "delivered": True}
+        if client_id is not None:
+            marker["clientId"] = client_id
         await self.files.put(e.solidtimeKey, json.dumps(marker).encode())
         return "note"

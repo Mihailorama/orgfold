@@ -84,10 +84,12 @@ class FakeTwenty:
     def __init__(self, sender: dict[str, Any] | None = None, verified: bool = True) -> None:
         self.rows: dict[str, list[dict[str, Any]]] = {k: [] for k in SINGULAR}
         self.writes: list[tuple[str, str, Any]] = []
+        self.requests: list[tuple[str, str]] = []
         self.sender, self.verified = sender or {}, verified
 
     def handle(self, req: httpx2.Request) -> httpx2.Response:
         path = req.url.path
+        self.requests.append((req.method, path))
         if path.startswith("/api/v1/accounts/"):  # Chatwoot
             meta = {"sender": self.sender, "hmac_verified": self.verified}
             return httpx2.Response(200, json={"id": 42, "meta": meta})
@@ -224,9 +226,7 @@ async def test_tawk_chat_writes_one_note_and_discards_transient_email(
     assert fake.count("POST", "notes") == 1
 
 
-async def test_solidtime_report_links_one_note_to_the_explicit_company(
-    pool: asyncpg.Pool,
-) -> None:
+async def test_solidtime_report_links_one_note_to_the_explicit_company() -> None:
     fake = FakeTwenty()
     company_id = str(uuid.uuid4())
     client_id = str(uuid.uuid4())
@@ -241,7 +241,7 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company(
             "body": "Total: 1 h\n\n- Launch: 1 h",
         }
     ).encode()
-    acts = fake.activities(pool, files)
+    acts = fake.activities(AsyncMock(spec=asyncpg.Pool), files)
     event = CrmEvent(
         "solidtime.report",
         "solidtime:fixture",
@@ -253,14 +253,27 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company(
         await acts.sync(event)
     files.get.side_effect = None
     payload = files.get.return_value
-    files.get.return_value = json.dumps({"companyId": company_id, "title": "Invalid"}).encode()
-    with pytest.raises(ApplicationError, match="snapshot is invalid"):
-        await acts.sync(event)
+    before = list(fake.requests)
+    for corrupt in (
+        b"[]",
+        b"{}",
+        b"\xff",
+        json.dumps({"companyId": company_id, "title": "Invalid"}).encode(),
+        json.dumps(
+            {"companyId": company_id, "clientId": 42, "title": "Invalid", "body": "Invalid"}
+        ).encode(),
+        json.dumps({"companyId": str(uuid.uuid4()), "delivered": True}).encode(),
+    ):
+        files.get.return_value = corrupt
+        with pytest.raises(ApplicationError) as error:
+            await acts.sync(event)
+        assert error.value.non_retryable
+        assert fake.requests == before
     assert fake.count("POST", "notes") == 0
     files.get.return_value = payload
     assert await acts.sync(event) == "note"
     marker = json.dumps(
-        {"clientId": client_id, "companyId": company_id, "delivered": True}
+        {"companyId": company_id, "delivered": True, "clientId": client_id}
     ).encode()
     files.get.return_value = marker
     assert await acts.sync(event) == "note"
