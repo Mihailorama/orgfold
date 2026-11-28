@@ -416,7 +416,10 @@ function PlanSection({ components }: { components: Component[] }) {
   const plans = useQuery({
     queryKey: ['admin', 'stack', 'plans'],
     queryFn: () => api<Plan[]>('/api/admin/stack/plans'),
-    refetchInterval: (q) => (q.state.data?.some((p) => p.status === 'drafting') ? 3000 : false),
+    refetchInterval: (q) =>
+      q.state.data?.some((p) => ['drafting', 'approved', 'applying'].includes(p.status))
+        ? 3000
+        : false,
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin', 'stack', 'plans'] });
   const make = useMutation({
