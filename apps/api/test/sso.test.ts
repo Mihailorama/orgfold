@@ -15,6 +15,8 @@ const staffGate = 'staff-agent-gate';
 const staffRedirect = 'http://workspace.localhost/oauth2/callback';
 const staffOrgId = randomUUID();
 const staffIds = [randomUUID(), randomUUID()] as const;
+const legacyUserId = randomUUID();
+const legacyToken = randomBytes(32).toString('hex');
 const projectTokens = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
 const sharedProjectId = randomUUID();
 const privateProjectId = randomUUID();
@@ -27,9 +29,14 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
   seats: {
     [staffIds[0]]: { name: 'first', membershipId: staffIds[0] },
     [staffIds[1]]: { name: 'second', membershipId: staffIds[1] },
+    [legacyUserId]: 'legacy',
   },
-  projectReads: Object.fromEntries(
-    projectTokens.map((value, index) => [
+  projectReads: Object.fromEntries([
+    [
+      createHash('sha256').update(legacyToken).digest('hex'),
+      { userId: legacyUserId, projectIds: [sharedProjectId] },
+    ],
+    ...projectTokens.map((value, index) => [
       createHash('sha256').update(value).digest('hex'),
       {
         userId: staffIds[index],
@@ -37,7 +44,7 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
         projectIds: [sharedProjectId, outsideProjectId, ...(index === 0 ? [privateProjectId] : [])],
       },
     ]),
-  ),
+  ]),
 });
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
@@ -220,6 +227,24 @@ describe('staff single sign-on', () => {
         .insert(projects)
         .values({ id: outsideProjectId, orgId: otherOrgId, name: 'Customer data' });
     });
+    await db.insert(user).values({
+      id: legacyUserId,
+      email: `legacy-${legacyUserId}@example.com`,
+      name: 'Legacy',
+      emailVerified: true,
+    });
+    await db.insert(orgMember).values({
+      id: randomUUID(),
+      userId: legacyUserId,
+      organizationId: staffOrgId,
+      role: 'member',
+      createdAt: new Date(),
+    });
+    const legacy = await app.inject({
+      url: `/api/staff-agents/projects/${sharedProjectId}`,
+      headers: { authorization: `Bearer ${legacyToken}` },
+    });
+    expect(legacy.statusCode).toBe(404);
     const start = (cookie: string) =>
       authorize(cookie, { client_id: staffGate, redirect_uri: staffRedirect });
     for (const [index, label] of ['first', 'second'].entries()) {

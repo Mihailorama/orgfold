@@ -52,15 +52,25 @@ export async function getJson(bucket: string, key: string): Promise<unknown> {
 }
 
 /** A JSON object in the uploads bucket, e.g. a tracker item for the worker (routes/hooks.ts). */
-export async function putJson(key: string, value: unknown) {
-  await s3.send(
-    new PutObjectCommand({
-      Bucket: env.S3_BUCKET,
-      Key: key,
-      Body: JSON.stringify(value),
-      ContentType: 'application/json',
-    }),
-  );
+export async function putJson(key: string, value: unknown, { once = false } = {}) {
+  try {
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: env.S3_BUCKET,
+        Key: key,
+        Body: JSON.stringify(value),
+        ContentType: 'application/json',
+        IfNoneMatch: once ? '*' : undefined,
+      }),
+    );
+  } catch (err) {
+    if (
+      !once ||
+      (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412
+    ) {
+      throw err;
+    }
+  }
 }
 
 const EXPIRES = 300;

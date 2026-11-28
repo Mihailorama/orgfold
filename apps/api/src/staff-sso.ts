@@ -23,7 +23,7 @@ const config = z.object({
       z.string().regex(/^[a-f0-9]{64}$/),
       z.object({
         userId: z.string().min(1),
-        membershipId: z.string().min(1),
+        membershipId: z.string().min(1).optional(),
         projectIds: z.array(z.uuid()).min(1),
       }),
     )
@@ -48,7 +48,14 @@ function readConfig() {
           typeof seat === 'string' ? [] : [[id, seat] as const],
         ),
       );
-      return { ...staff, seats };
+      const projectReads = Object.fromEntries(
+        Object.entries(staff.projectReads).flatMap(([key, grant]) =>
+          grant.membershipId
+            ? [[key, { ...grant, membershipId: grant.membershipId }] as const]
+            : [],
+        ),
+      );
+      return { orgId: staff.orgId, seats, projectReads };
     }
   } catch {}
   throw new Error('STAFF_AGENT_SEATS must specify an organization, unique seats and valid grants');

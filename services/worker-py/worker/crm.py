@@ -151,12 +151,16 @@ class Twenty:
         self, method: str, path: str, body: object = None, filter: str = ""
     ) -> dict[str, Any]:
         params = {"filter": filter, "limit": "20"} if filter else None
-        res = await self.http.request(
-            method, f"{self.base}{path}", headers=self.headers, json=body, params=params
-        )
+        try:
+            res = await self.http.request(
+                method, f"{self.base}{path}", headers=self.headers, json=body, params=params
+            )
+        except httpx2.RequestError:
+            raise ApplicationError("CRM request failed", type="CrmUpstream") from None
         if res.status_code == 400 and "duplicate entry" in res.text:
             raise Duplicate(path)
-        res.raise_for_status()
+        if not res.is_success:
+            raise ApplicationError(f"CRM returned HTTP {res.status_code}", type="CrmUpstream")
         return obj(obj(res.json()).get("data"))
 
     async def _list(self, plural: str, filter: str) -> list[dict[str, Any]]:
@@ -439,7 +443,10 @@ class CrmActivities:
             doc = json.loads(await self.files.get(e.supportKey))
         except NotFound:
             return "gone"
-        person = await crm.person(app_user_id="", email=doc["email"], name="")
+        email = doc.get("email")
+        if not email:
+            return "gone"
+        person = await crm.person(app_user_id="", email=email, name="")
         if person:
             await crm.note(
                 e.eventId,
@@ -448,5 +455,5 @@ class CrmActivities:
                 person.id,
                 person.company_id,
             )
-        await self.files.delete(e.supportKey)
+        await self.files.put(e.supportKey, b"{}")
         return "note" if person else "anonymous"

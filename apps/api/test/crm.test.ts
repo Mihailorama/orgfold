@@ -5,7 +5,7 @@ import { buildApp } from '../src/app.ts';
 import { auth } from '../src/auth.ts';
 import { pool } from '../src/db.ts';
 import { allowedOrigins, env } from '../src/env.ts';
-import { ensureBucket, getJson } from '../src/s3.ts';
+import { ensureBucket, getJson, putJson } from '../src/s3.ts';
 import { closeTemporal, crmWorkflowId, temporal } from '../src/temporal.ts';
 import { historyText } from './history.ts';
 import { signUp } from './sign-in.ts';
@@ -128,10 +128,12 @@ describe('booking webhook (Cal.diy / Cal.com) -> CRM', () => {
 
 describe('tawk.to visitor chat -> CRM', () => {
   it('checks signature and property, queues only new visitor chats and keeps text out of storage', async () => {
+    const now = new Date();
+    const beforeMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 1;
     const event = {
       event: 'chat:start',
       chatId: randomUUID(),
-      time: new Date().toISOString(),
+      time: new Date(beforeMidnight).toISOString(),
       property: { id: 'fixtureProperty' },
       visitor: { email: 'visitor@example.com', name: 'Private Visitor' },
       message: { sender: { type: 'visitor' }, text: 'Private chat message' },
@@ -153,7 +155,6 @@ describe('tawk.to visitor chat -> CRM', () => {
     ])
       expect((await send(value)).json()).toEqual({ action: 'ignored' });
     expect((await send(event)).json()).toEqual({ action: 'started' });
-    expect((await send(event, 'different-unsigned-id')).json()).toEqual({ action: 'duplicate' });
     const hash = createHash('sha256').update(`fixtureProperty:${event.chatId}`).digest('hex');
     const run = await started(`tawk:${hash}`);
     expect(run.type).toBe('CrmSyncWorkflow');
@@ -162,9 +163,13 @@ describe('tawk.to visitor chat -> CRM', () => {
     }
     const input = JSON.parse(run.input);
     expect(input.kind).toBe('tawk.chat');
+    expect(input.supportKey).toBe(`crm-support/${event.time.slice(0, 10)}/${hash}.json`);
     expect(await getJson(env.S3_BUCKET, input.supportKey)).toEqual({
       email: 'visitor@example.com',
     });
+    await putJson(input.supportKey, {}); // the worker's marker after the CRM note is durable
+    expect((await send(event, 'different-unsigned-id')).json()).toEqual({ action: 'duplicate' });
+    expect(await getJson(env.S3_BUCKET, input.supportKey)).toEqual({});
   });
 });
 

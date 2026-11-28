@@ -9,13 +9,14 @@ from collections.abc import AsyncIterator
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 import asyncpg
 import httpx2
 import pytest
 from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
-from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.worker import Worker
 
 from tests.conftest import new_org
@@ -213,12 +214,26 @@ async def test_tawk_chat_writes_one_note_and_discards_transient_email(
     e = CrmEvent("tawk.chat", "tawk:fixture", supportKey=key)
     assert await acts.sync(e) == "note"
     assert await acts.sync(e) == "gone"
+    assert await files.get(key) == b"{}"
     [person] = fake.rows["people"]
     assert not person.get("appUserId")
     [note] = fake.rows["notes"]
     assert note["appEventId"] == e.eventId
     assert email not in str(note)
     assert fake.count("POST", "notes") == 1
+
+
+async def test_crm_lookup_failure_has_no_email_or_query_in_report() -> None:
+    email = "private+visitor@example.com"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda request: httpx2.Response(401, request=request))
+    ) as http:
+        crm = Twenty("https://twenty.example.test", "fixture-key", http)
+        with pytest.raises(ApplicationError, match="CRM returned HTTP 401") as exc:
+            await crm.person(app_user_id="", email=email, name="")
+    assert email not in str(exc.value)
+    assert quote(email, safe="") not in str(exc.value)
+    assert exc.value.__cause__ is None
 
 
 async def test_unverified_signup_does_not_claim_a_person(pool: asyncpg.Pool, files: S3) -> None:

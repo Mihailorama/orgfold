@@ -101,7 +101,8 @@ export const crmHookRoutes: FastifyPluginAsyncZod = async (app) => {
         return reply.code(401).send({ error: 'unauthorized' });
       }
       const e = req.body;
-      const ageMs = Date.now() - Date.parse(e.time ?? '');
+      const eventTime = Date.parse(e.time ?? '');
+      const ageMs = Date.now() - eventTime;
       const email = z.email().safeParse(e.visitor?.email?.trim());
       if (
         e.event !== 'chat:start' ||
@@ -115,9 +116,10 @@ export const crmHookRoutes: FastifyPluginAsyncZod = async (app) => {
       )
         return { action: 'ignored' as const };
       const hash = createHash('sha256').update(`${e.property!.id}:${e.chatId}`).digest('hex');
-      const day = new Date().toISOString().slice(0, 10);
+      const day = new Date(eventTime).toISOString().slice(0, 10);
       const supportKey = `${SUPPORT_PREFIX}${day}/${hash}.json`;
-      await putJson(supportKey, { email: email.data });
+      // The worker replaces the address with a marker. A redelivery cannot put the email back.
+      await putJson(supportKey, { email: email.data }, { once: true });
       const started = await startCrmSync({
         kind: 'tawk.chat',
         eventId: `tawk:${hash}`,
