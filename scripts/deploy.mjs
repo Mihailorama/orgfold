@@ -134,7 +134,11 @@ mkdir -p ${q(dir)} && cd ${q(dir)}
 `;
 const locked = `${head}umask 077
 exec 9>.deploy.lock
-flock -n 9 || { echo "another operation is changing this installation" >&2; exit 5; }
+flock -n -E 5 9 || {
+  status=$?
+  if [ "$status" -eq 5 ]; then echo "another operation is changing this installation" >&2; fi
+  exit "$status"
+}
 `;
 // ORGFOLD-98: keep a private snapshot of the manifest and matching runtime configuration.
 // Preserve the live file and directory inodes for Compose bind mounts.
@@ -205,38 +209,70 @@ const loginFiles = `apply_logins() (
   value() { [ ! -f "$2" ] || sed -n "s/^$1=//p" "$2"; }
   image=$(value IMAGE_LLM_CLI secrets.env)
   [ -n "$image" ] || exit 0
-  location=$(value LLM_CLI_SECRETS_DIR secrets.env)
-  case "$location" in
-    '') location="$PWD/llm-cli-secrets";;
-    /*) ;;
-    *) location="$PWD/$location";;
-  esac
+  directory() {
+    path=$(value LLM_CLI_SECRETS_DIR "$1")
+    case "$path" in
+      '') printf '%s\\n' "$PWD/llm-cli-secrets";;
+      /*) printf '%s\\n' "$path";;
+      *) printf '%s\\n' "$PWD/$path";;
+    esac
+  }
+  digest() { printf '%s' "$1" | sha256sum | cut -d ' ' -f 1; }
+  previous_location=$(realpath -m "$(directory "$old")")
+  location=$(realpath -m "$(directory secrets.env)")
   if [ ! -d "$location" ]; then
     mkdir -p "$location"
-    docker run --rm --user 0 --entrypoint sh -v "$location:/s" "$image" -c 'chown node:node /s' </dev/null
+    if ! docker run --rm --user 0 --entrypoint sh -v "$location:/s" "$image" -c 'chown node:node /s' </dev/null; then
+      rmdir "$location"
+      exit 1
+    fi
   fi
+  receipt_dir=".installer-logins/$(digest "$location")"
+  mkdir -p "$receipt_dir"
+  present() {
+    if [ -x "$location" ]; then test -s "$location/$1"
+    else
+      docker run --rm --user 0 --entrypoint sh -v "$location:/s:ro" "$image" -c 'test -s "/s/$1"' sh "$1" </dev/null
+    fi
+  }
   for pair in LLM_CLI_CLAUDE_TOKEN:claude-1.token LLM_CLI_CODEX_AUTH:codex-1.auth.json; do
     key=\${pair%%:*}
     name=\${pair#*:}
     previous=$(value "$key" "$old")
     next=$(value "$key" secrets.env)
-    [ "$previous" != "$next" ] || continue
-    if [ -z "$next" ]; then
-      docker run --rm --user 0 --entrypoint sh -v "$location:/s" "$image" -c 'rm -f "/s/$1"' sh "$name" </dev/null
-    else
-      [ "$key" != LLM_CLI_CODEX_AUTH ] || printf '%s' "$next" | base64 -d >/dev/null
-      {
-        if [ "$key" = LLM_CLI_CODEX_AUTH ]; then printf '%s' "$next" | base64 -d
-        else printf '%s' "$next"; fi
-      } | docker run --rm -i --user 0 --entrypoint sh -v "$location:/s" "$image" -c '
-        set -eu
-        umask 077
-        tmp="/s/.$1.next"
-        cat > "$tmp"
-        chown node:node /s "$tmp"
-        mv "$tmp" "/s/$1"
-      ' sh "$name"
+    receipt="$receipt_dir/$name"
+    expected=$(digest "$next")
+    if [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$expected" ]; then continue; fi
+    if [ -z "$next" ] && [ ! -f "$receipt" ] &&
+      { [ "$previous_location" != "$location" ] || [ -z "$previous" ]; }; then
+      continue
     fi
+    if [ ! -f "$receipt" ] && [ "$previous_location" = "$location" ] &&
+      [ "$previous" = "$next" ] && present "$name"; then
+      # Adopt a credential installed before receipts existed, including a refreshed login.
+      :
+    else
+      # A failed first write must never be mistaken for an existing managed login on retry.
+      if [ ! -f "$receipt" ]; then printf 'pending\\n' > "$receipt"; fi
+      if [ -z "$next" ]; then
+        docker run --rm --user 0 --entrypoint sh -v "$location:/s" "$image" -c 'rm -f "/s/$1"' sh "$name" </dev/null
+      else
+        [ "$key" != LLM_CLI_CODEX_AUTH ] || printf '%s' "$next" | base64 -d >/dev/null
+        {
+          if [ "$key" = LLM_CLI_CODEX_AUTH ]; then printf '%s' "$next" | base64 -d
+          else printf '%s' "$next"; fi
+        } | docker run --rm -i --user 0 --entrypoint sh -v "$location:/s" "$image" -c '
+          set -eu
+          umask 077
+          tmp="/s/.$1.next"
+          cat > "$tmp"
+          chown node:node /s "$tmp"
+          mv "$tmp" "/s/$1"
+        ' sh "$name"
+      fi
+    fi
+    printf '%s\\n' "$expected" > "$receipt.next"
+    mv "$receipt.next" "$receipt"
   done
 )
 `;
@@ -396,6 +432,7 @@ console.log(`deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n$
 // Phase 1: stage the new files as *.next and pull the images. Nothing running changes, so a
 // failure here needs no rollback.
 const staged = `${locked}${snapshots}${loginFiles}
+trap 'exit 2' EXIT
 rm -f release.before.tar release.before.pending release.before-login.env
 if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi
 if [ -f secrets.env ]; then cp secrets.env release.before-login.env; fi
@@ -410,7 +447,8 @@ ${sites.map((p) => put(`sites.next/${p}.caddy`, releaseFile(`deploy/sites/${p}.c
 ${put('release.env.next', release)}
 (umask 077; ${put('secrets.env.next', secrets)})
 (umask 077; cat secrets.env.next release.env.next > .env.next)
-docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null || exit 2
+docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null
+trap - EXIT
 `;
 const backup = args.includes('--skip-backup')
   ? `printf '%s backup skipped (--skip-backup) %s\\n' "$(date -u +%FT%TZ)" ${q(version ?? 'pinned')} >> deploy.log\n`
@@ -428,12 +466,14 @@ fi
 // Serialize staging, backup and activation on the same target, including direct deploys.
 const code = run(
   `${staged}${backup}
+trap 'exit 2' EXIT
 if [ -f release.good.tar ]; then
   cp release.good.tar release.prev.tar.next
   mv release.prev.tar.next release.prev.tar
   tar -xOf release.prev.tar release.env > release.prev.env.next
   mv release.prev.env.next release.prev.env
 fi
+trap 'status=$?; if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then exit 1; fi' EXIT
 printf 'starting\\n' > release.pending
 for f in ${Object.keys(FILES).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
 rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" sites/; done; rmdir sites.next
@@ -471,7 +511,7 @@ if (code === 3) {
 }
 if (code !== 0) {
   die(
-    `deploy failed after the migration. Some services may run the new release.\n` +
+    `deploy failed during activation. Some services may run the new release.\n` +
       `Roll back: pnpm run deploy -- ${envName} --rollback`,
   );
 }

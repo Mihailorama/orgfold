@@ -20,7 +20,14 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   'compose run') test "$DEPLOY_TEST_MIGRATE" != fail;;
   'compose up') test "$DEPLOY_TEST_MIGRATE" != fail-start; cp release.env running.env;;
   'run --rm')
-    if [ "$3" = -i ]; then cat > managed-login; fi;;
+    write=$3
+    for arg do
+      case "$arg" in *:/s) location=$(printf '%s' "$arg" | sed 's|:/s$||');; esac
+    done
+    if [ "$write" = -i ]; then
+      if [ "$DEPLOY_TEST_MIGRATE" = fail-login ]; then exit 5; fi
+      cat > "$location/claude-1.token"
+    fi;;
 esac`,
   );
   executable('curl', 'echo "$*" >> "$DEPLOY_TEST_CURL"');
@@ -65,7 +72,14 @@ esac`,
   assert.match(contested.stderr, /another operation is changing this installation/);
   assert.doesNotMatch(contested.stderr, /Roll back/);
   assert.match(read('release.env'), /RELEASE_VERSION=v1/);
-  assert.equal(read('managed-login'), 'fixture-old.example.test');
+  const login = 'llm-cli-secrets/claude-1.token';
+  assert.equal(read(login), 'fixture-old.example.test');
+  mkdirSync(join(target, 'release.before.tar.next'));
+  const staging = deploy('new.example.test', 'b', ['--version', 'v2', '--skip-backup']);
+  assert.match(staging.stderr, /staging failed; the running release is unchanged/);
+  assert.doesNotMatch(staging.stderr, /Roll back/);
+  assert.equal(read('release.env'), read('running.env'));
+  rmSync(join(target, 'release.before.tar.next'), { recursive: true });
   const id = 'b8013176-c78b-4094-aa56-c30ac3d274ee';
   const failedStart = deploy(
     'new.example.test',
@@ -100,7 +114,7 @@ esac`,
   assert.doesNotMatch(read('.env'), /COMPOSE_PROFILES=crm/);
   assert.throws(() => read('sites/crm.caddy'), { code: 'ENOENT' });
   assert.throws(() => read('sites/candidate.ready'), { code: 'ENOENT' });
-  assert.equal(read('managed-login'), 'fixture-old.example.test');
+  assert.equal(read(login), 'fixture-old.example.test');
   assert.match(
     readFileSync(join(root, 'curl.log'), 'utf8').trim().split('\n').at(-1),
     /old\.example\.test/,
@@ -111,4 +125,21 @@ esac`,
   assert.match(failure.stderr, /migration failed/);
   assert.match(read('.env'), /APP_DOMAIN=old.example.test/);
   assert.match(read('release.env'), /RELEASE_VERSION=v1/);
+
+  rmSync(join(target, '.installer-logins'), { recursive: true });
+  const failedLogin = deploy(
+    'new.example.test',
+    'b',
+    ['--version', 'v2', '--skip-backup'],
+    'fail-login',
+  );
+  assert.equal(failedLogin.status, 1);
+  assert.match(failedLogin.stderr, /Roll back/);
+  assert.equal(read(login), 'fixture-old.example.test');
+  assert.match(read('secrets.env'), /LLM_CLI_CLAUDE_TOKEN=fixture-new.example.test/);
+  run('new.example.test', 'b', ['--version', 'v2', '--skip-backup']);
+  assert.equal(read(login), 'fixture-new.example.test');
+  writeFileSync(join(target, login), 'refreshed-in-console');
+  run('new.example.test', 'b', ['--version', 'v2', '--skip-backup']);
+  assert.equal(read(login), 'refreshed-in-console');
 });
