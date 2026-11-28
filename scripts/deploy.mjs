@@ -11,11 +11,15 @@
 // Secrets travel only on the stdin of `ssh ... sh -s`: never in argv, never printed.
 // Design and server layout: docs/deploy.md, ADR 0016.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { registryDigest } from './registry.mjs';
+import { randomUUID } from 'node:crypto';
+import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { latestRelease, registryDigest } from './registry.mjs';
 
 process.chdir(new URL('..', import.meta.url).pathname);
-const USAGE = 'usage: pnpm run deploy -- <env> (--version <tag> | --rollback | --status)';
+const USAGE =
+  'usage: pnpm run deploy -- <env> (--version <tag> [--source <commit>] | --rollback | --status)';
 const die = (msg) => {
   console.error(msg);
   process.exit(1);
@@ -24,12 +28,23 @@ const args = process.argv.slice(2).filter((a) => a !== '--');
 const [envName] = args;
 const at = args.indexOf('--version');
 const version = at > 0 ? args[at + 1] : undefined;
+const source = args.includes('--source') ? (args[args.indexOf('--source') + 1] ?? '') : undefined;
+const attempt = (flag) => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?? '') : undefined);
+const pending = attempt('--pending');
+const accept = attempt('--accept');
 const mode = args.includes('--rollback')
   ? 'rollback'
   : args.includes('--status')
     ? 'status'
-    : 'deploy';
+    : accept !== undefined
+      ? 'accept'
+      : 'deploy';
 if (!/^[a-z0-9][a-z0-9-]*$/.test(envName ?? '')) die(USAGE);
+if (source !== undefined && (mode !== 'deploy' || !/^[0-9a-f]{40}$/.test(source))) die(USAGE);
+for (const id of [accept, pending]) {
+  if (id !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) die(USAGE);
+}
+if (pending && mode !== 'deploy') die(USAGE);
 if (mode === 'deploy' && !version && !process.env.IMAGE_API) die(USAGE);
 
 // --- configuration: the decrypted env file (process env wins for the DEPLOY_* target keys) ---
@@ -94,6 +109,16 @@ async function digest(name) {
 const q = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 const put = (name, content) =>
   `printf %s ${q(Buffer.from(content).toString('base64'))} | base64 -d > ${q(name)}`;
+const releaseFile = (path) =>
+  source ? execFileSync('git', ['show', `${source}:${path}`]) : readFileSync(path);
+const releaseFiles = (dir) =>
+  source
+    ? execFileSync('git', ['ls-tree', '--name-only', '-z', `${source}:${dir}`], {
+        encoding: 'utf8',
+      })
+        .split('\0')
+        .filter(Boolean)
+    : readdirSync(dir);
 const FILES = {
   'compose.yaml': 'compose.prod.yaml',
   Caddyfile: 'deploy/Caddyfile',
@@ -106,7 +131,7 @@ const FILES = {
   'infra/backup/Dockerfile': 'infra/backup/Dockerfile',
   'infra/backup/s3.json': 'infra/backup/s3.json',
   ...Object.fromEntries(
-    readdirSync('infra/backup/bin').map((f) => [`infra/backup/bin/${f}`, `infra/backup/bin/${f}`]),
+    releaseFiles('infra/backup/bin').map((f) => [`infra/backup/bin/${f}`, `infra/backup/bin/${f}`]),
   ),
 };
 const url = `https://${domain}:${port}/api/auth/ok`;
@@ -125,13 +150,78 @@ until curl -fs -o /dev/null --max-time 5 --resolve ${q(`${domain}:${port}:${ip}`
   i=$((i + 1)); [ "$i" -lt 45 ] || { echo "health check failed: ${url}" >&2; exit 1; }; sleep 2
 done
 echo "healthy: ${url}"
-cp release.env release.good.env
 docker compose ps --format 'table {{.Service}}\\t{{.Image}}\\t{{.Status}}'
 `;
+const promote = 'cp release.env release.good.env.next && mv release.good.env.next release.good.env';
 const log = (action) =>
   `printf '%s %s %s\\n' "$(date -u +%FT%TZ)" ${q(action)} "$(tr '\\n' ' ' < release.env)" >> deploy.log\n`;
 
 const sshConfig = process.env.DEPLOY_SSH_CONFIG ? ['-F', process.env.DEPLOY_SSH_CONFIG] : [];
+// ORGFOLD-134: transfer committed source over the existing deploy connection. The build
+// uses the project's Dockerfiles without copying the operator's working tree or credentials.
+function buildSource(commit) {
+  const scratch = mkdtempSync(join(tmpdir(), 'orgfold-source-'));
+  try {
+    const archive = join(scratch, 'source.tar');
+    execFileSync('git', ['archive', '--format=tar', '-o', archive, commit]);
+    const input = openSync(archive, 'r');
+    try {
+      const dockerfiles = {
+        api: 'apps/api/Dockerfile',
+        worker: 'services/worker-py/Dockerfile',
+        web: 'apps/web/Dockerfile',
+      };
+      const webConfig = 'config/web-build-args.txt';
+      const inRelease = releaseFiles('config').includes('web-build-args.txt');
+      // Commits predating this file still build using the installer's public allowlist.
+      const publicWebKeys = (inRelease ? releaseFile(webConfig) : readFileSync(webConfig))
+        .toString('utf8')
+        .trim()
+        .split('\n');
+      const webArgs = publicWebKeys
+        .flatMap((key) => {
+          if (!/^VITE_[A-Z0-9_]+$/.test(key)) throw new Error('invalid public web build argument');
+          const value = cfg(key, '');
+          return value ? [`--build-arg ${q(`${key}=${value}`)}`] : [];
+        })
+        .join(' ');
+      const buildId = randomUUID();
+      const builds = Object.entries(dockerfiles).map(([name, dockerfile]) => {
+        const tag = q(`orgfold-source:${commit}-${buildId}-${name}`);
+        const args =
+          name === 'web'
+            ? `--build-arg VITE_RELEASE=${q(commit)} --build-arg VITE_SENTRY_RELEASE=${q(commit)} ${webArgs}`
+            : `--build-arg GIT_SHA=${q(commit)}`;
+        return `docker build ${args} -f ${q(dockerfile)} -t ${tag} . </dev/null >&2
+docker image inspect --format '{{.Id}}' ${tag}`;
+      });
+      const script = `set -eu
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+tar -xf - -C "$scratch"
+cd "$scratch"
+${builds.join('\n')}`;
+      const local = host === 'local';
+      const result = execFileSync(
+        local ? 'sh' : 'ssh',
+        local ? ['-c', script] : [...sshConfig, '-o', 'BatchMode=yes', host, script],
+        { encoding: 'utf8', stdio: [input, 'pipe', 'inherit'] },
+      )
+        .trim()
+        .split('\n');
+      if (result.length !== 3 || result.some((id) => !/^sha256:[0-9a-f]{64}$/.test(id))) {
+        throw new Error('expected three immutable image IDs from the build server');
+      }
+      const [api, worker, web] = result;
+      return { api, worker, web };
+    } finally {
+      closeSync(input);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 function run(script, { status = false } = {}) {
   const sh =
     host === 'local'
@@ -144,28 +234,61 @@ function run(script, { status = false } = {}) {
 if (mode === 'status') {
   process.exit(run(`${head}docker compose ps; cat release.env; tail -n 5 deploy.log`) ? 0 : 1);
 }
+if (mode === 'accept') {
+  process.exit(
+    run(`${head}
+[ -f release.pending ] && [ "$(cat release.pending)" = ${q(accept)} ] || {
+  echo "deployment changed before verification completed" >&2; exit 1;
+}
+${promote}
+rm release.pending
+`)
+      ? 0
+      : 1,
+  );
+}
 
 if (mode === 'rollback') {
   console.log(`rolling back ${envName} on ${host}`);
   const ok =
     run(`${head}[ -f release.prev.env ] || { echo "no previous release in ${dir}" >&2; exit 1; }
+rm -f release.pending
 mv release.env release.tmp && mv release.prev.env release.env && mv release.tmp release.prev.env
 (umask 077; cat secrets.env release.env > .env)
 cat release.env
-${up}${log('rollback')}`);
+${up}${promote}
+${log('rollback')}`);
   process.exit(ok ? 0 : 1);
 }
 
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
-const images = {
-  api: await digest('api'),
-  worker: await digest('worker'),
-  web: await digest('web'),
-};
+let images;
+try {
+  images = source
+    ? buildSource(source)
+    : {
+        api: await digest('api'),
+        worker: await digest('worker'),
+        web: await digest('web'),
+      };
+} catch (err) {
+  die(`image preparation failed before deployment: ${err.message}`);
+}
 // Profile booking (Cal.diy, compose.prod.yaml): its image comes from the same release.
-if (profiles.includes('booking')) images.caldiy = await digest('caldiy');
+if (profiles.includes('booking')) {
+  const anonymous = { anonymous: true };
+  images.caldiy =
+    source && !process.env.IMAGE_CALDIY
+      ? await registryDigest(
+          `${UPSTREAM_REPO}/caldiy`,
+          await latestRelease(UPSTREAM_REPO, anonymous),
+          anonymous,
+        )
+      : await digest('caldiy');
+}
 // Caddy sites of the enabled on-box profiles (deploy/sites/<profile>.caddy).
-const sites = profiles.filter((p) => existsSync(`deploy/sites/${p}.caddy`));
+const availableSites = releaseFiles('deploy/sites');
+const sites = profiles.filter((p) => availableSites.includes(`${p}.caddy`));
 const release = `${Object.entries(images)
   .map(([k, v]) => `IMAGE_${k.toUpperCase()}=${v}`)
   .join('\n')}\nRELEASE_VERSION=${version ?? 'pinned'}\n`;
@@ -176,10 +299,10 @@ console.log(`deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n$
 const staged = `${head}umask 022
 mkdir -p infra/backup/bin
 ${Object.entries(FILES)
-  .map(([to, from]) => put(`${to}.next`, readFileSync(from)))
+  .map(([to, from]) => put(`${to}.next`, releaseFile(from)))
   .join('\n')}
 rm -rf sites.next && mkdir -p sites sites.next
-${sites.map((p) => put(`sites.next/${p}.caddy`, readFileSync(`deploy/sites/${p}.caddy`))).join('\n')}
+${sites.map((p) => put(`sites.next/${p}.caddy`, releaseFile(`deploy/sites/${p}.caddy`))).join('\n')}
 ${put('release.env.next', release)}
 (umask 077; ${put('secrets.env.next', secrets)})
 (umask 077; cat secrets.env.next release.env.next > .env.next)
@@ -220,7 +343,8 @@ docker compose exec -T backup /backup/bin/backup.sh diff`);
 // old containers) before it waits for the migrate service, so a failing migration inside `up`
 // would take the running release down. If it fails, the release state goes back (exit 3).
 const code = run(
-  `${head}[ ! -f release.good.env ] || cp release.good.env release.prev.env
+  `${head}rm -f release.pending
+[ ! -f release.good.env ] || cp release.good.env release.prev.env
 for f in ${Object.keys(FILES).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
 # same directory inode (bind-mounted into caddy), new contents
 rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" sites/; done; rmdir sites.next
@@ -232,7 +356,8 @@ if ! docker compose run --rm -T migrate; then
   ${log(`migration failed ${version ?? 'pinned'}`).trim()}
   exit 3
 fi
-${up}${log(`deploy ${version ?? 'pinned'}`)}`,
+${up}${pending ? `printf '%s\\n' ${q(pending)} > release.pending` : promote}
+${log(`deploy ${version ?? 'pinned'}`)}`,
   { status: true },
 );
 if (code === 3) {

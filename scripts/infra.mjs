@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import {
   existsSync,
@@ -11,6 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { BlockList, isIPv4 } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -40,9 +41,9 @@ const LABEL = {
   skip: 'skip',
 };
 
+class InfraError extends Error {}
 const die = (msg) => {
-  console.error(`infra: ${msg}`);
-  process.exit(1);
+  throw new InfraError(msg);
 };
 const q = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 
@@ -86,9 +87,18 @@ const LLM_CLI_FILES = [
   ...readdirSync(join(ROOT, 'services/llm-cli/src')).map((f) => `services/llm-cli/src/${f}`),
   'infra/llm-cli/config.json',
 ];
-const llmCliTag = (project) =>
+const sourceLlmCliPaths = [
+  'services/llm-cli/Dockerfile',
+  'services/llm-cli/src',
+  'infra/llm-cli/config.json',
+];
+const llmCliTag = (project, source) =>
   `${project}-llm-cli:${createHash('sha256')
-    .update(LLM_CLI_FILES.map(read).join('\0'))
+    .update(
+      source
+        ? execFileSync('git', ['ls-tree', '-r', source, '--', ...sourceLlmCliPaths])
+        : LLM_CLI_FILES.map(read).join('\0'),
+    )
     .digest('hex')
     .slice(0, 12)}`;
 
@@ -143,6 +153,10 @@ export function validateAnswers(a) {
   need(a.tls === 'internal' || /^[^@\s]+@[^@\s]+$/.test(a.tls ?? ''), 'tls: e-mail or internal');
   need(/^[a-z0-9][\w.:/-]*$/.test(a.images?.repo ?? ''), 'images.repo: registry/owner/name');
   need(
+    a.images?.source === undefined || ['server', 'registry'].includes(a.images.source),
+    'images.source: server or registry',
+  );
+  need(
     a.operators === undefined || /^[^@\s,]+@[^@\s,]+(,[^@\s,]+@[^@\s,]+)*$/.test(a.operators),
     'operators: e-mail addresses, comma-separated',
   );
@@ -190,7 +204,7 @@ export function validateAnswers(a) {
 }
 
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
-export function render(a, current = {}, { rotate = [], secrets = {}, previous } = {}) {
+export function render(a, current = {}, { rotate = [], secrets = {}, previous, source } = {}) {
   const vars = {
     ...a.server,
     domain: a.domain,
@@ -259,7 +273,7 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous } 
   generated.push('LLM_CLI_TOKEN');
   const keepToken = current.LLM_CLI_TOKEN && !rotate.includes('LLM_CLI_TOKEN');
   env.LLM_CLI_TOKEN = keepToken ? current.LLM_CLI_TOKEN : randomBytes(32).toString('hex');
-  env.IMAGE_LLM_CLI = llmCliTag(a.project);
+  env.IMAGE_LLM_CLI = llmCliTag(a.project, source);
   // The worker refuses every model without a contour; the console's choice needs one too.
   env.AI_CONTOUR ||= Object.keys(models.contours)[0];
   // The operator console's admins (docs/admin.md), asked at setup.
@@ -443,6 +457,33 @@ async function addresses(host) {
   return (await lookup(name, { all: true }).catch(() => [])).map((x) => x.address);
 }
 
+/** ORGFOLD-130: a preview address is unambiguous only for a single public IPv4 target. */
+const nonPublicIpv4 = new BlockList();
+for (const cidr of [
+  '0.0.0.0/8',
+  '10.0.0.0/8',
+  '100.64.0.0/10',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '172.16.0.0/12',
+  '192.0.0.0/24',
+  '192.0.2.0/24',
+  '192.168.0.0/16',
+  '198.18.0.0/15',
+  '198.51.100.0/24',
+  '203.0.113.0/24',
+  '224.0.0.0/3',
+]) {
+  const [network, prefix] = cidr.split('/');
+  nonPublicIpv4.addSubnet(network, Number(prefix));
+}
+
+export function previewAddress(ips) {
+  const [ip] = ips;
+  if (ips.length !== 1 || !isIPv4(ip) || nonPublicIpv4.check(ip)) return;
+  return `${ip.replaceAll('.', '-')}.sslip.io`;
+}
+
 async function checkDns(a, env) {
   const server = await addresses(a.server.host);
   const sites = catalog
@@ -502,12 +543,16 @@ function serverMiB(env) {
 
 /** Subscriptions: build the llm-cli image on the server (check-then-act) and put the logins
  * where it reads them, owned by its user, mode 600. Values travel on stdin only. */
-function llmCli(env) {
+function llmCli(env, source) {
   const tag = env.IMAGE_LLM_CLI;
   const on = (cmd, opts) => ssh(env.DEPLOY_HOST, `cd ${q(env.DEPLOY_PATH)} && ${cmd}`, opts);
   if (on(`docker image inspect ${q(tag)} >/dev/null 2>&1`, { capture: true }).status !== 0) {
     console.log(`  building ${tag} on the server (vendor CLIs from npm, never published)`);
-    const tar = spawnSync('tar', ['-c', '-C', ROOT, ...LLM_CLI_FILES], { maxBuffer: 1 << 28 });
+    const tar = source
+      ? spawnSync('git', ['archive', '--format=tar', source, ...sourceLlmCliPaths], {
+          maxBuffer: 1 << 28,
+        })
+      : spawnSync('tar', ['-c', '-C', ROOT, ...LLM_CLI_FILES], { maxBuffer: 1 << 28 });
     if (tar.status !== 0) die('tar of services/llm-cli failed');
     const r = on(`docker build -q -t ${q(tag)} -f services/llm-cli/Dockerfile -`, {
       input: tar.stdout,
@@ -692,11 +737,28 @@ async function ask(a, current, secrets, only, fixed) {
   else {
     a.server.host = await text('Server: IP, host name or ssh alias', a.server.host, '^[\\w.-]+$');
     a.server.admin = await text('Admin user (root, or passwordless sudo)', a.server.admin);
+    a.images.source = ok(
+      await p.select({
+        message: 'Where should the product images come from?',
+        initialValue: a.images.source ?? (current.DEPLOY_HOST ? 'registry' : 'server'),
+        options: [
+          { value: 'server', label: 'Build this Git checkout on the server' },
+          { value: 'registry', label: 'Use published release images' },
+        ],
+      }),
+    );
     a.domain = await text(
-      'Address of the app (its DNS record points at the server), e.g. app.example.com',
+      'Address of the app, e.g. app.example.com. Leave blank for a temporary address.',
       a.domain,
     );
-    a.tls = await text('E-mail for Let\'s Encrypt ("internal": own CA)', a.tls, '@|^internal$');
+    if (!a.domain) {
+      a.domain = previewAddress(await addresses(a.server.host));
+      if (!a.domain) die('temporary address needs one public IPv4 target; enter your own domain');
+      p.log.info(`Temporary address: https://${a.domain}`);
+      a.tls = a.operators.split(',')[0];
+    } else {
+      a.tls = await text('E-mail for Let\'s Encrypt ("internal": own CA)', a.tls, '@|^internal$');
+    }
     for (const c of askable.filter((c) => c.group === 'base')) await component(c);
   }
   return () => p.confirm({ message: 'Apply this plan?' }).then((v) => v === true);
@@ -777,10 +839,11 @@ export function takeEntered(a, secrets, entered) {
 }
 
 /** Reads a plan from the server's database through the API container (SSH is the authorization). */
-function stackPlan(env, id, verb) {
+function stackPlan(env, id, verb, ...args) {
+  const command = [id, ...args].map(q).join(' ');
   const r = ssh(
     env.DEPLOY_HOST,
-    `cd ${q(env.DEPLOY_PATH)} && docker compose exec -T api node apps/api/src/stack-plan.ts ${verb} ${q(id)}`,
+    `cd ${q(env.DEPLOY_PATH)} && docker compose exec -T api node apps/api/src/stack-plan.ts ${verb} ${command}`,
     { capture: true },
   );
   if (r.status !== 0) die(`plan ${id}: ${(r.stderr || r.stdout).trim() || 'could not read it'}`);
@@ -846,10 +909,12 @@ async function main() {
     delete process.env[k]; // no child process (ssh, sops, deploy) needs them
   }
   let fixed;
+  let expectedApproval;
   if (planId) {
     const got = stackPlan(current, planId, 'get');
     fixed = checkPlan(got, current.STACK_MODES);
     if (typeof fixed === 'string') die(`plan ${planId}: ${fixed}`);
+    expectedApproval = got.revision;
     for (const [id, mode] of Object.entries(fixed)) {
       a.components[id] ??= {};
       a.components[id].mode = mode;
@@ -859,47 +924,89 @@ async function main() {
   const confirm = interactive ? await ask(a, current, secrets, only, fixed) : undefined;
   const errors = validateAnswers(a);
   if (errors.length) die(`${file}:\n  ${errors.join('\n  ')}`);
-  const out = render(a, current, { rotate, secrets, previous: saved });
+  const source =
+    a.images.source === 'server'
+      ? execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' }).trim()
+      : undefined;
+  const out = render(a, current, { rotate, secrets, previous: saved, source });
+  const mailChanged = ['SMTP_URL', 'MAIL_FROM'].some((k) => current[k] !== out.env[k]);
+  if (planId && mailChanged)
+    die('mail changed outside this plan: configure it through infra first');
   const rotateErr = rotateErrors(rotate);
   if (rotateErr.length) die(rotateErr.join('\n'));
   if (out.invalid.length) die(`invalid value (format, or contains $): ${out.invalid.join(', ')}`);
   await checkDns(a, out.env);
   const release =
-    a.images.version === 'latest'
+    source ??
+    (a.images.version === 'latest'
       ? await latestRelease(a.images.repo).catch((err) => die(err.message))
-      : a.images.version;
+      : a.images.version);
+  if (source)
+    console.log(
+      `Build on the target from Git commit ${source}. Commit any product changes you want included.`,
+    );
   console.log(plan({ a, current, next: out.env, ...out, serverMiB: serverMiB(out.env), release }));
   if (dry) return;
   if (out.missing.length)
     die(`missing secrets: ${out.missing.map((k) => `INFRA_${k}`).join(', ')}`);
   if (confirm && !(await confirm())) process.exit(1);
 
-  if (interactive || planId) writeFileSync(file, `${JSON.stringify(a, null, 2)}\n`);
-  if (toDotenv(current) !== toDotenv(out.env)) encrypt(envFile, out.env);
-  bootstrap(a, out.env, interactive);
-  if (out.env.COMPOSE_PROFILES.split(',').includes('llm-cli')) llmCli(out.env);
-  const backups = (out.env.COMPOSE_FILE ?? '').includes('compose.backup.yaml');
-  if (!backups) console.warn('  warning: no backups configured (docs/backups.md): --skip-backup');
-  const deploy = spawnSync(
-    'node',
-    ['scripts/deploy.mjs', a.env, '--version', release, ...(backups ? [] : ['--skip-backup'])],
-    { stdio: 'inherit', env: { ...process.env, DEPLOY_ENV_FILE: envFile } },
-  );
-  if (deploy.status !== 0) die('deploy failed: fix the cause and run the same command again');
-  for (const c of catalog.filter((c) => modeOf(a, c) === 'install' && c.install?.after)) {
-    const r = ssh(out.env.DEPLOY_HOST, `cd ${q(out.env.DEPLOY_PATH)} && sh -s`, {
-      input: read(c.install.after),
-    });
-    if (r.status !== 0) die(`${c.id}: ${c.install.after} failed`);
+  const attempt = planId ? randomUUID() : undefined;
+  if (attempt) {
+    if (!/^[0-9a-f]{64}$/.test(expectedApproval ?? ''))
+      die('the server does not support verified apply claims; upgrade Orgfold first');
+    stackPlan(current, planId, 'claim', attempt, expectedApproval);
+    console.log(`Stack plan ${planId}, apply attempt ${attempt}`);
   }
-  if (interactive && modeOf(a, byId.vault) !== 'skip') {
-    vaultPush(a, out.env, out.generated);
-    writeFileSync(file, `${JSON.stringify(a, null, 2)}\n`);
+  let safeToRelease = false;
+  try {
+    if (interactive || planId) writeFileSync(file, `${JSON.stringify(a, null, 2)}\n`);
+    if (toDotenv(current) !== toDotenv(out.env)) encrypt(envFile, out.env);
+    bootstrap(a, out.env, interactive);
+    if (out.env.COMPOSE_PROFILES.split(',').includes('llm-cli')) llmCli(out.env, source);
+    const backups = (out.env.COMPOSE_FILE ?? '').includes('compose.backup.yaml');
+    if (!backups) console.warn('  warning: no backups configured (docs/backups.md): --skip-backup');
+    const runDeploy = (args) =>
+      spawnSync('node', ['scripts/deploy.mjs', a.env, ...args], {
+        stdio: 'inherit',
+        env: { ...process.env, DEPLOY_ENV_FILE: envFile },
+      }).status;
+    const deploy = runDeploy([
+      '--version',
+      release,
+      ...(source ? ['--source', source] : []),
+      ...(attempt ? ['--pending', attempt] : []),
+      ...(backups ? [] : ['--skip-backup']),
+    ]);
+    if (deploy !== 0) die('deploy failed: fix the cause and run the same command again');
+    for (const c of catalog.filter((c) => modeOf(a, c) === 'install' && c.install?.after)) {
+      const r = ssh(out.env.DEPLOY_HOST, `cd ${q(out.env.DEPLOY_PATH)} && sh -s`, {
+        input: read(c.install.after),
+      });
+      if (r.status !== 0) die(`${c.id}: ${c.install.after} failed`);
+    }
+    if (interactive && modeOf(a, byId.vault) !== 'skip') {
+      vaultPush(a, out.env, out.generated);
+      writeFileSync(file, `${JSON.stringify(a, null, 2)}\n`);
+    }
+    console.log('verify');
+    // The deployment and post-deploy commands returned success. The read-only verification
+    // can fail without leaving a remote mutation running.
+    safeToRelease = true;
+    verify(a, out.env, { org: opt('--org'), mail: mailChanged || argv.includes('--mail') });
+    safeToRelease = false;
+    // ORGFOLD-98: keep approval and connection values for recovery until verification succeeds.
+    if (attempt && runDeploy(['--accept', attempt]) !== 0)
+      die('could not record the verified release; inspect the target before retrying');
+    if (attempt) {
+      stackPlan(out.env, planId, 'applied', attempt);
+    }
+  } catch (error) {
+    if (attempt && safeToRelease) stackPlan(out.env, planId, 'release', attempt);
+    else if (attempt)
+      console.error(`Apply claim ${attempt} remains. Inspect the target before releasing it.`);
+    throw error;
   }
-  if (planId) stackPlan(out.env, planId, 'applied');
-  console.log('verify');
-  const mailChanged = ['SMTP_URL', 'MAIL_FROM'].some((k) => current[k] !== out.env[k]);
-  verify(a, out.env, { org: opt('--org'), mail: mailChanged || argv.includes('--mail') });
   console.log(`\n${summary(a, out.env, release)}`);
   console.log(`\nDone: https://${a.domain}. Commit ${file} and ${envFile} (values are encrypted).`);
 }
@@ -919,4 +1026,12 @@ export function summary(a, env, release) {
   ].join('\n');
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await main();
+  } catch (err) {
+    if (!(err instanceof InfraError)) throw err;
+    console.error(`infra: ${err.message}`);
+    process.exitCode = 1;
+  }
+}

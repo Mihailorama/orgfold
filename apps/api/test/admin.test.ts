@@ -1,8 +1,11 @@
 // Operator console (docs/admin.md): access, suspension, limits, user actions, "view as user",
 // audit rows and the one RLS exception.
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   auditLog,
   platformAi,
@@ -316,6 +319,41 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(() => openSecret(cipher, `stack-plan/${plan.id}/crm/OTHER`)).toThrow();
     // Changed after approval: approved again before it can run.
     await db.update(stackPlans).set({ status: 'approved' }).where(eq(stackPlans.id, plan.id));
+    const cli = async (verb: string, id: string, ...args: string[]) => {
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        fileURLToPath(new URL('../src/stack-plan.ts', import.meta.url)),
+        verb,
+        id,
+        ...args,
+      ]);
+      return JSON.parse(stdout);
+    };
+    const approved = await cli('get', plan.id);
+    const otherId = randomUUID();
+    await db.insert(stackPlans).values({
+      id: otherId,
+      request: 'Another approved plan',
+      status: 'approved',
+      stackVersion: approved.stackVersion,
+      actions: [{ component: 'crm', mode: 'connect' }],
+    });
+    const other = await cli('get', otherId);
+    const run = randomUUID();
+    try {
+      expect(await cli('claim', plan.id, run, approved.revision)).toMatchObject({
+        status: 'applying',
+        connect: {},
+      });
+      await expect(cli('claim', plan.id, randomUUID(), approved.revision)).rejects.toThrow();
+      await expect(cli('claim', otherId, randomUUID(), other.revision)).rejects.toThrow();
+      await expect(cli('applied', plan.id, randomUUID())).rejects.toThrow();
+      expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).statusCode).toBe(409);
+      expect(await cli('release', plan.id, run)).toMatchObject({ status: 'approved' });
+      expect(await cli('get', plan.id)).toMatchObject({ revision: approved.revision });
+    } finally {
+      await db.update(stackPlans).set({ applyRunId: null }).where(eq(stackPlans.id, plan.id));
+      await db.delete(stackPlans).where(eq(stackPlans.id, otherId));
+    }
     expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).json()).toMatchObject({
       status: 'ready',
     });

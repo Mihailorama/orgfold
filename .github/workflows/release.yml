@@ -66,14 +66,9 @@ jobs:
           version=$GITHUB_REF_NAME
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           web=(--build-arg "VITE_RELEASE=$version" --build-arg "VITE_SENTRY_RELEASE=$version")
-          for v in VITE_SENTRY_DSN VITE_POSTHOG_KEY VITE_POSTHOG_HOST VITE_POSTHOG_AI_FEEDBACK_SURVEY_ID \
-            VITE_POSTHOG_AI_FEEDBACK_QUESTION_ID VITE_UMAMI_SCRIPT_URL VITE_UMAMI_WEBSITE_ID VITE_GA4_ID \
-            VITE_YM_ID VITE_YM_WEBVISOR VITE_LANGFUSE_PUBLIC_KEY VITE_LANGFUSE_HOST VITE_FLAGS_ON \
-            VITE_FLAGS_OFF VITE_CHATWOOT_BASE_URL VITE_CHATWOOT_WEBSITE_TOKEN VITE_BOOKING_ORIGIN \
-            VITE_BOOKING_LINK VITE_FORMBRICKS_WORKSPACE_ID VITE_FORMBRICKS_API_HOST \
-            VITE_TELEGRAM_SUPPORT_BOT VITE_SITE_URL; do
+          while IFS= read -r v; do
             web+=(--build-arg "$v=${!v}")
-          done
+          done < config/web-build-args.txt
           echo "### Images $version" >> "$GITHUB_STEP_SUMMARY"
           for app in api worker web; do
             case $app in

@@ -11,9 +11,9 @@ generated. Decision and alternatives: [ADR 0032](adr/0032-infra-setup.md). The d
 - **A server**: Debian 12+ or Ubuntu 22.04+, 4 GB RAM or more (the plan prints what your choices
   need), a public IP, and SSH as `root` (or a user with passwordless `sudo`). A password is fine:
   you type it once into OpenSSH, the tool never sees it.
-- **A domain** with an A (and AAAA, if the server has IPv6) record pointing at the server: the app
-  runs on it, and the optional on-box services on `s3.`, `umami.` and `vault.` subdomains of it.
-  Let's Encrypt needs those records to resolve before the first run.
+- **An app address**. Leave it blank in interactive setup to derive a temporary `sslip.io`
+  address from a single public IPv4 target (ORGFOLD-130). Alternatively, point your domain
+  and the required service subdomains at the server. Setup checks DNS before provisioning.
 - **On your machine**: Node 22.18+, pnpm, OpenSSH, [sops](https://github.com/getsops/sops) and
   [age](https://github.com/FiloSottile/age): `brew install sops age`. An SSH key
   (`ssh-keygen -t ed25519` if `~/.ssh/id_ed25519.pub` does not exist). No Docker needed.
@@ -50,10 +50,15 @@ Setup asks only for the base; every other component is added afterwards, one at 
    e-mail for Let's Encrypt (`internal`: Caddy's own CA, for intranets).
 5. The base components: Postgres and S3 (install on the server or connect yours) and mail
    (required: sign-in codes go by e-mail). Secrets are typed hidden and never shown again.
-6. Nothing about releases: it deploys the newest `v*` release of the images, looked up at each
-   run (the plan names it). Until your fork publishes its own, the upstream
-   `ghcr.io/mihailorama/orgfold/{api,worker,web}` are used; `images.repo` in the answers
-   file switches to yours, `images.version` pins a tag instead of `latest`.
+6. For a new interactive setup, the default is to build API, worker and web images from the
+   checkout's committed Git revision on the target server (ORGFOLD-134). Commit product
+   changes before setup. The installer transfers the committed source over SSH and records
+   the built image IDs in the release manifest for rollback. This needs Git on the operator's
+   machine and build resources on the target. It does not need a GitHub Packages token.
+   For unattended setups, set `images.source` to `server` in the answers file to use this path.
+   Existing answers without that setting still use registry images. Select `registry` to use
+   the newest `v*` release, `images.repo` to select the repository, and `images.version` to pin
+   a release. The optional Cal.diy image in server-build mode comes from the upstream release.
 
 The run ends with a receipt: what is installed and where, what is connected, and what is not
 added yet with the command that adds it. Each component below can be added later: **install** it

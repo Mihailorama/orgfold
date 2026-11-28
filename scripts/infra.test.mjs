@@ -2,7 +2,9 @@
 // catalog check, answers validation, env rendering, the plan (dry-run) and that no value leaks.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { checkComponents } from './check-components.mjs';
 import {
@@ -13,6 +15,7 @@ import {
   freshEnvError,
   option,
   plan,
+  previewAddress,
   render,
   rotateErrors,
   summary,
@@ -45,6 +48,137 @@ const secrets = {
   SMTP_URL: 'smtp://local-dev-user:local-dev-pass@smtp.example.com:587',
   ANTHROPIC_API_KEY: 'local-dev-anthropic-key',
 };
+
+test('preview addresses require a single public IPv4 server', () => {
+  assert.equal(previewAddress(['1.2.3.4']), '1-2-3-4.sslip.io');
+  for (const ips of [
+    [],
+    ['::1'],
+    ['127.0.0.1'],
+    ['192.168.1.4'],
+    ['100.64.1.1'],
+    ['1.2.3.4', '5.6.7.8'],
+  ]) {
+    assert.equal(previewAddress(ips), undefined);
+  }
+});
+
+test('apply builds the committed product on the target and completes only after verification', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-apply-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const a = answers();
+  a.server.host = '127.0.0.1';
+  a.domain = 'orgfold.localhost';
+  a.tls = 'internal';
+  a.images.source = 'server';
+  a.components.llm = { mode: 'skip' };
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'fake.env');
+  const out = render(a, {}, { secrets });
+  writeFileSync(answersFile, JSON.stringify(a));
+  writeFileSync(
+    envFile,
+    Object.entries(out.env)
+      .map(([k, v]) => `${k}=${v}\n`)
+      .join(''),
+  );
+  writeFileSync(
+    join(dir, 'plan.json'),
+    JSON.stringify({
+      status: 'approved',
+      stackVersion: out.env.STACK_MODES,
+      revision: 'a'.repeat(64),
+      actions: [{ component: 'crm', mode: 'install' }],
+    }),
+  );
+  const executable = (name, script) =>
+    writeFileSync(join(dir, name), `#!/bin/sh\nset -eu\n${script}\n`, { mode: 0o700 });
+  executable('age-keygen', 'exit 0');
+  executable(
+    'sops',
+    'case "$*" in *decrypt*) cat "$ORGFOLD_TEST_DIR/fake.env";; *encrypt*) cat;; esac',
+  );
+  executable(
+    'ssh',
+    `if [ "$1" = -G ]; then echo 'hostname 127.0.0.1'; exit 0; fi
+for arg do command=$arg; done
+case "$command" in
+  *stack-plan.ts*" get "*) cat "$ORGFOLD_TEST_DIR/plan.json";;
+  *stack-plan.ts*" claim "*) echo claim >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
+  *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
+  *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
+  *'twenty curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
+  *'tar -xf'*) sh -c "$command";;
+  *'sh -s')
+    script=$(cat)
+    echo "$script" >> "$ORGFOLD_TEST_DIR/remote-scripts"
+    case "$script" in *'deployment changed before verification completed'*)
+      echo accept >> "$ORGFOLD_TEST_DIR/trace";;
+    esac;;
+esac`,
+  );
+  executable(
+    'docker',
+    `case "$*" in
+  build*) test -f apps/api/Dockerfile && test ! -e .git
+          echo "$*" >> "$ORGFOLD_TEST_DIR/trace";;
+  'image inspect '*-api) printf 'sha256:%064d\\n' 1;;
+  'image inspect '*-worker) printf 'sha256:%064d\\n' 2;;
+  'image inspect '*-web) printf 'sha256:%064d\\n' 3;;
+  *) exit 1;;
+esac`,
+  );
+  const apply = (verify) =>
+    spawnSync(
+      process.execPath,
+      [
+        'scripts/infra.mjs',
+        'apply',
+        'b8013176-c78b-4094-aa56-c30ac3d274ee',
+        '--answers',
+        answersFile,
+        '--yes',
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: `${dir}:${process.env.PATH}`,
+          SOPS_AGE_RECIPIENTS: 'inert-fixture',
+          DEPLOY_ENV_FILE: envFile,
+          ORGFOLD_TEST_DIR: dir,
+          ORGFOLD_TEST_VERIFY: verify,
+          VITE_SITE_URL: 'https://site.example.test',
+        },
+      },
+    );
+  const trace = () => readFileSync(join(dir, 'trace'), 'utf8').trim().split('\n');
+  const failed = apply('fail');
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /checks?\(s\) failed/);
+  assert.deepEqual(trace().slice(-2), ['verify', 'release']);
+  assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  assert.match(
+    trace().find((line) => line.includes('apps/web/Dockerfile')),
+    /VITE_SITE_URL=https:\/\/site\.example\.test/,
+  );
+  const stage = readFileSync(join(dir, 'remote-scripts'), 'utf8');
+  const encodedRelease = /printf %s '([^']+)' \| base64 -d > 'release.env.next'/.exec(stage)?.[1];
+  assert.ok(encodedRelease);
+  const release = Buffer.from(encodedRelease, 'base64').toString('utf8');
+  for (const [i, name] of ['API', 'WORKER', 'WEB'].entries()) {
+    assert.match(
+      release,
+      new RegExp(`^IMAGE_${name}=sha256:${String(i + 1).padStart(64, '0')}$`, 'm'),
+    );
+  }
+  assert.equal(trace().includes('applied'), false);
+  const retried = apply('pass');
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.deepEqual(
+    trace().filter((line) => !line.startsWith('build ')),
+    ['claim', 'verify', 'release', 'claim', 'verify', 'accept', 'applied'],
+  );
+});
 
 test('the catalog covers every prod profile and example.env key', () => {
   const profiles = [

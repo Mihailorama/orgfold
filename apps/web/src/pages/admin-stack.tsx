@@ -51,7 +51,7 @@ type Offer = { name: string; url: string; free: string; checked: string };
 type Plan = {
   id: string;
   request: string;
-  status: 'drafting' | 'ready' | 'failed' | 'off' | 'approved' | 'applied';
+  status: 'drafting' | 'ready' | 'failed' | 'off' | 'approved' | 'applying' | 'applied';
   reply: string | null;
   actions: { component: string; mode: Mode; fields: Field[]; offers: Offer[] }[];
   current: boolean;
@@ -398,6 +398,7 @@ const PLAN_STATUS: Record<Plan['status'], string> = {
   failed: 'No plan',
   off: 'Agent off',
   approved: 'Approved',
+  applying: 'Applying',
   applied: 'Applied',
 };
 const NOT_FRESH = 'approving needs a recent sign-in: sign in again, then approve';

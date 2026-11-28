@@ -1,5 +1,14 @@
 # Known limitations / backlog
 
+- **Stack plan: bind apply and rollback to a single verified approval**
+  ([ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/), found 2026-11-28).
+  The CLI runs component verification before recording completion. Astra review found two
+  remaining gaps in `scripts/infra.mjs`, `apps/api/src/stack-plan.ts` and `scripts/deploy.mjs`:
+  two operators can still run overlapping deployment steps or consume a newer approval, and
+  retrying an unverified release can replace the last good rollback manifest. Claim the
+  exact approval before side effects, prevent edits during the claim, and promote the
+  rollback baseline only after verification succeeds. Cover competing applies and recovery
+  after an interrupted or failed apply.
 - **Hermes on a subscription runs without tools** (ORGFOLD-122) (docs/app-builders.md). llm-cli
   answers text only (`services/llm-cli/src/server.ts` ignores `tools`, rejects `tool` messages and
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.
@@ -7,6 +16,13 @@
   conflicts with the no-tools rule that keeps the logins unreadable) or a separate, scoped llm-cli
   token for Hermes without access to `/logins` before any tool path is opened. Until then the full
   agent needs `HERMES_LLM_*` pointed at a provider with tool calling.
+- **Staff agents need separate workspaces and explicit shared-data grants**
+  ([ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/), recorded 2026-11-28).
+  The single Hermes deployment shares memory and sessions between operators
+  (`docs/app-builders.md`). Reuse an existing harness with separate employee identities,
+  sessions and credentials; grant selected company data explicitly, without operator rights.
+  Verify collaboration, denied cross-workspace tool calls and access revocation before
+  describing it as a multi-user staff workspace.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after

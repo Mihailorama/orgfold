@@ -517,11 +517,14 @@ export const stackPlans = pgTable(
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
     approvedBy: text('approved_by').references(() => user.id, { onDelete: 'set null' }),
     approvedAt: timestamp('approved_at', { withTimezone: true }),
+    /** ORGFOLD-98: an operator CLI has claimed the exact approved plan. */
+    applyRunId: uuid('apply_run_id'),
     appliedAt: timestamp('applied_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index().on(t.createdAt),
+    uniqueIndex('stack_plans_one_apply').on(sql`(1)`).where(sql`${t.applyRunId} is not null`),
     check(
       'stack_plans_status',
       sql`${t.status} in ('drafting','ready','failed','off','approved','applied')`,

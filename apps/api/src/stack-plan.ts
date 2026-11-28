@@ -1,32 +1,84 @@
 // `pnpm run infra -- apply <id>` reads an approved plan through this over SSH (docs/admin.md
-// "Plan a change"): `docker compose exec -T api node apps/api/src/stack-plan.ts get|applied <id>`.
+// "Plan a change"): `docker compose exec -T api node apps/api/src/stack-plan.ts get|claim|release|applied <id>`.
 // SSH to the server is the authorization; the server never applies a plan itself.
+import { createHash } from 'node:crypto';
 import { stackPlans } from '@app/db';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './db.ts';
 import { openSecret } from './webhook-secret.ts';
 
-const [cmd, id] = process.argv.slice(2);
-if (!id || !/^[0-9a-f-]{36}$/.test(id) || !['get', 'applied'].includes(cmd ?? '')) {
-  process.stderr.write('usage: stack-plan.ts get|applied <plan id>\n');
+const [cmd, id, run, expected] = process.argv.slice(2);
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+if (
+  !id ||
+  !uuid.test(id) ||
+  !['get', 'claim', 'release', 'applied'].includes(cmd ?? '') ||
+  (cmd !== 'get' && !uuid.test(run ?? '')) ||
+  (cmd === 'claim' && !/^[0-9a-f]{64}$/.test(expected ?? ''))
+) {
+  process.stderr.write(
+    'usage: stack-plan.ts get <plan id> | claim <plan id> <run id> <revision> | release|applied <plan id> <run id>\n',
+  );
   process.exit(2);
 }
-const [plan] =
-  cmd === 'get'
-    ? await db.select().from(stackPlans).where(eq(stackPlans.id, id))
-    : await db
+const revision = (p: typeof stackPlans.$inferSelect) =>
+  createHash('sha256')
+    .update(JSON.stringify([p.approvedAt, p.approvedBy, p.stackVersion, p.actions, p.connect]))
+    .digest('hex');
+
+const plan = await db
+  .transaction(async (tx) => {
+    const [row] = await tx.select().from(stackPlans).where(eq(stackPlans.id, id)).for('update');
+    if (cmd === 'get') return row;
+    if (row?.status !== 'approved') return;
+    if (cmd === 'claim') {
+      if (row.applyRunId || revision(row) !== expected) return;
+      // The partial unique index prevents two different plans from running on this installation.
+      const [claimed] = await tx
         .update(stackPlans)
-        .set({ status: 'applied', appliedAt: new Date(), connect: null }) // values: used, gone
-        .where(and(eq(stackPlans.id, id), eq(stackPlans.status, 'approved')))
+        .set({ applyRunId: run })
+        .where(eq(stackPlans.id, id))
         .returning();
-await pool.end();
+      return claimed;
+    }
+    if (row.applyRunId !== run) return;
+    const [updated] = await tx
+      .update(stackPlans)
+      .set(
+        cmd === 'applied'
+          ? { status: 'applied', appliedAt: new Date(), connect: null, applyRunId: null }
+          : { applyRunId: null },
+      )
+      .where(and(eq(stackPlans.id, id), eq(stackPlans.applyRunId, run ?? '')))
+      .returning();
+    return updated;
+  })
+  .catch((err: unknown) => {
+    if (
+      err instanceof Error &&
+      'cause' in err &&
+      typeof err.cause === 'object' &&
+      err.cause &&
+      'constraint' in err.cause &&
+      err.cause.constraint === 'stack_plans_one_apply'
+    ) {
+      process.stderr.write('another plan is already being applied\n');
+      return;
+    }
+    throw err;
+  })
+  .finally(() => pool.end());
 if (!plan) {
-  process.stderr.write(cmd === 'get' ? 'no such plan\n' : 'plan is not approved\n');
+  process.stderr.write(
+    cmd === 'get' ? 'no such plan\n' : 'approval changed or apply claim no longer matches\n',
+  );
   process.exit(1);
 }
 // What the operator entered in the connect cards, secrets decrypted for apply's env (sops, stdin).
 const connect = Object.fromEntries(
-  Object.entries((cmd === 'get' && plan.connect) || {}).map(([component, fields]) => [
+  Object.entries(
+    (cmd === 'get' && !plan.applyRunId && plan.status === 'approved' && plan.connect) || {},
+  ).map(([component, fields]) => [
     component,
     Object.fromEntries(
       Object.entries(fields).map(([key, f]) => [
@@ -37,5 +89,5 @@ const connect = Object.fromEntries(
   ]),
 );
 process.stdout.write(
-  `${JSON.stringify({ status: plan.status, actions: plan.actions, stackVersion: plan.stackVersion, connect })}\n`,
+  `${JSON.stringify({ status: plan.applyRunId ? 'applying' : plan.status, actions: plan.actions, stackVersion: plan.stackVersion, connect, revision: revision(plan) })}\n`,
 );

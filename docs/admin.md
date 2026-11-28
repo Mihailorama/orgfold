@@ -77,8 +77,17 @@ the account's role to `user`.
   and TOTP) and the stack the plan was made for (`STACK_MODES` unchanged since), and writes
   `operator.stack_plan.approved`. Then `pnpm run infra -- apply <id>` on the admin's machine reads
   the plan over SSH (`apps/api/src/stack-plan.ts` in the API container: SSH is the authorization),
-  checks the same three things again (a re-run after a failed apply resumes the same plan), asks for any address or key a `connect` still needs, shows the
-  infrastructure plan, applies it once and marks it applied.
+  checks the approval and stack again, asks for any missing connection fields, and shows
+  the infrastructure plan. Before making changes it claims that exact approval. Only one
+  plan can be in Applying at a time, and its connection fields cannot be edited while
+  claimed. After component verification, the CLI promotes the release for future rollback
+  and marks the plan applied (ORGFOLD-98).
+  A failed component check releases the claim for retry and keeps the previous verified
+  release. After an interruption or uncertain deploy failure, the claim stays in Applying.
+  Inspect the server and confirm the previous deploy has stopped before you clear it.
+  In the deploy directory on the target, run
+  `docker compose exec -T api node apps/api/src/stack-plan.ts release <plan-id> <apply-attempt-id>`
+  using the attempt ID printed by the original run. Retry the approved plan from the CLI.
   Each action is a card; a `connect` card takes its address and keys on the page (the catalog's
   `connect` fields, except the model's own), the way Lovable and v0 ask for a secret in their
   chats: `PUT /api/admin/stack/plans/:id/connect/:component` (audited

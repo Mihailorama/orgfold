@@ -17,6 +17,10 @@ for p in "$E2E_SSH_PORT" "$E2E_HTTPS_PORT" "$E2E_REGISTRY_PORT" "$E2E_MAILPIT_PO
 done
 work=$(mktemp -d "${E2E_TMP:-${TMPDIR:-/tmp}}/infra-e2e.XXXXXX")
 answers=deploy/setup/e2e/ci.answers.json
+if [ "${INFRA_E2E_SOURCE_BUILD:-0}" = 1 ]; then
+  jq '.images.source = "server"' "$answers" >"$work/answers.json"
+  answers="$work/answers.json"
+fi
 reg=127.0.0.1:$E2E_REGISTRY_PORT/saas-infra
 dc() { docker compose -f deploy/setup/e2e/compose.yaml "$@"; }
 cleanup() {
@@ -24,7 +28,9 @@ cleanup() {
   [ "$rc" = 0 ] || dc exec -T server sh -c 'cd /opt/saas-infra 2>/dev/null && docker compose ps -a && docker compose logs --tail 30' || true
   [ "${KEEP:-}" = 1 ] && { echo "kept: $work (dc down -v when done)"; return; }
   dc down -v -t 5 >/dev/null 2>&1 || true
-  for i in api worker web; do docker image rm -f "$reg/$i:e2e" >/dev/null 2>&1 || true; done
+  if [ "${INFRA_E2E_SOURCE_BUILD:-0}" != 1 ]; then
+    for i in api worker web; do docker image rm -f "$reg/$i:e2e" >/dev/null 2>&1 || true; done
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -52,14 +58,23 @@ dc up -d --build --wait
 # what ssh-copy-id does on a real server (it needs the password typed)
 dc exec -T server sh -c 'cat >/root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys' <"$work/id.pub"
 
-step "release images from this checkout -> registry"
-docker build -q -f apps/api/Dockerfile --build-arg GIT_SHA=e2e -t "$reg/api:e2e" . >/dev/null
-docker build -q -f services/worker-py/Dockerfile --build-arg GIT_SHA=e2e -t "$reg/worker:e2e" . >/dev/null
-docker build -q -f apps/web/Dockerfile --build-arg VITE_RELEASE=e2e -t "$reg/web:e2e" . >/dev/null
-for i in api worker web; do docker push -q "$reg/$i:e2e" >/dev/null; done
+if [ "${INFRA_E2E_SOURCE_BUILD:-0}" != 1 ]; then
+  step "release images from this checkout -> registry"
+  docker build -q -f apps/api/Dockerfile --build-arg GIT_SHA=e2e -t "$reg/api:e2e" . >/dev/null
+  docker build -q -f services/worker-py/Dockerfile --build-arg GIT_SHA=e2e -t "$reg/worker:e2e" . >/dev/null
+  docker build -q -f apps/web/Dockerfile --build-arg VITE_RELEASE=e2e -t "$reg/web:e2e" . >/dev/null
+  for i in api worker web; do docker push -q "$reg/$i:e2e" >/dev/null; done
+fi
 
 step "pnpm run infra -- --answers $answers --yes"
 node scripts/infra.mjs --answers "$answers" --yes
+if [ "${INFRA_E2E_SOURCE_BUILD:-0}" = 1 ]; then
+  release=$(dc exec -T server cat /opt/saas-infra/release.env)
+  grep -Fx "RELEASE_VERSION=$(git rev-parse HEAD)" <<<"$release"
+  for image in API WORKER WEB; do
+    grep -Ex "IMAGE_${image}=sha256:[0-9a-f]{64}" <<<"$release"
+  done
+fi
 
 step "again: nothing to change, generated secrets kept, the env file not rewritten"
 sum=$(sha256sum <"$DEPLOY_ENV_FILE")

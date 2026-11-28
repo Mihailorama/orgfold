@@ -138,7 +138,7 @@ export type StackComponent = z.infer<typeof Component>;
 const Plan = z.object({
   id: z.string(),
   request: z.string(),
-  status: z.enum(['drafting', 'ready', 'failed', 'off', 'approved', 'applied']),
+  status: z.enum(['drafting', 'ready', 'failed', 'off', 'approved', 'applying', 'applied']),
   reply: z.string().nullable(),
   actions: z.array(Action),
   /** Made for the stack as it is now; false = it changed since, the plan cannot be approved. */
@@ -151,7 +151,7 @@ type PlanRow = typeof stackPlans.$inferSelect;
 const toPlan = (p: PlanRow): z.infer<typeof Plan> => ({
   id: p.id,
   request: p.request,
-  status: p.status as z.infer<typeof Plan>['status'],
+  status: p.applyRunId ? 'applying' : (p.status as z.infer<typeof Plan>['status']),
   reply: p.reply,
   actions: toActions(p.actions ?? [], p.connect ?? {}),
   current: p.stackVersion === stackVersion(),
@@ -393,7 +393,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           .where(eq(stackPlans.id, id))
           .for('update');
         if (!plan) throw httpError(404, 'no such plan');
-        if (!['ready', 'approved'].includes(plan.status)) {
+        if (plan.applyRunId || !['ready', 'approved'].includes(plan.status)) {
           throw httpError(409, 'only a plan that has not run yet takes values');
         }
         if (plan.stackVersion !== stackVersion()) {
