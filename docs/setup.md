@@ -95,6 +95,13 @@ configuration and make the configured attachments and AI content buckets availab
 credentials. `S3_BUCKET` holds attachments and privacy exports. `AI_CONTENT_BUCKET` holds AI
 request and response objects. See [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/).
 
+To set the optional company logo, add `product.logoUrl` to the setup answers. Use a public HTTPS
+image URL on the configured storage origin, without query parameters or credentials. Keep the
+image outside the private attachments and AI-content buckets. The sign-in page, operator console
+and Stack use this logo at runtime, so all installations can share the same release images.
+Set `product.logoUrl` to an empty string to restore the first-letter mark.
+[ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
+
 For **Supabase**, choose **Connect** for Postgres and S3. Put Orgfold in a dedicated database
 that is outside the schemas and database served by the Supabase Data API. Use direct Postgres
 connections for migrations, the app and Temporal. The migration role needs to create and grant

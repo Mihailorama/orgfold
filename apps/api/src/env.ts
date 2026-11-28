@@ -33,6 +33,7 @@ const schema = z
     S3_ENDPOINT: z.url().optional(),
     /** Endpoint browsers use for presigned URLs; defaults to S3_ENDPOINT. */
     S3_PUBLIC_ENDPOINT: z.url().optional(),
+    S3_PUBLIC_ORIGIN: z.string().optional(),
     S3_REGION: z.string().default('us-east-1'),
     S3_BUCKET: z.string().default('attachments'),
     /** Bucket the worker stores LLM request/response content in (worker AI_CONTENT_BUCKET). */
@@ -81,6 +82,7 @@ const schema = z
     PRIVACY_EXPORT_INTERVAL_HOURS: z.coerce.number().min(0).default(24),
     /** Shown in authenticator apps (TOTP issuer) and passkey prompts (WebAuthn RP name). */
     APP_NAME: z.string().min(1).default('Workspace'),
+    APP_LOGO_URL: z.string().optional(),
     /** Sender of transactional mail (the worker sends it); shown in the company profile. */
     MAIL_FROM: z.string().min(1).optional(),
     /** How each component runs, written by `pnpm run infra` (stack page, docs/admin.md). */

@@ -8,6 +8,33 @@ async function signUp(page: Page, email: string) {
   await expect(page.getByLabel('Organization name')).toBeVisible();
 }
 
+test('the installation logo appears on sign-in and falls back when unavailable', async ({
+  page,
+}) => {
+  const logoUrl = 'https://storage.example.test/public/logo.svg';
+  await page.route('**/api/auth-config', (route) =>
+    route.fulfill({ json: { sso: false, appName: 'Orbit', logoUrl } }),
+  );
+  let unavailable = false;
+  await page.route(logoUrl, (route) =>
+    unavailable
+      ? route.abort()
+      : route.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>',
+        }),
+  );
+  await page.goto('/sign-in');
+  const logo = page.locator('img[data-slot="avatar-image"]');
+  await expect(logo).toBeVisible();
+  await expect(logo).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await expect(page.getByText('Orbit', { exact: true })).toBeVisible();
+  unavailable = true;
+  await page.reload();
+  await expect(page.locator('[data-slot="avatar-fallback"]')).toHaveText('O');
+  await expect(logo).toHaveCount(0);
+});
+
 test('sign-in refuses a disposable email address with a clear message', async ({ page }) => {
   await page.goto('/sign-in');
   await page.getByLabel('Email').fill(`${randomUUID()}@mailinator.com`);

@@ -22,6 +22,7 @@
         "rotate": ["BETTER_AUTH_SECRET"]
       },
       "keys": [
+        "APP_LOGO_URL",
         "COMPOSE_PROFILES",
         "STACK_MODES",
         "STAFF_AGENT_SEATS",

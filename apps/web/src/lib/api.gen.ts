@@ -25,6 +25,8 @@ export interface paths {
                         "application/json": {
                             sso: boolean;
                             appName: string;
+                            /** Format: uri */
+                            logoUrl?: string;
                         };
                     };
                 };

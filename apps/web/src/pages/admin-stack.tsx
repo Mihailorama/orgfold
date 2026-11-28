@@ -7,6 +7,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { BrandMark } from '@/components/patterns/brand-mark';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { PageContainer, PageHeader } from '@/components/patterns/page-header';
 import { QueryView } from '@/components/patterns/states';
@@ -183,7 +184,12 @@ function StackBody({ stack }: { stack: Stack }) {
         description="Settings for this Orgfold installation. Change them with pnpm run infra."
       >
         <dl className="grid gap-4 text-sm sm:grid-cols-3">
-          <Fact label="Name" value={stack.profile.name} />
+          <div>
+            <dt className="text-muted-foreground">Name</dt>
+            <dd className="mt-1">
+              <BrandMark fallbackName={stack.profile.name} />
+            </dd>
+          </div>
           <Fact label="Address" value={stack.profile.address} />
           <Fact label="Mail sender" value={stack.profile.mailFrom ?? 'Not set'} />
         </dl>

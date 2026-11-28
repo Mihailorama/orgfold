@@ -102,6 +102,20 @@ describe('platform', () => {
     });
   });
 
+  it('exposes an installation mark from configured storage through public auth config', async () => {
+    const saved = { logo: env.APP_LOGO_URL, storage: env.S3_PUBLIC_ORIGIN };
+    try {
+      env.S3_PUBLIC_ORIGIN = 'https://storage.example.test:8443';
+      env.APP_LOGO_URL = 'https://storage.example.test:8443/public/logo.png';
+      expect((await app.inject('/api/auth-config')).json().logoUrl).toBe(env.APP_LOGO_URL);
+      env.APP_LOGO_URL = 'https://outside.example.test/public/logo.png';
+      expect((await app.inject('/api/auth-config')).json().logoUrl).toBeUndefined();
+    } finally {
+      env.APP_LOGO_URL = saved.logo;
+      env.S3_PUBLIC_ORIGIN = saved.storage;
+    }
+  });
+
   it('rejects anonymous and cross-origin requests', async () => {
     expect((await call(null, 'GET', '/api/projects')).statusCode).toBe(401);
     const evil = await app.inject({

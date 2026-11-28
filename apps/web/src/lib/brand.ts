@@ -12,10 +12,11 @@ export function useAuthConfig() {
   });
 }
 
-export function useAppName() {
-  const name = useAuthConfig().data?.appName;
+export function useCompanyBrand() {
+  const config = useAuthConfig().data;
+  const name = config?.appName;
   useEffect(() => {
     if (name) document.title = name;
   }, [name]);
-  return name ?? '';
+  return { name, logoUrl: config?.logoUrl };
 }

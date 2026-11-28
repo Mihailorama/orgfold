@@ -720,6 +720,25 @@ test('a hand-set APP_NAME stays until the answers name the product', () => {
   assert.equal(render(a, { APP_NAME: 'Acme' }).env.APP_NAME, 'Orbit');
 });
 
+test('ORGFOLD-98: deployment branding uses the configured public storage origin', () => {
+  const a = answers();
+  const logo = 'https://s3.app.example.com/branding/logo.png';
+  assert.equal(render(a, { APP_LOGO_URL: logo }, { secrets }).env.APP_LOGO_URL, logo);
+  a.product = { name: 'Orbit', logoUrl: '' };
+  assert.equal(render(a, { APP_LOGO_URL: logo }, { secrets }).env.APP_LOGO_URL, undefined);
+  a.product.logoUrl = logo;
+  assert.equal(render(a, {}, { secrets }).env.APP_LOGO_URL, logo);
+  for (const invalid of [
+    'http://s3.app.example.com/logo.png',
+    'https://other.example.com/logo.png',
+    'https://user:pass@s3.app.example.com/logo.png',
+    `${logo}?signature=secret`,
+  ]) {
+    a.product.logoUrl = invalid;
+    assert.ok(render(a, {}, { secrets }).invalid.includes('APP_LOGO_URL'));
+  }
+});
+
 test('a setting made by hand for a component (its keys) survives a re-run while it is on', () => {
   const a = answers();
   a.components.vault = { mode: 'install' };

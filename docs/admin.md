@@ -62,7 +62,10 @@ the account's role to `user`.
   Every probe gives up after 3 seconds. A connected database or S3 is checked the same way; mail
   and other connected services say "Not checked here" (`pnpm run infra -- verify` checks them).
   On-box tools are reached at their public address from the API container, so the server must
-  reach its own public IP (true on ordinary VPS hosts); "Open" is offered for those tools. The company block shows `APP_NAME`, the app's address and `MAIL_FROM`. How each component
+  reach its own public IP (true on ordinary VPS hosts); "Open" is offered for those tools. The
+  company block shows the installation name and mark, the app's address and `MAIL_FROM`. The
+  same mark appears on the sign-in page and the operator console.
+  How each component
   runs comes from `STACK_MODES`, which `pnpm run infra` writes (no secrets); a server set up
   before it was added shows a note to run setup (which also deploys the newest release). The page changes nothing on the servers:
   "Add" and "Change" offer each mode as a button ("Install on this server", "Connect the existing

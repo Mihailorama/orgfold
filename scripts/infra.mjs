@@ -16,6 +16,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { companyLogoUrl } from '../config/company-logo.ts';
 // One-command infrastructure setup (docs/setup.md, ADR 0032). Components: config/components.json.
 //   pnpm run infra [-- <env>]                    questions, then bootstrap, deploy, verify
 //   pnpm run infra -- plan [<env>]               (or --dry-run) what would change; changes nothing
@@ -163,6 +164,10 @@ export function validateAnswers(a) {
     'operators: e-mail addresses, comma-separated',
   );
   need(/^\w[\w.-]*$/.test(a.images?.version ?? ''), 'images.version: a release tag, e.g. v1.0.0');
+  need(
+    a.product?.logoUrl === undefined || typeof a.product.logoUrl === 'string',
+    'product.logoUrl: an HTTPS image URL or an empty string',
+  );
   if (modeOf(a, byId.smtp) === 'skip')
     need(Boolean(a.operators), 'operators: name the first operator when deferring SMTP');
   for (const c of catalog) {
@@ -331,8 +336,15 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     owned.add('APP_NAME');
     env.APP_NAME = a.product.name;
   }
+  if (a.product?.logoUrl !== undefined) {
+    owned.add('APP_LOGO_URL');
+    if (a.product.logoUrl) env.APP_LOGO_URL = a.product.logoUrl;
+    else delete env.APP_LOGO_URL;
+  }
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
+  if (env.APP_LOGO_URL && !companyLogoUrl(env.APP_LOGO_URL, env.S3_PUBLIC_ORIGIN))
+    invalid.push('APP_LOGO_URL');
   if (modeOf(a, byId.linear) === 'connect') {
     env.LINEAR_PREVIOUS_TRACKER =
       (current.TRACKER === 'linear' ? current.LINEAR_PREVIOUS_TRACKER : current.TRACKER) || 'plane';

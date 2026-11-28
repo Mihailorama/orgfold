@@ -16,6 +16,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { Redis } from 'ioredis';
 import { z } from 'zod';
+import { companyLogoUrl } from '../../../config/company-logo.ts';
 import { auth, ssoEnabled } from './auth.ts';
 import { db } from './db.ts';
 import { allowedOrigins, env } from './env.ts';
@@ -231,8 +232,18 @@ export async function buildApp() {
   // Public: tells the sign-in page whether to offer "Sign in with SSO".
   app.get(
     '/api/auth-config',
-    { schema: { response: { 200: z.object({ sso: z.boolean(), appName: z.string() }) } } },
-    async () => ({ sso: ssoEnabled, appName: env.APP_NAME }),
+    {
+      schema: {
+        response: {
+          200: z.object({ sso: z.boolean(), appName: z.string(), logoUrl: z.url().optional() }),
+        },
+      },
+    },
+    async () => ({
+      sso: ssoEnabled,
+      appName: env.APP_NAME,
+      logoUrl: companyLogoUrl(env.APP_LOGO_URL, env.S3_PUBLIC_ORIGIN),
+    }),
   );
   authRoute('/api/auth/*', 300, ['GET', 'POST']);
   // OAuth clients (the tools, docs/sso.md) post forms to these; scoped so other routes keep theirs.
