@@ -70,7 +70,12 @@ type Stack = {
   reported: boolean;
   checkedAt: string;
   components: Component[];
-  staffWorkspaces?: { name: string; userId: string; readableProjects: string[] }[];
+  staffWorkspaces?: {
+    name: string;
+    userId: string;
+    active?: boolean;
+    readableProjects: string[];
+  }[];
 };
 
 const GROUPS: [Group, string][] = [
@@ -172,7 +177,7 @@ function StackBody({ stack }: { stack: Stack }) {
 
       <Section
         title="Company"
-        description="Applied to every component at setup. Change it with pnpm run infra."
+        description="Settings for this Orgfold installation. Change them with pnpm run infra."
       >
         <dl className="grid gap-4 text-sm sm:grid-cols-3">
           <Fact label="Name" value={stack.profile.name} />
@@ -191,10 +196,15 @@ function StackBody({ stack }: { stack: Stack }) {
           <ul className="space-y-3 text-sm">
             {stack.staffWorkspaces.map((seat) => (
               <li key={seat.name} className="grid gap-1">
-                <span className="font-medium">{seat.name}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{seat.name}</span>
+                  <Badge variant="secondary">
+                    {seat.active === undefined ? 'Configured' : seat.active ? 'Active' : 'Blocked'}
+                  </Badge>
+                </div>
                 <span className="break-all text-muted-foreground">User {seat.userId}</span>
                 {seat.readableProjects.length ? (
-                  <ul className="list-disc space-y-1 ps-5" aria-label="Readable project IDs">
+                  <ul className="list-disc space-y-1 ps-5" aria-label="Configured project IDs">
                     {seat.readableProjects.map((id) => (
                       <li key={id} className="break-all">
                         {id}

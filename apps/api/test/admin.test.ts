@@ -241,7 +241,12 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(by.vault).toMatchObject({ description: expect.stringMatching(/\(Vaultwarden\)$/) });
     expect(body.components.some((c) => /docs\//.test(JSON.stringify(c)))).toBe(false);
     expect(body.staffWorkspaces).toEqual([
-      { name: 'first', userId: 'fixture-staff-user', readableProjects: [staffProjectId] },
+      {
+        name: 'first',
+        userId: 'fixture-staff-user',
+        active: false,
+        readableProjects: [staffProjectId],
+      },
     ]);
     expect(res.body).not.toContain(staffKeyDigest);
   });

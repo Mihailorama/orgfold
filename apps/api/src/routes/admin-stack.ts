@@ -103,7 +103,12 @@ const Stack = z.object({
   checkedAt: z.string(),
   components: z.array(Component),
   staffWorkspaces: z.array(
-    z.object({ name: z.string(), userId: z.string(), readableProjects: z.array(z.uuid()) }),
+    z.object({
+      name: z.string(),
+      userId: z.string(),
+      active: z.boolean(),
+      readableProjects: z.array(z.uuid()),
+    }),
   ),
 });
 export type StackComponent = z.infer<typeof Component>;
@@ -227,7 +232,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         reported: modes.size > 0,
         checkedAt: new Date().toISOString(),
         components,
-        staffWorkspaces: staffWorkspaceAssignments(),
+        staffWorkspaces: await staffWorkspaceAssignments(),
       };
     },
   );

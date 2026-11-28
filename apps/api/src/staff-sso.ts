@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { auditLog, member, organization, projects, type Tx, user, withOrg } from '@app/db';
 import { APIError } from 'better-auth/api';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from './db.ts';
 
@@ -68,12 +68,20 @@ function readConfig() {
 
 const staff = readConfig();
 
-export function staffWorkspaceAssignments() {
+export async function staffWorkspaceAssignments() {
   if (!staff) return [];
+  const seats = Object.entries(staff.seats);
+  if (!seats.length) return [];
+  const memberships = await activeStaffMemberships(
+    db,
+    staff.orgId,
+    seats.map(([, seat]) => seat.membershipId),
+  );
   const reads = Object.values(staff.projectReads);
-  return Object.entries(staff.seats).map(([userId, seat]) => ({
+  return seats.map(([userId, seat]) => ({
     name: seat.name,
     userId,
+    active: memberships.get(seat.membershipId) === userId,
     readableProjects: [
       ...new Set(
         reads
@@ -84,26 +92,31 @@ export function staffWorkspaceAssignments() {
   }));
 }
 
-async function activeStaffMembership(tx: typeof db | Tx, orgId: string, userId: string) {
-  const [access] = await tx
-    .select({
-      id: member.id,
-      suspendedAt: organization.suspendedAt,
-      requireTwoFactor: organization.requireTwoFactor,
-      twoFactorEnabled: user.twoFactorEnabled,
-      emailVerified: user.emailVerified,
-    })
+async function activeStaffMemberships(tx: typeof db | Tx, orgId: string, membershipIds: string[]) {
+  const memberships = await tx
+    .select({ id: member.id, userId: member.userId })
     .from(member)
     .innerJoin(organization, eq(member.organizationId, organization.id))
     .innerJoin(user, eq(member.userId, user.id))
-    .where(and(eq(member.organizationId, orgId), eq(member.userId, userId)))
-    .limit(1);
-  if (
-    access?.emailVerified &&
-    !access.suspendedAt &&
-    (!access.requireTwoFactor || access.twoFactorEnabled)
-  )
-    return access.id;
+    .where(
+      and(
+        eq(member.organizationId, orgId),
+        inArray(member.id, membershipIds),
+        isNull(organization.suspendedAt),
+        eq(user.emailVerified, true),
+        or(eq(organization.requireTwoFactor, false), eq(user.twoFactorEnabled, true)),
+      ),
+    );
+  return new Map(memberships.map((row) => [row.id, row.userId]));
+}
+
+async function hasStaffMembership(
+  tx: typeof db | Tx,
+  orgId: string,
+  membershipId: string,
+  userId: string,
+) {
+  return (await activeStaffMemberships(tx, orgId, [membershipId])).get(membershipId) === userId;
 }
 
 function staffProjectGrant(token: string) {
@@ -116,7 +129,7 @@ function staffProjectGrant(token: string) {
 
 export async function verifyStaffProjectKey(token: string) {
   const grant = staffProjectGrant(token);
-  if (!grant || (await activeStaffMembership(db, grant.orgId, grant.userId)) !== grant.membershipId)
+  if (!grant || !(await hasStaffMembership(db, grant.orgId, grant.membershipId, grant.userId)))
     return null;
   return { orgId: grant.orgId, userId: grant.userId };
 }
@@ -126,7 +139,7 @@ export async function readStaffProject(token: string, projectId: string) {
   if (!grant?.projectIds.includes(projectId)) return null;
 
   return withOrg(db, grant.orgId, async (tx) => {
-    if ((await activeStaffMembership(tx, grant.orgId, grant.userId)) !== grant.membershipId) {
+    if (!(await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId))) {
       return null;
     }
     const [project] = await tx
@@ -152,7 +165,7 @@ export async function staffAgentClaims(user: { id: string } | null | undefined) 
     !staff ||
     !seat ||
     !user ||
-    (await activeStaffMembership(db, staff.orgId, user.id)) !== seat.membershipId
+    !(await hasStaffMembership(db, staff.orgId, seat.membershipId, user.id))
   ) {
     throw denied();
   }

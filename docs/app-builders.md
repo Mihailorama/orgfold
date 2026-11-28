@@ -131,7 +131,9 @@ configuration, use the key as `Authorization: Bearer <key>` on
 `GET /api/staff-agents/projects/<project-uuid>` from the tool. With `mcp-server` enabled, connect
 the seat's MCP client to `/mcp` with the same bearer header and use `get_company_project`.
 Keep the key out of model input and tool output. Assign the same project ID to multiple seats to
-share that project brief. The owner can see the configured reads under **Stack → Staff workspace access**.
+share that project brief. Under **Stack → Staff workspace access** the owner can see the
+configured reads and whether each seat still has a verified membership that meets the
+organization's 2FA policy.
 
 The product API checks the grant, staff membership and required two-factor enrollment on every call,
 including scheduled calls. It checks the target against the staff organization using RLS and

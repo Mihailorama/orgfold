@@ -62,6 +62,7 @@ const { allowedOrigins, env } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
 const { syncOperators } = await import('../src/operator-guard.ts');
 const { syncSsoClients } = await import('../src/sso.ts');
+const { staffWorkspaceAssignments } = await import('../src/staff-sso.ts');
 const { signUp } = await import('./sign-in.ts');
 
 const app = await buildApp();
@@ -335,10 +336,15 @@ describe('staff single sign-on', () => {
       expect((await project(outsideProjectId)).isError).toBe(true);
       expect((await tool(sharedProjectId, access_token)).statusCode).toBe(404);
       expect((await tool(sharedProjectId, projectTokens[index], 'PATCH')).statusCode).toBe(404);
+      const assignment = async () =>
+        (await staffWorkspaceAssignments()).find((seat) => seat.userId === id);
+      expect(await assignment()).toMatchObject({ active: true });
       await db.delete(orgMember).where(eq(orgMember.id, id));
+      expect(await assignment()).toMatchObject({ active: false });
       expect([401, 403]).toContain((await userinfo()).statusCode);
       expect((await check(label)).statusCode).toBe(403);
       expect((await tool(sharedProjectId)).statusCode).toBe(404);
+      expect(await assignment()).toMatchObject({ active: false });
       await expect(project(sharedProjectId)).rejects.toThrow('invalid API key');
       await agent.close();
       const denied = await refresh(refresh_token, staffGate);
