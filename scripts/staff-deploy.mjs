@@ -24,6 +24,7 @@ export function staffCredentialOwners(env, hash) {
       bindings.push([key, `project:${owner(grant.userId, grant.membershipId)}`]);
     }
   }
+  if (!env.STAFF_AGENT_DOMAIN) return bindings;
   for (const [user, seat] of Object.entries(staff.seats ?? {})) {
     if (!seat.membershipId || typeof seat.name !== 'string') continue;
     const suffix = seat.name.toUpperCase().replaceAll('-', '_');
@@ -98,7 +99,6 @@ export function staffDeployment(env, compose) {
   const caddyEnv = {};
   const secrets = {};
   const sites = [];
-  const projectCredentials = [];
   const projectDigests = new Set();
   for (const [hash, grant] of Object.entries(staff.projectReads ?? {})) {
     if (
@@ -170,15 +170,15 @@ export function staffDeployment(env, compose) {
         throw new Error(`${projectKey} requires mcp-server in FLAGS_ON and enabled`);
       }
     }
-    projectCredentials.push([suffix, projectToken ? digest(projectToken) : null]);
     const identity = JSON.stringify([staff.orgId, user, seat.membershipId]);
-    const volume = `staff-state-${digest(identity).slice(0, 24)}`;
+    const owner = digest(identity);
+    const volume = `staff-state-${owner.slice(0, 24)}`;
     if (volumes.includes(volume))
       throw new Error('staff workspaces must have distinct memberships');
     const network = `staff-${name}`;
     const dashboard = `STAFF_RUNTIME_DASHBOARD_${suffix}`;
     const cookie = `STAFF_RUNTIME_COOKIE_${suffix}`;
-    const derive = (purpose) => createHmac('sha256', secret).update(`staff:${purpose}:${identity}`);
+    const derive = (purpose) => createHmac('sha256', secret).update(`staff:${purpose}:${owner}`);
     secrets[dashboard] = derive('dashboard').digest('hex');
     secrets[cookie] = `${derive('cookie').digest('base64url')}=`;
     caddyEnv[dashboard] = ref(dashboard);
@@ -275,18 +275,6 @@ export function staffDeployment(env, compose) {
   }
   secrets.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = redirects.join(',');
   secrets.STAFF_RUNTIME_NETWORKS = networks.join(' ');
-  const bindings = staffCredentialOwners(env, digest).sort();
-  secrets.STAFF_RUNTIME_ACCESS = digest(
-    JSON.stringify([
-      staff,
-      bindings,
-      redirects,
-      projectCredentials.sort(),
-      digest(secret),
-      digest(gateSecret),
-    ]),
-  );
-  for (const [hash, owner] of bindings) secrets[`STAFF_RUNTIME_KEY_${hash}`] = owner;
   const insert = (marker, lines) => {
     if (!compose.includes(marker))
       throw new Error('release does not support managed staff workspaces');

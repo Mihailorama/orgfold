@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -241,9 +242,15 @@ esac`,
   run('console.example.test', 'a', ['--rollback']);
   assert.equal(read(login), 'owned-by-console');
   writeFileSync(join(target, '.caddy-root.crt'), 'fixture-ca', { mode: 0o600 });
+  const projectKey = createHash('sha256').update('fixture-project-key').digest('hex');
+  const assignments = {
+    orgId: 'org',
+    seats: { user: { name: 'first', membershipId: 'member' } },
+    projectReads: { [projectKey]: { userId: 'user', membershipId: 'member', projectIds: ['p'] } },
+  };
   staffConfig = [
     'STAFF_AGENT_DOMAIN=agents.example.test',
-    'STAFF_AGENT_SEATS={"orgId":"org","seats":{"user":{"name":"first","membershipId":"member"}}}',
+    `STAFF_AGENT_SEATS=${JSON.stringify(assignments)}`,
     'SSO_STAFF_AGENT_GATE_SECRET=fixture-long-staff-agent-gate-secret',
     'STAFF_AGENT_MODEL_URL=https://model.example.test/v1',
     'STAFF_AGENT_MODEL=test-model',
@@ -280,12 +287,25 @@ esac`,
   ]);
   writeFileSync(join(target, 'secrets.env'), legacy);
   rmSync(join(target, 'staff-credential-bindings'));
+  writeFileSync(join(target, 'release.pending'), 'pending-legacy');
   run('old.example.test', 'a', ['--rollback']);
   assert.doesNotMatch(read('compose.yaml'), /staff-first-agent:/);
   assert.doesNotMatch(read('secrets.env'), /STAFF_RUNTIME_/);
   assert.throws(() => read('sites/staff-workspaces.caddy'), { code: 'ENOENT' });
   assert.equal(statSync(join(target, '.caddy-root.crt')).mode & 0o777, 0o644);
-  staffConfig = staffConfig.replace('"membershipId":"member"', '"membershipId":"replacement"');
+  const originalStaffConfig = staffConfig;
+  staffConfig = staffConfig
+    .replace(/^STAFF_AGENT_DOMAIN=.*\n/m, '')
+    .replaceAll('member"', 'replacement"');
+  const manualReuse = deploy('old.example.test', 'e', ['--version', 'v9', '--skip-backup']);
+  assert.notEqual(manualReuse.status, 0);
+  assert.match(manualReuse.stderr, /staff credential was previously assigned/);
+  delete assignments.projectReads[projectKey];
+  assignments.seats.user.membershipId = 'replacement';
+  staffConfig = originalStaffConfig.replace(
+    /^STAFF_AGENT_SEATS=.*$/m,
+    `STAFF_AGENT_SEATS=${JSON.stringify(assignments)}`,
+  );
   const reused = deploy('old.example.test', 'e', ['--version', 'v9', '--skip-backup']);
   assert.notEqual(reused.status, 0);
   assert.match(reused.stderr, /staff credential was previously assigned/);
@@ -300,4 +320,20 @@ esac`,
   assert.notEqual(restoreOldStaff.status, 0);
   assert.match(restoreOldStaff.stderr, /rollback would restore different staff access/);
   assert.match(read('release.env'), /RELEASE_VERSION=v10/);
+  staffConfig = staffConfig.replace(
+    'fixture-long-staff-agent-gate-secret',
+    'fixture-rotated-staff-agent-gate-secret',
+  );
+  run('old.example.test', 'a', ['--version', 'v11', '--skip-backup']);
+  assert.match(
+    deploy('old.example.test', 'f', ['--rollback']).stderr,
+    /rollback would restore different staff access/,
+  );
+  staffConfig += 'FLAGS_OFF=mcp-server\n';
+  run('old.example.test', 'b', ['--version', 'v12', '--skip-backup']);
+  assert.match(
+    deploy('old.example.test', 'a', ['--rollback']).stderr,
+    /rollback would restore different staff access/,
+  );
+  assert.match(read('release.env'), /RELEASE_VERSION=v12/);
 });

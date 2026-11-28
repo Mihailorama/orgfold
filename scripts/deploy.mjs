@@ -11,7 +11,7 @@
 // Secrets travel only on the stdin of `ssh ... sh -s`: never in argv, never printed.
 // Design and server layout: docs/deploy.md, ADR 0016.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -251,6 +251,20 @@ const staffCredentialCheck = `bind_staff_credentials() (
     END { for (key in owners) print key "=" owners[key] }
   ' "$tmp/owners" "$tmp/incoming" > "$tmp/bindings" || { echo "staff credential was previously assigned to a different membership or purpose" >&2; exit 2; }
   mv "$tmp/bindings" staff-credential-bindings
+)
+check_staff_rollback() (
+  umask 077
+  tmp=$(mktemp -d .staff-rollback.XXXXXXXX)
+  trap 'rm -rf "$tmp"' EXIT
+  tar -xOf "$1" secrets.env > "$tmp/previous"
+  if ! grep -q '^STAFF_AGENT_SEATS=.' "$tmp/previous"; then exit 0; fi
+  effective() {
+    sed -n -E '/^(STAFF_AGENT_[A-Z0-9_]+|STAFF_RUNTIME_(COOKIE_|DASHBOARD_)[A-Z0-9_]+|SSO_STAFF_AGENT_GATE_[A-Z0-9_]+|FLAGS_(ON|OFF)|BETTER_AUTH_SECRET)=/p' "$1" | LC_ALL=C sort
+  }
+  effective "$tmp/previous" > "$tmp/previous-staff"
+  effective secrets.env > "$tmp/current-staff"
+  cmp -s "$tmp/previous-staff" "$tmp/current-staff" ||
+    { echo "rollback would restore different staff access; deploy the recovery release with the current assignments" >&2; exit 1; }
 )
 `;
 // Check the activated address, including after restoring an older domain or TLS configuration.
@@ -513,15 +527,10 @@ rm release.pending
 
 if (mode === 'rollback') {
   console.log(`rolling back ${envName} on ${host}`);
-  const ok = run(`${locked}${snapshots}${loginFiles}
+  const ok = run(`${locked}${snapshots}${loginFiles}${staffCredentialCheck}
 [ -f release.prev.tar ] || { echo "no complete previous release in ${dir}" >&2; exit 1; }
-previous_staff=$(tar -xOf release.prev.tar secrets.env | sed -n 's/^STAFF_AGENT_SEATS=//p')
-previous_access=$(tar -xOf release.prev.tar secrets.env | sed -n 's/^STAFF_RUNTIME_ACCESS=//p')
-if [ -n "$previous_staff$previous_access" ] &&
-  { [ "$previous_staff" != "$(sed -n 's/^STAFF_AGENT_SEATS=//p' secrets.env)" ] ||
-    [ "$previous_access" != "$(sed -n 's/^STAFF_RUNTIME_ACCESS=//p' secrets.env)" ]; }; then
-  echo "rollback would restore different staff access; deploy the recovery release with the current assignments" >&2; exit 1
-fi
+check_staff_rollback release.prev.tar
+bind_staff_credentials /dev/null
 # Only a verified active configuration may become the return target after rollback.
 rm -f release.return.tar
 if [ ! -f release.pending ] && [ -f release.good.tar ] && tar -df release.good.tar >/dev/null 2>&1; then
@@ -544,21 +553,31 @@ ${log('rollback')}`);
 
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
 let staff;
+let staffKeys;
 try {
   staff = staffDeployment(
     env,
     env.STAFF_AGENT_DOMAIN ? releaseFile('compose.prod.yaml').toString('utf8') : '',
   );
+  staffKeys = staffCredentialOwners(env, (value) =>
+    createHash('sha256').update(value).digest('hex'),
+  );
 } catch (err) {
   die(`staff workspace configuration: ${err.message}`);
 }
-const targetSecrets = staff
-  ? `${revisionSecrets.replace(/^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.*\n?/gm, '').trimEnd()}\n${Object.entries(
-      staff.secrets,
-    )
+const runtime = Object.assign(
+  {},
+  staff?.secrets,
+  Object.fromEntries(staffKeys.map(([hash, owner]) => [`STAFF_RUNTIME_KEY_${hash}`, owner])),
+);
+const baseSecrets = staff
+  ? revisionSecrets.replace(/^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.*\n?/gm, '')
+  : revisionSecrets;
+const targetSecrets = Object.keys(runtime).length
+  ? `${baseSecrets.trimEnd()}\n${Object.entries(runtime)
       .map(([k, v]) => `${k}=${v}`)
       .join('\n')}\n`
-  : revisionSecrets;
+  : baseSecrets;
 let images;
 try {
   images = existingRelease
