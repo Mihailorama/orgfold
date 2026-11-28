@@ -482,7 +482,7 @@ describe('staff single sign-on', () => {
           expect.objectContaining({
             id: approved,
             description: publishedUpdate,
-            previousDescription: null,
+            previousDescription: launchBrief,
           }),
         );
         expect(preview.json()).not.toContainEqual(expect.objectContaining({ id: prior!.id }));
@@ -516,6 +516,7 @@ describe('staff single sign-on', () => {
       expect((await tool(sharedProjectId)).statusCode).toBe(404);
       expect((await downloadTable(sharedProjectId, sharedTableId)).statusCode).toBe(404);
       await expect(project(sharedProjectId)).rejects.toThrow('invalid API key');
+      await expect(readTable(sharedProjectId, sharedTableId)).rejects.toThrow('invalid API key');
       await agent.close();
       const denied = await refresh(refresh_token, staffGate);
       expect(denied.statusCode, denied.body).toBe(403);
