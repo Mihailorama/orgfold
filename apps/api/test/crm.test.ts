@@ -1,9 +1,10 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { WorkflowNotFoundError } from '@temporalio/client';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { auth } from '../src/auth.ts';
-import { pool } from '../src/db.ts';
+import { db, pool } from '../src/db.ts';
 import { allowedOrigins, env } from '../src/env.ts';
 import { ensureBucket, getJson, putJson } from '../src/s3.ts';
 import { closeTemporal, crmWorkflowId, startCrmSync, temporal } from '../src/temporal.ts';
@@ -179,9 +180,26 @@ describe('tawk.to visitor chat -> CRM', () => {
       .digest('hex');
     const legacyId = `tawk:${legacyHash}`;
     const legacyKey = `crm-support/${legacy.time.slice(0, 10)}/${legacyHash}.json`;
-    await startCrmSync({ eventId: legacyId, kind: 'tawk.chat', supportKey: legacyKey });
-    await started(legacyId); // old deliveries could close without a receipt in S3
-    expect((await send(legacy)).json()).toEqual({ action: 'duplicate' });
+    let replay: ReturnType<typeof send> | undefined;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${legacyId}, 0))`);
+      replay = send(legacy);
+      await expect
+        .poll(async () => {
+          const { rows } = await tx.execute<{ blocked: boolean }>(sql`
+          select exists (
+            select 1 from pg_locks held
+            join pg_locks waiting using (locktype, database, classid, objid, objsubid)
+            where held.locktype = 'advisory' and held.pid = pg_backend_pid() and not waiting.granted
+          ) as blocked
+        `);
+          return rows[0]?.blocked;
+        })
+        .toBe(true);
+      await startCrmSync({ eventId: legacyId, kind: 'tawk.chat', supportKey: legacyKey });
+      await started(legacyId); // old deliveries could close without a receipt in S3
+    });
+    expect((await replay!).json()).toEqual({ action: 'duplicate' });
     expect(await getJson(env.S3_BUCKET, legacyKey)).toBeNull();
   });
 });
