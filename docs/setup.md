@@ -215,8 +215,8 @@ or connect to an existing Solidtime instance and GLPI portal.
   `SOLIDTIME_API_TOKEN` and set the organization UUID in the encrypted environment as above.
   Automatic Solidtime telemetry and update checks are disabled. Keep the `solidtime_storage`
   volume with your database backups as described in [Backups](backups.md).
-  When company SMTP is connected, installed Solidtime uses the same sender and transport for
-  its invitations and password resets. A plain `smtp://` URL requires STARTTLS by default.
+  Each deployment of installed Solidtime uses the current company SMTP sender and transport
+  for invitations and password resets. A plain `smtp://` URL requires STARTTLS by default.
   `smtps://` uses TLS from the start. Credential-free `?tls=none` is supported for a local
   mail catcher. With SMTP skipped, Solidtime continues to capture messages in memory.
   [ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)

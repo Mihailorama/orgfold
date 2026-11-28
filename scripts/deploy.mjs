@@ -16,6 +16,7 @@ import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { latestRelease, registryDigest } from './registry.mjs';
+import { solidtimeMail, solidtimeMailKeys } from './solidtime-mail.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 import { staffCredentialOwners, staffDeployment } from './staff-deploy.mjs';
 
@@ -576,6 +577,12 @@ ${log('rollback')}`);
 }
 
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
+let companyMail;
+try {
+  companyMail = solidtimeMail(env);
+} catch (err) {
+  die(`Solidtime company mail profile has invalid ${err.message}`);
+}
 let staff;
 let staffKeys;
 try {
@@ -598,13 +605,18 @@ try {
 }
 const runtime = Object.assign(
   {},
+  companyMail,
   staff?.secrets,
   env.STAFF_AGENT_SEATS ? { STAFF_RUNTIME_OWNERS_VERSION: '1' } : {},
   Object.fromEntries(staffKeys.map(([hash, owner]) => [`STAFF_RUNTIME_KEY_${hash}`, owner])),
 );
+const withoutOldMail = revisionSecrets
+  .split('\n')
+  .filter((line) => !solidtimeMailKeys.includes(line.split('=', 1)[0]))
+  .join('\n');
 const baseSecrets = staff
-  ? revisionSecrets.replace(/^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.*\n?/gm, '')
-  : revisionSecrets;
+  ? withoutOldMail.replace(/^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.*\n?/gm, '')
+  : withoutOldMail;
 const targetSecrets = Object.keys(runtime).length
   ? `${baseSecrets.trimEnd()}\n${Object.entries(runtime)
       .map(([k, v]) => `${k}=${v}`)

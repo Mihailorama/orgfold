@@ -22,6 +22,7 @@ import {
   takeEntered,
   validateAnswers,
 } from './infra.mjs';
+import { solidtimeMail } from './solidtime-mail.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 
 const answers = () => ({
@@ -110,34 +111,39 @@ test('ORGFOLD-98: installed Solidtime reuses the company mail profile without we
   };
   const out = render(a, {}, { secrets: input });
   assert.deepEqual(out.invalid, []);
-  assert.equal(out.env.SOLIDTIME_MAILER, 'smtp');
-  assert.equal(out.env.SOLIDTIME_MAIL_FROM_ADDRESS, 'no-reply@example.com');
-  assert.equal(out.env.SOLIDTIME_MAIL_FROM_NAME, 'Workspace');
+  assert.equal(out.env.SOLIDTIME_MAIL_URL, undefined);
+  const runtime = solidtimeMail(out.env);
+  assert.equal(runtime.SOLIDTIME_MAILER, 'smtp');
+  assert.equal(runtime.SOLIDTIME_MAIL_FROM_ADDRESS, 'no-reply@example.com');
+  assert.equal(runtime.SOLIDTIME_MAIL_FROM_NAME, 'Workspace');
   assert.equal(
-    out.env.SOLIDTIME_MAIL_URL,
+    runtime.SOLIDTIME_MAIL_URL,
     'smtp://fixture:p%24ss@smtp.example.test:587?require_tls=true',
   );
   const implicit = render(a, out.env, {
     secrets: { ...input, SMTP_URL: 'smtps://fixture:credential@smtp.example.test' },
   });
   assert.equal(
-    implicit.env.SOLIDTIME_MAIL_URL,
+    solidtimeMail(implicit.env).SOLIDTIME_MAIL_URL,
     'smtp://fixture:credential@smtp.example.test:465?scheme=smtps',
   );
   const development = render(a, out.env, {
     secrets: { ...input, SMTP_URL: 'smtp://mailpit:1025?tls=none' },
   });
-  assert.equal(development.env.SOLIDTIME_MAIL_URL, 'smtp://mailpit:1025?auto_tls=false');
+  assert.equal(
+    solidtimeMail(development.env).SOLIDTIME_MAIL_URL,
+    'smtp://mailpit:1025?auto_tls=false',
+  );
   const unsafe = render(a, out.env, {
     secrets: { ...input, SMTP_URL: 'smtp://fixture:credential@smtp.example.test?tls=none' },
   });
   assert.ok(unsafe.invalid.includes('SMTP_URL'));
   assert.equal(unsafe.env.SOLIDTIME_MAIL_URL, undefined);
   a.components.smtp = { mode: 'skip' };
-  assert.equal(render(a, out.env, { secrets }).env.SOLIDTIME_MAIL_URL, undefined);
+  assert.deepEqual(solidtimeMail(render(a, out.env, { secrets }).env), {});
   a.components.smtp = answers().components.smtp;
   a.components.solidtime = { mode: 'connect', SOLIDTIME_URL: 'https://time.example.test' };
-  assert.equal(render(a, out.env, { secrets }).env.SOLIDTIME_MAIL_URL, undefined);
+  assert.deepEqual(solidtimeMail(render(a, out.env, { secrets }).env), {});
 });
 
 test('ORGFOLD-99: Solidtime credentials stay with the instance that issued them', () => {
@@ -265,6 +271,7 @@ test('apply keeps the installed images; ordinary setup builds the committed prod
   a.tls = 'internal';
   a.images.source = 'server';
   a.components.llm = { mode: 'skip' };
+  a.components.gate = { mode: 'install' };
   const answersFile = join(dir, 'answers.json');
   const envFile = join(dir, 'fake.env');
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -308,7 +315,7 @@ case "$command" in
   *stack-plan.ts*" claim "*) echo claim >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
-  *'twenty curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
+  *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
   *'tar -xf'*) sh -c "$command";;
   *'sh -s')
     script=$(cat)
@@ -398,6 +405,37 @@ esac`,
     assert.match(
       release,
       new RegExp(`^IMAGE_${name}=sha256:${String(i + 1).padStart(64, '0')}$`, 'm'),
+    );
+  }
+  // The derived runtime changes must not broaden the approved canonical settings.
+  writeFileSync(envFile, originalEnv);
+  writeFileSync(answersFile, JSON.stringify(a));
+  let canonical = out.env;
+  for (const mode of ['install', 'skip']) {
+    writeFileSync(
+      join(dir, 'plan.json'),
+      JSON.stringify({
+        status: 'approved',
+        stackVersion: stackConfigRevision(canonical),
+        liveVersion: stackConfigRevision(canonical),
+        liveModes: canonical.STACK_MODES,
+        revision: 'a'.repeat(64),
+        actions: [{ component: 'solidtime', mode }],
+      }),
+    );
+    const result = apply('pass');
+    assert.equal(result.status, 0, result.stderr);
+    const stored = readFileSync(envFile, 'utf8');
+    assert.doesNotMatch(stored, /^SOLIDTIME_MAIL_/m);
+    assert.match(stored, new RegExp(`solidtime:${mode}`));
+    canonical = Object.fromEntries(
+      stored
+        .trim()
+        .split('\n')
+        .map((line) => {
+          const divider = line.indexOf('=');
+          return [line.slice(0, divider), line.slice(divider + 1)];
+        }),
     );
   }
 });

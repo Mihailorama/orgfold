@@ -29,6 +29,7 @@ import { companyLogoUrl } from '../config/company-logo.ts';
 // deploy/env/<env>.enc.env (DEPLOY_ENV_FILE), piped into sops on stdin. Nothing prints a value:
 // plans show key names. SSH: your ssh config and agent (DEPLOY_SSH_CONFIG: another config file).
 import { latestRelease } from './registry.mjs';
+import { solidtimeMail, solidtimeMailKeys } from './solidtime-mail.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -223,53 +224,6 @@ function sameSolidtimeInstance(mode, url, current, rendered) {
   return Boolean(origin && origin === URL.parse(current.SOLIDTIME_URL ?? '')?.origin);
 }
 
-const solidtimeMailKeys = [
-  'SOLIDTIME_MAILER',
-  'SOLIDTIME_MAIL_URL',
-  'SOLIDTIME_MAIL_FROM_ADDRESS',
-  'SOLIDTIME_MAIL_FROM_NAME',
-];
-
-// ORGFOLD-98: adapt the company SMTP profile to the on-box Solidtime mailer.
-function solidtimeMail(env, invalid) {
-  const url = URL.parse(env.SMTP_URL);
-  if (
-    !url?.hostname ||
-    !['smtp:', 'smtps:'].includes(url.protocol) ||
-    !['', '/'].includes(url.pathname)
-  ) {
-    invalid.push('SMTP_URL');
-    return;
-  }
-  const implicit = url.protocol === 'smtps:';
-  const tls = url.searchParams.getAll('tls').filter(Boolean);
-  const plain = tls.length === 1 && tls[0] === 'none';
-  if (plain && (url.username || url.password)) {
-    invalid.push('SMTP_URL');
-    return;
-  }
-  const sender = env.MAIL_FROM.trim();
-  const mailbox = /^([^<>]*)<([^<>]+)>$/.exec(sender);
-  const address = (mailbox?.[2] ?? sender).trim();
-  const name = mailbox?.[1].trim().replace(/^"(.*)"$/, '$1') || env.APP_NAME || 'Workspace';
-  if (/[\r\n\0]/.test(sender + name) || !/^[^\s@<>,;:\\"]+@[^\s@<>,;:\\"]+$/.test(address)) {
-    invalid.push('MAIL_FROM');
-    return;
-  }
-  // Laravel selects the transport from the URL scheme and passes TLS options to Symfony.
-  url.protocol = 'smtp:';
-  if (!Number(url.port)) url.port = implicit && !plain ? '465' : '587';
-  url.pathname = '';
-  url.hash = '';
-  url.search = plain ? 'auto_tls=false' : implicit ? 'scheme=smtps' : 'require_tls=true';
-  return {
-    SOLIDTIME_MAILER: 'smtp',
-    SOLIDTIME_MAIL_URL: url.href.replaceAll('$', '%24'),
-    SOLIDTIME_MAIL_FROM_ADDRESS: address,
-    SOLIDTIME_MAIL_FROM_NAME: name,
-  };
-}
-
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
 export function render(a, current = {}, { rotate = [], secrets = {}, previous, source } = {}) {
   const vars = {
@@ -391,8 +345,11 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   for (const key of solidtimeMailKeys) owned.add(key);
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
-  if (modeOf(a, byId.solidtime) === 'install' && env.SMTP_URL && env.MAIL_FROM)
-    Object.assign(env, solidtimeMail(env, invalid));
+  try {
+    solidtimeMail(env);
+  } catch (error) {
+    invalid.push(error.message);
+  }
   if (
     env.APP_LOGO_URL &&
     !companyLogoUrl(

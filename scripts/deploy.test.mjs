@@ -400,4 +400,24 @@ esac`,
   const missingSecret = deploy('new.example.test', 'd', ['--version', 'v2', '--skip-backup']);
   assert.match(missingSecret.stderr, /set SSO_STAFF_AGENT_GATE_SECRET/);
   assert.match(read('release.env'), /RELEASE_VERSION=v1/);
+
+  target = join(root, 'company-mail');
+  mkdirSync(target);
+  const installedMail = 'COMPOSE_PROFILES=llm-cli,solidtime\n';
+  staffConfig = `${installedMail}SMTP_URL=smtp://fixture:original@smtp.example.test\nMAIL_FROM=Orbit <mail@example.test>\n`;
+  run('old.example.test', 'a', ['--version', 'v1', '--skip-backup']);
+  assert.match(
+    read('secrets.env'),
+    /^SOLIDTIME_MAIL_URL=smtp:\/\/fixture:original@smtp.example.test:587\?require_tls=true$/m,
+  );
+  staffConfig = staffConfig
+    .replace('fixture:original', 'fixture:rotated')
+    .replace('Orbit <mail', 'New Orbit <mail');
+  run('old.example.test', 'b', ['--version', 'v2', '--skip-backup']);
+  assert.match(read('secrets.env'), /^SOLIDTIME_MAIL_URL=.*rotated.*$/m);
+  assert.match(read('secrets.env'), /^SOLIDTIME_MAIL_FROM_NAME=New Orbit$/m);
+  assert.doesNotMatch(read('secrets.env'), /fixture:original/);
+  staffConfig = installedMail + 'SOLIDTIME_MAIL_URL=smtp://stale-copy@smtp.example.test\n';
+  run('old.example.test', 'c', ['--version', 'v3', '--skip-backup']);
+  assert.doesNotMatch(read('secrets.env'), /^SOLIDTIME_MAIL_/m);
 });
