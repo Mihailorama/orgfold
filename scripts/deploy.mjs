@@ -486,6 +486,12 @@ if (profiles.includes('booking')) {
 // Caddy sites of the enabled on-box profiles (deploy/sites/<profile>.caddy).
 const availableSites = releaseFiles('deploy/sites');
 const sites = profiles.filter((p) => availableSites.includes(`${p}.caddy`));
+const componentSetup = args.includes('--component-setup')
+  ? JSON.parse(releaseFile('config/components.json'))
+      .components.filter((c) => c.install?.after && profiles.includes(c.install.profile))
+      .map((c) => `(\n${releaseFile(c.install.after)}\n)\n`)
+      .join('')
+  : '';
 const release = `${Object.entries(images)
   .map(([k, v]) => `IMAGE_${k.toUpperCase()}=${v}`)
   .join('\n')}\nRELEASE_VERSION=${version ?? 'pinned'}\n`;
@@ -560,7 +566,7 @@ if ! docker compose run --rm -T migrate </dev/null; then
   exit 3
 fi
 apply_logins release.before-login.env deploy
-${up}${pending ? `printf '%s\\n' ${q(pending)} > release.pending` : `${promote}\nrm release.pending`}
+${up}${componentSetup}${pending ? `printf '%s\\n' ${q(pending)} > release.pending` : `${promote}\nrm release.pending`}
 rm -f release.before.tar release.before.pending release.before-login.env
 ${log(`deploy ${version ?? 'pinned'}`)}`,
   { status: true },

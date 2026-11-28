@@ -291,7 +291,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       },
     },
     async (req, reply) => {
-      if (!stackVersion()) {
+      if (!stackVersion() || (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION)) {
         throw httpError(409, 'this server has not reported its components yet (Stack page)');
       }
       const base = { stackVersion: stackVersion(), createdBy: req.operator.id };
@@ -355,15 +355,27 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       if (Date.now() - req.operator.signedInAt > REAUTH_MAX_AGE_SECONDS * 1000) {
         throw httpError(401, 'approving needs a recent sign-in: sign in again, then approve');
       }
-      const [plan] = await db.select().from(stackPlans).where(eq(stackPlans.id, req.params.id));
-      if (!plan) throw httpError(404, 'no such plan');
-      if (plan.stackVersion !== stackVersion()) {
-        throw httpError(409, 'the stack changed since this plan was made: ask again');
-      }
-      if (plan.status !== 'ready' || !plan.actions?.length) {
-        throw httpError(409, 'only a ready plan with actions can be approved');
-      }
       return db.transaction(async (tx) => {
+        const [plan] = await tx
+          .select()
+          .from(stackPlans)
+          .where(eq(stackPlans.id, req.params.id))
+          .for('update');
+        if (!plan) throw httpError(404, 'no such plan');
+        if (
+          plan.stackVersion !== stackVersion() ||
+          (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION)
+        ) {
+          throw httpError(409, 'the stack changed since this plan was made: ask again');
+        }
+        if (plan.status !== 'ready' || !plan.actions?.length) {
+          throw httpError(409, 'only a ready plan with actions can be approved');
+        }
+        const missing = toActions(plan.actions, plan.connect ?? {}).some((action) =>
+          action.fields.some((field) => field.entered === null && field.default === null),
+        );
+        if (missing) throw httpError(409, 'fill in the required connection fields before approval');
+
         const [row] = await tx
           .update(stackPlans)
           .set({ status: 'approved', approvedBy: req.operator.id, approvedAt: new Date() })

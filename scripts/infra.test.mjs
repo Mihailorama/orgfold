@@ -1,7 +1,7 @@
 // node --test 'scripts/*.test.mjs' (part of pnpm check:ts). `pnpm run infra` without a server:
 // catalog check, answers validation, env rendering, the plan (dry-run) and that no value leaks.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -126,7 +126,8 @@ test('apply builds the committed product on the target and completes only after 
   a.components.llm = { mode: 'skip' };
   const answersFile = join(dir, 'answers.json');
   const envFile = join(dir, 'fake.env');
-  const out = render(a, {}, { secrets });
+  const source = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const out = render(a, {}, { secrets, source });
   writeFileSync(answersFile, JSON.stringify(a));
   writeFileSync(
     envFile,
@@ -182,13 +183,12 @@ esac`,
   *) exit 1;;
 esac`,
   );
-  const apply = (verify) =>
+  const apply = (verify, usePlan = true) =>
     spawnSync(
       process.execPath,
       [
         'scripts/infra.mjs',
-        'apply',
-        'b8013176-c78b-4094-aa56-c30ac3d274ee',
+        ...(usePlan ? ['apply', 'b8013176-c78b-4094-aa56-c30ac3d274ee'] : []),
         '--answers',
         answersFile,
         '--yes',
@@ -207,6 +207,12 @@ esac`,
     );
   const trace = () => readFileSync(join(dir, 'trace'), 'utf8').trim().split('\n');
   const originalEnv = readFileSync(envFile, 'utf8');
+  writeFileSync(answersFile, JSON.stringify({ ...a, product: { name: 'Different product' } }));
+  const unauthorized = apply('pass');
+  assert.equal(unauthorized.status, 1);
+  assert.match(unauthorized.stderr, /settings outside the approved actions changed/);
+  assert.equal(readFileSync(envFile, 'utf8'), originalEnv);
+  writeFileSync(answersFile, JSON.stringify(a));
   const failed = apply('fail');
   assert.equal(failed.status, 1, failed.stderr);
   assert.match(failed.stderr, /checks?\(s\) failed/);
@@ -234,6 +240,15 @@ esac`,
     trace().filter((line) => !line.startsWith('build ')),
     ['claim', 'verify', 'release', 'claim', 'verify', 'accept', 'applied'],
   );
+  const verifiedEnv = readFileSync(envFile, 'utf8');
+  const setup = JSON.parse(readFileSync(answersFile, 'utf8'));
+  setup.product = { name: 'A new name' };
+  writeFileSync(answersFile, JSON.stringify(setup));
+  const failedSetup = apply('fail', false);
+  assert.equal(failedSetup.status, 1, failedSetup.stderr);
+  assert.match(failedSetup.stderr, /Candidate retained at .*candidate\.enc\.env/);
+  assert.equal(readFileSync(envFile, 'utf8'), verifiedEnv);
+  assert.equal(trace().filter((line) => line === 'accept').length, 1);
 });
 
 test('the catalog covers every prod profile and example.env key', () => {
@@ -372,7 +387,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, gate skip, openhands skip, bolt skip, hermes skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, linear skip, gate skip, openhands skip, bolt skip, hermes skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server

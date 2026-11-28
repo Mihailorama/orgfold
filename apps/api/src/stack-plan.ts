@@ -45,6 +45,7 @@ const plan = await db
     if (cmd === 'claim') {
       if (
         row.applyRunId ||
+        (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION) ||
         (env.STACK_CONFIG_REVISION && row.stackVersion !== liveVersion) ||
         revision(row) !== expected
       )

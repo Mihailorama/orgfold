@@ -77,7 +77,7 @@ the account's role to `user`.
   and TOTP) and the same installed configuration the plan was made for, and writes
   `operator.stack_plan.approved`. Then `pnpm run infra -- apply <id>` on the admin's machine reads
   the plan over SSH (`apps/api/src/stack-plan.ts` in the API container: SSH is the authorization),
-  checks the approval and stack again, asks for any missing connection fields, and shows
+  checks the approval and stack again and shows
   the infrastructure plan. Before making changes it claims that exact approval. The deploy
   checks the configuration fingerprint again after acquiring the installation lock. Only one
   plan can be in Applying at a time, and its connection fields cannot be edited while

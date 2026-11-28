@@ -180,8 +180,11 @@ and `DEPLOY_SSH_CONFIG` point at another env file or ssh config. Subscription lo
 
 ## When a run fails half-way
 
-Every step is check-then-act, so the fix is: read the message, fix the cause, run the same
-command again. It continues where it stopped.
+The installer updates the local answers and encrypted environment only after the target
+passes verification. When an ordinary setup fails after deployment begins, it prints the
+paths to its encrypted candidate and matching answers. Keep both while resolving the failure.
+To reuse the candidate's generated credentials, run setup with `DEPLOY_ENV_FILE` set to that
+candidate and `--answers` set to the printed answers file. Keep the resulting verified files.
 
 - **ssh fails**: `ssh root@<server>` by hand first. An unknown or changed host key stops the run
   (also with `--yes`): compare the fingerprint with your provider's console, accept it once by
