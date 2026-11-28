@@ -24,18 +24,28 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
     for arg do
       case "$arg" in
         *:/s|*:/s:ro) location=$(printf '%s' "$arg" | sed 's|:/s.*$||');;
-        claude-1.token|codex-1.auth.json) file="$location/$arg";;
-        *sha256sum*) inspect=1;;
+        *:/r|*:/r:ro) recovery=$(printf '%s' "$arg" | sed 's|:/r.*$||');;
+        claude-1.token|codex-1.auth.json) name="$arg";;
+        *'mktemp -d /r/'*) snapshot=1;;
+        *'rm -rf "/r/'*) cleanup=1;;
         *'rm -f'*) remove=1;;
+        rollback) rollback=1;;
       esac
     done
-    if [ "\${inspect:-}" = 1 ]; then
-      if [ -f "$file" ]; then sha256sum < "$file"; else echo missing; fi
+    if [ "\${snapshot:-}" = 1 ]; then
+      mkdir "$recovery/$name.console"
+      if [ -f "$location/$name" ]; then cp -p "$location/$name" "$recovery/$name.console/login"; fi
+    elif [ "\${cleanup:-}" = 1 ]; then
+      rm -rf "$recovery/$name.console"
     elif [ "\${remove:-}" = 1 ]; then
-      rm -f "$file"
+      if [ "\${rollback:-}" = 1 ] && [ -f "$recovery/$name.console/login" ]; then
+        cp -p "$recovery/$name.console/login" "$location/$name"
+      else
+        rm -f "$location/$name"
+      fi
     elif [ "$write" = -i ]; then
       if [ "$DEPLOY_TEST_MIGRATE" = fail-login ]; then exit 5; fi
-      cat > "$file"
+      cat > "$location/$name"
       if [ "$DEPLOY_TEST_MIGRATE" = interrupt-login ]; then exit 3; fi
     fi;;
 esac`,
@@ -148,6 +158,7 @@ esac`,
     'fail-login',
   );
   assert.equal(failedLogin.status, 1);
+  assert.equal(statSync(join(target, 'release.before-login.env')).mode & 0o077, 0);
   assert.match(failedLogin.stderr, /Roll back/);
   assert.equal(read(login), 'fixture-old.example.test');
   assert.match(read('secrets.env'), /LLM_CLI_CLAUDE_TOKEN=fixture-new.example.test/);
@@ -179,6 +190,23 @@ esac`,
     'fail-login',
   );
   assert.match(unmanaged.stderr, /deploy failed during activation/);
+  run('console.example.test', 'a', ['--rollback']);
+  assert.equal(read(login), 'owned-by-console');
+  const imported = deploy(
+    'new.example.test',
+    'b',
+    ['--version', 'v5', '--skip-backup'],
+    'interrupt-login',
+  );
+  assert.match(imported.stderr, /deploy failed during activation/);
+  assert.equal(read(login), 'fixture-new.example.test');
+  const abandoned = deploy(
+    'old.example.test',
+    'a',
+    ['--version', 'v6', '--skip-backup'],
+    'fail-login',
+  );
+  assert.match(abandoned.stderr, /deploy failed during activation/);
   run('console.example.test', 'a', ['--rollback']);
   assert.equal(read(login), 'owned-by-console');
 });
