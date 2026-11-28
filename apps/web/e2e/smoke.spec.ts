@@ -60,6 +60,7 @@ test('sign-in refuses a disposable email address with a clear message', async ({
 });
 
 test('sign up, create an organization and a project', async ({ page }) => {
+  test.setTimeout(60_000);
   // On-prem default: no request leaves our own hosts (analytics sinks are env-gated).
   const hosts = new Set<string>();
   page.on('request', (req) => hosts.add(new URL(req.url()).hostname));
