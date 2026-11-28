@@ -286,6 +286,9 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   generated.push('LLM_CLI_TOKEN');
   const keepToken = current.LLM_CLI_TOKEN && !rotate.includes('LLM_CLI_TOKEN');
   env.LLM_CLI_TOKEN = keepToken ? current.LLM_CLI_TOKEN : randomBytes(32).toString('hex');
+  generated.push('LLM_CLI_HERMES_TOKEN');
+  owned.add('LLM_CLI_HERMES_TOKEN');
+  env.LLM_CLI_HERMES_TOKEN = current.LLM_CLI_HERMES_TOKEN || randomBytes(32).toString('hex');
   env.IMAGE_LLM_CLI = llmCliTag(a.project, source);
   // The worker refuses every model without a contour; the console's choice needs one too.
   env.AI_CONTOUR ||= Object.keys(models.contours)[0];

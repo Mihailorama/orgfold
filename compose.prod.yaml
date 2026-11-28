@@ -354,6 +354,7 @@ services:
     environment:
       - LLM_CLI_TOKEN
       - LLM_CLI_CONFIG=${LLM_CLI_CONFIG:-/etc/llm-cli/config.json}
+      - LLM_CLI_HERMES_TOKEN
     volumes:
       - ${LLM_CLI_SECRETS_DIR:-./llm-cli-secrets}:/run/secrets/llm-cli
     # agents: Hermes (profile hermes) reaches the subscriptions here, and nothing else of the stack.
@@ -880,8 +881,8 @@ services:
       HERMES_DASHBOARD: "1"
       HERMES_DASHBOARD_PUBLIC_URL: ${HERMES_PUBLIC_URL:-}
       HERMES_DASHBOARD_SESSION_TOKEN: ${HERMES_SESSION_TOKEN:-}
-      # The model's key: llm-cli's token unless HERMES_LLM_BASE_URL points at another provider.
-      HERMES_LLM_API_KEY: ${HERMES_LLM_API_KEY:-${LLM_CLI_TOKEN:-}}
+      # Default to the inference-only key for llm-cli. A custom model uses its own key.
+      HERMES_LLM_API_KEY: ${HERMES_LLM_API_KEY:-${LLM_CLI_HERMES_TOKEN:-}}
     configs:
       - source: hermes_managed
         target: /etc/hermes/config.yaml

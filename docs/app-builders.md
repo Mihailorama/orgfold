@@ -71,8 +71,8 @@ PolyForm Noncommercial license needs a paid license per person for company use. 
   dashboard shows "Deployment session token" as the signed-in user. Never publish its port.
 - **Model.** Pinned in Hermes' managed config (`hermes_managed` in compose.prod.yaml, mounted
   read-only at `/etc/hermes/config.yaml`), so its Models page cannot change it. Default: llm-cli's
-  Claude subscription, `http://llm-cli:8080/claude/v1`, model `claude-sonnet-5-5`, with llm-cli's
-  token. A ChatGPT subscription: `HERMES_LLM_BASE_URL=http://llm-cli:8080/codex/v1`,
+  Claude subscription, `http://llm-cli:8080/claude/v1`, model `claude-sonnet-5-5`, with the
+  inference-only `LLM_CLI_HERMES_TOKEN`. A ChatGPT subscription: `HERMES_LLM_BASE_URL=http://llm-cli:8080/codex/v1`,
   `HERMES_LLM_MODEL=gpt-6.1-sol`. Any OpenAI-compatible provider: its base URL, model and
   `HERMES_LLM_API_KEY`. Calls do not go through the app's AI gateway, so they are not in
   `ai_calls` or the app's spend limit; a subscription is subject to its vendor's terms
@@ -85,10 +85,10 @@ PolyForm Noncommercial license needs a paid license per person for company use. 
 - **Where it runs.** Tools run inside its own container (`/opt/data`), no Docker socket. It sits on
   the `agents` network with Caddy and llm-cli only: no route to Postgres, Redis, Temporal, the API
   or the app builders; it can reach the internet. With an API key, code the agent runs can read
-  that key (as with OpenHands): use a key with a spending limit, used for nothing else. llm-cli's
-  token also opens llm-cli's sign-in endpoints, so on a subscription a prompt-injected agent with
-  tools could change the CLI logins; tools do not run on llm-cli today, keep it that way or give
-  Hermes an API key instead.
+  that key (as with OpenHands): use a key with a spending limit, used for nothing else. The default
+  Hermes key can call chat completions but cannot read or change subscription logins. When upgrading
+  a manual Compose deployment, set `LLM_CLI_HERMES_TOKEN` to a new random value of at least
+  32 characters. `pnpm run infra` creates it automatically.
 - **State.** `hermes_data` volume: settings, sessions (SQLite), memories, skills, schedules and the
   agent's files (docs/backups.md).
 - **Usage data.** Hermes' shared metrics are off by default (`telemetry.shared_metrics`, nothing is

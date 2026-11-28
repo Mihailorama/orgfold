@@ -77,6 +77,14 @@ test('ORGFOLD-99: path-based S3 endpoints keep the signing path separate from th
   assert.equal(env.S3_PUBLIC_ORIGIN, 'https://storage.example.test');
 });
 
+test('ORGFOLD-142: Hermes uses a separate model credential that survives a repeated setup', () => {
+  const a = answers();
+  const { env } = render(a, {}, { secrets });
+  assert.match(env.LLM_CLI_HERMES_TOKEN, /^[a-f0-9]{64}$/);
+  assert.notEqual(env.LLM_CLI_HERMES_TOKEN, env.LLM_CLI_TOKEN);
+  assert.equal(render(a, env, { secrets }).env.LLM_CLI_HERMES_TOKEN, env.LLM_CLI_HERMES_TOKEN);
+});
+
 test('apply builds the committed product on the target and completes only after verification', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-apply-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

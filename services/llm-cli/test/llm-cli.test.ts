@@ -15,6 +15,7 @@ const MESSAGES: Message[] = [
   { role: 'user', content: 'Summarize: Apollo' },
 ];
 const TOKEN = 'local-dev-llm-cli-token-0123456789abcdef';
+const HERMES_TOKEN = 'local-dev-hermes-token-0123456789abcdef';
 
 async function dir() {
   return mkdtemp(join(tmpdir(), 'llm-cli-test-'));
@@ -292,7 +293,11 @@ describe('HTTP shim', () => {
       });
     }
     const config: Config = { clis: { claude: { bin: FAKE, subscriptions } } };
-    const app = createApp(await load(config), { token: TOKEN, timeoutMs: 10_000 });
+    const app = createApp(await load(config), {
+      token: TOKEN,
+      inferenceToken: HERMES_TOKEN,
+      timeoutMs: 10_000,
+    });
     await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
     const post = (path: string, body: unknown, token = TOKEN) =>
@@ -316,6 +321,7 @@ describe('HTTP shim', () => {
       assert.equal(body.model, 'claude-haiku-5-5-20261101');
       assert.deepEqual(body.usage, { prompt_tokens: 17, completion_tokens: 7, total_tokens: 24 });
       const [call] = await lines(log);
+      assert.equal((await post('/claude/v1/chat/completions', request, HERMES_TOKEN)).status, 200);
       assert.equal(call.args[2], 'claude-haiku-5-5');
       assert.ok(call.envKeys.includes('HOME') && !call.envKeys.includes('LLM_CLI_TOKEN'));
       assert.equal((await post('/claude/v1/chat/completions', request, 'wrong')).status, 401);
@@ -375,7 +381,12 @@ describe('HTTP shim', () => {
       },
     };
     await writeFile(join(secrets, 'as-codex'), 'codex');
-    const app = createApp(await load(config), { token: TOKEN, timeoutMs: 10_000, config });
+    const app = createApp(await load(config), {
+      token: TOKEN,
+      inferenceToken: HERMES_TOKEN,
+      timeoutMs: 10_000,
+      config,
+    });
     await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
     const call = (method: string, path: string, body?: unknown, token = TOKEN) =>
@@ -386,6 +397,13 @@ describe('HTTP shim', () => {
       });
     try {
       assert.equal((await call('GET', '/logins', undefined, 'wrong')).status, 401);
+      assert.equal((await call('GET', '/logins', undefined, HERMES_TOKEN)).status, 401);
+      assert.equal(
+        (await call('PUT', '/logins/claude', { token: TOKEN }, HERMES_TOKEN)).status,
+        401,
+      );
+      assert.equal((await call('POST', '/logins/codex', undefined, HERMES_TOKEN)).status, 401);
+      assert.equal((await call('DELETE', '/logins/claude', undefined, HERMES_TOKEN)).status, 401);
       assert.deepEqual(await (await call('GET', '/logins')).json(), {
         claude: false,
         codex: false,

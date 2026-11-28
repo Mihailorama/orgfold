@@ -11,10 +11,8 @@
 - **Hermes on a subscription runs without tools** (ORGFOLD-122) (docs/app-builders.md). llm-cli
   answers text only (`services/llm-cli/src/server.ts` ignores `tools`, rejects `tool` messages and
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.
-  Fix options: tool calling in llm-cli (map OpenAI `tools` to the CLI's own tool protocol, which
-  conflicts with the no-tools rule that keeps the logins unreadable) or a separate, scoped llm-cli
-  token for Hermes without access to `/logins` before any tool path is opened. Until then the full
-  agent needs `HERMES_LLM_*` pointed at a provider with tool calling.
+  The default Hermes credential is scoped to inference. For tool calling the full agent needs
+  `HERMES_LLM_*` pointed at a provider that supports it.
 - **Staff agents need separate workspaces and explicit shared-data grants**
   ([ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/), recorded 2026-11-28).
   The single Hermes deployment shares memory and sessions between operators
