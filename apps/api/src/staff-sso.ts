@@ -11,9 +11,15 @@ import {
   withOrg,
 } from '@app/db';
 import { APIError } from 'better-auth/api';
-import { and, between, eq, getTableColumns, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, between, eq, getTableColumns, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { isStaffTable, MAX_STAFF_TABLE_BYTES } from '../../../config/staff-table.ts';
+import {
+  isStaffTable,
+  MAX_STAFF_TABLE_BYTES,
+  STAFF_TABLE_EXTENSION,
+  STAFF_TABLE_GENERIC_MIME_TYPES,
+  STAFF_TABLE_MIME_TYPES,
+} from '../../../config/staff-table.ts';
 import { db } from './db.ts';
 import { attachmentKey, readAttachmentText } from './s3.ts';
 
@@ -232,28 +238,39 @@ export async function findStaffSources(token: string, query: string) {
       .orderBy(projects.name, projects.id)
       .limit(limit + 1);
     const selected = matched.slice(0, limit);
-    const files =
-      selected.length && grant.tableIds.length
-        ? await tx
-            .select({
-              id: attachments.id,
-              projectId: attachments.projectId,
-              filename: attachments.filename,
-              type: attachments.contentType,
-            })
-            .from(attachments)
-            .where(
-              and(
-                inArray(
-                  attachments.projectId,
-                  selected.map(({ id }) => id),
-                ),
-                inArray(attachments.id, grant.tableIds),
-                between(attachments.size, 1, MAX_STAFF_TABLE_BYTES),
-              ),
-            )
-            .orderBy(attachments.filename, attachments.id)
-        : [];
+    const eligible = tx
+      .select({
+        id: attachments.id,
+        projectId: attachments.projectId,
+        filename: attachments.filename,
+        position: sql<number>`row_number() over (
+          partition by ${attachments.projectId} order by ${attachments.filename}, ${attachments.id}
+        )`.as('position'),
+      })
+      .from(attachments)
+      .where(
+        and(
+          inArray(
+            attachments.projectId,
+            selected.map(({ id }) => id),
+          ),
+          inArray(attachments.id, grant.tableIds),
+          between(attachments.size, 1, MAX_STAFF_TABLE_BYTES),
+          or(
+            inArray(attachments.contentType, STAFF_TABLE_MIME_TYPES),
+            and(
+              inArray(attachments.contentType, STAFF_TABLE_GENERIC_MIME_TYPES),
+              sql`${attachments.filename} ~* ${STAFF_TABLE_EXTENSION}`,
+            ),
+          ),
+        ),
+      )
+      .as('eligible_staff_tables');
+    const files = await tx
+      .select({ id: eligible.id, projectId: eligible.projectId, filename: eligible.filename })
+      .from(eligible)
+      .where(lte(eligible.position, limit + 1))
+      .orderBy(eligible.projectId, eligible.position);
     await tx.insert(auditLog).values({
       orgId: grant.orgId,
       actorId: grant.userId,
@@ -263,9 +280,7 @@ export async function findStaffSources(token: string, query: string) {
     return {
       moreProjects: matched.length > limit,
       projects: selected.map((project) => {
-        const tables = files.filter(
-          (file) => file.projectId === project.id && isStaffTable(file.filename, file.type),
-        );
+        const tables = files.filter((file) => file.projectId === project.id);
         return {
           ...project,
           tables: tables.slice(0, limit).map(({ id, filename }) => ({ id, filename })),

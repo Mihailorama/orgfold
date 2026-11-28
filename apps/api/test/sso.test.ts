@@ -3,7 +3,7 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { LightMyRequestResponse } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // Env is read once at import: the operator list and one tool client, before the app loads.
 const opEmail = `sso-op-${randomUUID()}@example.com`;
@@ -31,6 +31,8 @@ const firstTableId = randomUUID();
 const outsideTableId = randomUUID();
 const binaryTableId = randomUUID();
 const largeTableId = randomUUID();
+const wideProjectId = randomUUID();
+const wideTableIds = Array.from({ length: 12 }, () => randomUUID());
 const tableCsv = 'stage,count\napproved,5\n';
 process.env.SSO_STAFF_AGENT_GATE_SECRET = secret;
 process.env.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = staffRedirect;
@@ -51,12 +53,16 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
       {
         userId: staffIds[index],
         membershipId: membershipIds[index],
-        projectIds: [sharedProjectId, outsideProjectId, ...(index === 0 ? [privateProjectId] : [])],
+        projectIds: [
+          sharedProjectId,
+          outsideProjectId,
+          ...(index === 0 ? [privateProjectId, wideProjectId] : []),
+        ],
         draftProjectIds: index === 0 ? [sharedProjectId, outsideProjectId] : [],
         tableIds: [
           sharedTableId,
           outsideTableId,
-          ...(index === 0 ? [firstTableId, binaryTableId, largeTableId] : []),
+          ...(index === 0 ? [firstTableId, binaryTableId, largeTableId, ...wideTableIds] : []),
         ],
       },
     ]),
@@ -80,13 +86,16 @@ const { allowedOrigins, env } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
 const { syncOperators } = await import('../src/operator-guard.ts');
 const { syncSsoClients } = await import('../src/sso.ts');
-const { StaffDraftReceipt, StaffProject, staffWorkspaceAssignments } = await import(
-  '../src/staff-sso.ts'
-);
+const { StaffDraftReceipt, StaffProject, StaffSourceSearch, staffWorkspaceAssignments } =
+  await import('../src/staff-sso.ts');
 const { signUp } = await import('./sign-in.ts');
 
 const app = await buildApp();
 const origin = allowedOrigins[0]!;
+const sourceErrors: Error[] = [];
+app.addHook('onError', async (req, _reply, error) => {
+  if (req.url === '/api/staff-agents/sources/search') sourceErrors.push(error);
+});
 
 afterAll(async () => {
   await app.close();
@@ -278,7 +287,19 @@ describe('staff single sign-on', () => {
           description: launchBrief,
         },
         { id: privateProjectId, orgId: staffOrgId, name: 'Unshared draft' },
+        { id: wideProjectId, orgId: staffOrgId, name: 'Wide table list' },
       ]);
+      await tx.insert(attachments).values(
+        wideTableIds.map((id, index) => ({
+          id,
+          orgId: staffOrgId,
+          projectId: wideProjectId,
+          filename:
+            index === 0 ? '00-ineligible.bin' : `table-${String(index).padStart(2, '0')}.csv`,
+          contentType: index === 0 ? 'application/octet-stream' : 'text/csv',
+          size: 1,
+        })),
+      );
     });
     await withOrg(db, otherOrgId, async (tx) => {
       await tx
@@ -435,9 +456,12 @@ describe('staff single sign-on', () => {
         agent.callTool({ name: 'get_company_project', arguments: { id } });
       const readTable = (id: string, tableId: string) =>
         agent.callTool({ name: 'read_company_table', arguments: { id, tableId } });
-      const findSources = (query: string) =>
-        agent.callTool({ name: 'find_company_sources', arguments: { query } });
-      expect((await findSources('PRODUCT BRIEF')).structuredContent).toEqual({
+      const findSources = async (query: string) =>
+        StaffSourceSearch.parse(
+          (await agent.callTool({ name: 'find_company_sources', arguments: { query } }))
+            .structuredContent,
+        );
+      expect(await findSources('PRODUCT BRIEF')).toEqual({
         projects: [
           {
             id: sharedProjectId,
@@ -452,13 +476,38 @@ describe('staff single sign-on', () => {
         ],
         moreProjects: false,
       });
-      expect((await findSources('unshared')).structuredContent?.projects).toEqual(
+      expect((await findSources('unshared')).projects).toEqual(
         index === 0
           ? [{ id: privateProjectId, name: 'Unshared draft', tables: [], moreTables: false }]
           : [],
       );
-      expect((await findSources('customer')).structuredContent?.projects).toEqual([]);
-      expect((await findSources('%')).structuredContent?.projects).toEqual([]);
+      expect((await findSources('customer')).projects).toEqual([]);
+      expect((await findSources('%')).projects).toEqual([]);
+      if (index === 0) {
+        const wide = await findSources('wide table');
+        expect(wide.projects[0]?.moreTables).toBe(true);
+        expect(wide.projects[0]?.tables.map(({ id }) => id)).toEqual(wideTableIds.slice(1, 11));
+        const query = 'do-not-expose-search-value';
+        const fault = vi
+          .spyOn(db, 'transaction')
+          .mockRejectedValueOnce(new Error(`Query failed for ${query} and ${wideProjectId}`));
+        try {
+          const failed = await agent.callTool({
+            name: 'find_company_sources',
+            arguments: { query },
+          });
+          expect(failed.isError).toBe(true);
+          expect(JSON.stringify(failed)).toContain('Could not search company sources');
+          expect(JSON.stringify(failed)).not.toContain(query);
+          expect(JSON.stringify(failed)).not.toContain(wideProjectId);
+          const diagnostics = sourceErrors.map((err) => err.stack ?? err.message).join('\n');
+          expect(diagnostics).toContain('Could not search company sources');
+          expect(diagnostics).not.toContain(query);
+          expect(diagnostics).not.toContain(wideProjectId);
+        } finally {
+          fault.mockRestore();
+        }
+      }
       const downloadTable = (id: string, tableId: string, method: 'GET' | 'PATCH' = 'GET') =>
         app.inject({
           method,

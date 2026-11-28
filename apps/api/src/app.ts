@@ -61,7 +61,7 @@ import {
   staffWorkspaceAssignments,
   staffWorkspaceGroup,
 } from './staff-sso.ts';
-import { bearerToken, requireRole } from './tenant.ts';
+import { bearerToken, httpError, requireRole } from './tenant.ts';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -453,7 +453,10 @@ export async function buildApp() {
       reply.header('cache-control', 'no-store');
       const token = bearerToken(req);
       if (!token) return reply.code(401).send({ error: 'unauthorized' });
-      const sources = await findStaffSources(token, req.body.query);
+      const sources = await findStaffSources(token, req.body.query).catch(() => {
+        // Drizzle query errors may contain search terms and the entire grant as parameters.
+        throw httpError(503, 'Could not search company sources');
+      });
       return sources ? reply.send(sources) : reply.code(404).send({ error: 'not found' });
     },
   );
