@@ -492,7 +492,7 @@ class CrmActivities:
 
     async def _solidtime_report(self, crm: Crm, e: CrmEvent) -> str:
         try:
-            decoded = json.loads(await self.files.get(e.solidtimeKey))
+            payload = await self.files.get(e.solidtimeKey)
         except NotFound:
             if e.solidtimeCompanyId and await crm.has_company_note(
                 e.eventId, _solidtime_id(e.solidtimeCompanyId)
@@ -501,7 +501,9 @@ class CrmActivities:
             raise ApplicationError(
                 "The CRM snapshot expired before delivery", non_retryable=True
             ) from None
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        try:
+            decoded = json.loads(payload.decode("utf-8"))
+        except (ValueError, RecursionError):
             raise ApplicationError("The CRM snapshot is invalid", non_retryable=True) from None
         doc = obj(decoded)
         if not doc or ("delivered" in doc and doc["delivered"] is not True):
@@ -510,14 +512,22 @@ class CrmActivities:
         company_id = _solidtime_id(e.solidtimeCompanyId) if e.solidtimeCompanyId else stored_company
         if stored_company != company_id:
             raise ApplicationError("The CRM snapshot target changed", non_retryable=True)
-        client_id = _solidtime_id(doc["clientId"]) if "clientId" in doc else None
-        if doc.get("delivered") is True:
+        delivered = doc.get("delivered") is True
+        client_id = None
+        if "clientId" in doc and not (delivered and doc["clientId"] is None):
+            client_id = _solidtime_id(doc["clientId"])
+        if delivered:
             if await crm.has_company_note(e.eventId, company_id):
                 return "note"
             raise ApplicationError("The delivered CRM note could not be found", non_retryable=True)
         title, body = doc.get("title"), doc.get("body")
         if not isinstance(title, str) or not isinstance(body, str):
             raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
+        try:
+            title.encode("utf-8")
+            body.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True) from None
         if not await crm.has_company(company_id):
             raise ApplicationError("The mapped CRM company does not exist", non_retryable=True)
         await crm.note(e.eventId, title, body, None, company_id)

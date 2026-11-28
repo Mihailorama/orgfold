@@ -258,6 +258,9 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company() -> None
         b"[]",
         b"{}",
         b"\xff",
+        b'{"title":"\xed\xa0\x80"}',
+        b'{"value":' + b"1" * 5000 + b"}",
+        json.dumps({"companyId": company_id, "title": "Invalid\ud800", "body": "Invalid"}).encode(),
         json.dumps({"companyId": company_id, "title": "Invalid"}).encode(),
         json.dumps(
             {"companyId": company_id, "clientId": 42, "title": "Invalid", "body": "Invalid"}
@@ -277,6 +280,10 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company() -> None
     ).encode()
     files.get.return_value = marker
     assert await acts.sync(event) == "note"
+    files.get.return_value = json.dumps(
+        {"companyId": company_id, "delivered": True, "clientId": None}
+    ).encode()
+    assert await acts.sync(CrmEvent("solidtime.report", event.eventId, solidtimeKey=key)) == "note"
     files.get.side_effect = NotFound(key)
     assert await acts.sync(event) == "note"
     assert fake.count("POST", "notes") == 1
