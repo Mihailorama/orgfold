@@ -30,7 +30,13 @@ x-solidtime: &solidtime-service
   user: "1000:1000"
   working_dir: /var/www/html
   volumes: [solidtime_storage:/var/www/html/storage]
-  entrypoint: [sh, -ec, 'export APP_KEY="$$(cat storage/.orgfold-app-key)"; exec start-container "$$@"', solidtime]
+  entrypoint:
+    [
+      sh,
+      -ec,
+      'export APP_KEY="$$(cat storage/.orgfold-app-key)"; exec start-container "$$@"',
+      solidtime,
+    ]
   depends_on:
     solidtime-migrate: { condition: service_completed_successfully }
   environment: &solidtime-env
