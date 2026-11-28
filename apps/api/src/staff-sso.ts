@@ -263,7 +263,7 @@ export async function activeStaffDraftGrants(tx: Tx, orgId: string, projectId: s
   );
   return grants
     .filter(([, grant]) => active.get(grant.membershipId) === grant.userId)
-    .map(([digest]) => digest);
+    .map(([digest, grant]) => ({ digest, userId: grant.userId }));
 }
 export async function staffAgentClaims(user: { id: string } | null | undefined) {
   const seat =

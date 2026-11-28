@@ -58,6 +58,7 @@ const {
   member: orgMember,
   organization,
   projects,
+  staffProjectDrafts,
   withOrg,
 } = await import('@app/db');
 const { eq } = await import('drizzle-orm');
@@ -400,6 +401,18 @@ describe('staff single sign-on', () => {
           StaffProject.parse((await project(sharedProjectId)).structuredContent).description,
         ).toBeNull();
         expect((await publish(approved, employee.cookie)).statusCode).toBe(403);
+        const [prior] = await withOrg(db, staffOrgId, (tx) =>
+          tx
+            .insert(staffProjectDrafts)
+            .values({
+              orgId: staffOrgId,
+              projectId: sharedProjectId,
+              authorId: owner.id,
+              grantDigest: createHash('sha256').update(projectTokens[index]!).digest('hex'),
+              description: 'Draft from the previous grant holder',
+            })
+            .returning({ id: staffProjectDrafts.id }),
+        );
         const preview = await app.inject({
           url: draftList,
           headers: { cookie: owner.cookie, origin },
@@ -411,6 +424,8 @@ describe('staff single sign-on', () => {
             previousDescription: null,
           }),
         );
+        expect(preview.json()).not.toContainEqual(expect.objectContaining({ id: prior!.id }));
+        expect((await publish(prior!.id)).statusCode).toBe(409);
         const outcomes = await Promise.all([publish(approved), publish(approved)]);
         expect(outcomes.map(({ statusCode }) => statusCode).sort()).toEqual([200, 409]);
         expect(outcomes.find(({ statusCode }) => statusCode === 200)?.json().description).toBe(

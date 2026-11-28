@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { aiCalls, attachments, projects, staffProjectDrafts, type Tx } from '@app/db';
-import { and, count, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, isNull, or, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -189,7 +189,11 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
             and(
               eq(d.projectId, req.params.id),
               isNull(d.publishedAt),
-              inArray(d.grantDigest, active),
+              or(
+                ...active.map(({ digest, userId }) =>
+                  and(eq(d.grantDigest, digest), eq(d.authorId, userId)),
+                ),
+              ),
               sql`${d.previousDescription} IS NOT DISTINCT FROM ${projects.description}`,
             ),
           )
