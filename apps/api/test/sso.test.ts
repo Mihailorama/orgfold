@@ -377,6 +377,9 @@ describe('staff single sign-on', () => {
       const assignment = async () =>
         (await staffWorkspaceAssignments()).find((seat) => seat.userId === id);
       expect(await assignment()).toMatchObject({ active: true });
+      expect((await assignment())?.draftableProjects).toEqual(
+        index === 0 ? [sharedProjectId, outsideProjectId] : undefined,
+      );
       expect((await selectOrg(employee.cookie, staffOrgId)).statusCode).toBe(200);
       expect(
         (await app.inject({ url: draftList, headers: { cookie: employee.cookie, origin } }))

@@ -105,12 +105,13 @@ export async function staffWorkspaceAssignments() {
     const grants = reads.filter(
       (grant) => grant.userId === userId && grant.membershipId === seat.membershipId,
     );
+    const draftableProjects = [...new Set(grants.flatMap((grant) => grant.draftProjectIds))];
     return {
       name: seat.name,
       userId,
       active: memberships.get(seat.membershipId) === userId,
       readableProjects: [...new Set(grants.flatMap((grant) => grant.projectIds))],
-      draftableProjects: [...new Set(grants.flatMap((grant) => grant.draftProjectIds))],
+      ...(draftableProjects.length ? { draftableProjects } : {}),
     };
   });
 }
