@@ -604,8 +604,8 @@ function PlanItem({
       {plan.status === 'approved' && plan.current && (
         <div className="space-y-2">
           <p className="text-sm">
-            Run it from the machine you set up the servers from. It takes what you entered above,
-            asks for anything missing, shows what changes and runs the plan once:
+            Run the command from the machine where you set up the stack. It uses the approved
+            settings and runs once.
           </p>
           <Command command={`pnpm run infra -- apply ${plan.id}`} />
         </div>

@@ -88,9 +88,19 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   await add.getByRole('button', { name: 'Add' }).first().click();
   await expect(page.getByRole('dialog').getByText(/^pnpm run infra -- add /)).toBeVisible();
   // One click makes a plan; its connect card takes the key here, never through the agent.
+  const created = page.waitForResponse(
+    (res) =>
+      res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/admin/stack/plans',
+  );
   await page.getByRole('dialog').getByRole('button', { name: 'Connect the existing one' }).click();
-  const card = page.getByRole('form', { name: /^Connect / }).first();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  const { id } = await response.json();
+  const card = page.getByRole('form', { name: /^Connect / }).filter({
+    has: page.locator(`#connect-${id}-POSTHOG_KEY`),
+  });
   await card.getByLabel(/PostHog project API key/).fill('phc_e2e');
   await card.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('Ready to connect').first()).toBeVisible();
+  const actions = page.getByRole('list', { name: 'Actions' }).filter({ has: card });
+  await expect(actions.getByText('Ready to connect')).toBeVisible();
 });
