@@ -75,16 +75,20 @@ get a new one.
 
 ### Connect an n8n workflow
 
-In n8n, publish a workflow with a POST Webhook node. Select **Connect n8n** in your
-organization's Webhooks settings, paste the production URL and select the events to send.
-Verify the signature before running actions in the workflow. Treat `webhook.test` as a
-connection check and return a 2xx response before any action that writes data.
-[n8n Webhook node](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/).
+In n8n, add a POST **Webhook** node and enable **Raw Body**. Publish the workflow and copy its
+**Production URL**. Select **Connect n8n** in your organization's Webhooks settings, paste the
+URL and select the events to send. [n8n Webhook node](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/).
+
+Store the signing secret shown by Orgfold in the receiver's secret storage. Verify the
+Standard Webhooks signature against the original request body and headers before parsing JSON
+or running actions. Configure the response after that check. Return 2xx for a verified
+`webhook.test` without running any action that writes data.
 
 Choose **Send test** or call `POST /api/webhooks/endpoints/{id}/test`. Orgfold sends a
 signed `webhook.test` event with an empty `data` object to that endpoint. Its delivery
 row shows the result. A failed test makes one attempt and leaves the endpoint enabled.
-The signing and network policy is the same as for ordinary events.
+If n8n returns 404, check that the workflow is published and that the endpoint uses its
+**Production URL**. The signing and network policy is the same as for ordinary events.
 [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/).
 
 ### Events
