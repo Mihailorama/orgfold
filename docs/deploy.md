@@ -118,8 +118,8 @@ What `deploy` does:
    place; runs the migration as a one-off container (`docker compose run --rm migrate`). Only if it
    exits 0 does `docker compose up -d --wait` recreate `api`/`worker`/`web` (whose `depends_on`
    also waits for `migrate`). A failing migration stops the deploy before anything restarts, the
-   release state goes back to the running release and the database is unchanged (drizzle applies
-   pending migrations in one transaction). The migration runs separately on purpose: inside a
+   release files go back to their pre-attempt state. Earlier database role changes may still
+   require recovery. The migration runs separately on purpose: inside a
    single `up`, Compose removes and recreates the dependent containers _before_ it waits for
    `migrate`, so a failing migration would take the running release down (seen in the rehearsal).
 5. Reloads Caddy (an edited Caddyfile applies without dropping connections), then probes

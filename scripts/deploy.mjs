@@ -157,12 +157,17 @@ restore_config() (
     cat "$from/$f" > "$f"
   done
   mkdir -p sites infra/backup
-  find infra/backup sites -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+  find sites -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   if [ -f "$from/compose.backup.yaml" ]; then
     cat "$from/compose.backup.yaml" > compose.backup.yaml
+    # Overwrite surviving files in place. Backup S3 binds its individual s3.json file.
+    find infra/backup -depth -mindepth 1 -print | while IFS= read -r f; do
+      if [ ! -e "$from/$f" ]; then rm -rf -- "$f"; fi
+    done
     cp -R "$from/infra/backup/." infra/backup/
   else
     rm -f compose.backup.yaml
+    find infra/backup -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   fi
   cp -R "$from/sites/." sites/
   cat secrets.env release.env > .env
@@ -390,7 +395,12 @@ console.log(`deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n$
 
 // Phase 1: stage the new files as *.next and pull the images. Nothing running changes, so a
 // failure here needs no rollback.
-const staged = `${locked}umask 022
+const staged = `${locked}${snapshots}${loginFiles}
+rm -f release.before.tar release.before.pending release.before-login.env
+if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi
+if [ -f secrets.env ]; then cp secrets.env release.before-login.env; fi
+if [ -f release.pending ]; then cp release.pending release.before.pending; fi
+umask 022
 mkdir -p infra/backup/bin
 ${Object.entries(FILES)
   .map(([to, from]) => put(`${to}.next`, releaseFile(from)))
@@ -418,18 +428,12 @@ fi
 // Serialize staging, backup and activation on the same target, including direct deploys.
 const code = run(
   `${staged}${backup}
-${snapshots}${loginFiles}
 if [ -f release.good.tar ]; then
   cp release.good.tar release.prev.tar.next
   mv release.prev.tar.next release.prev.tar
   tar -xOf release.prev.tar release.env > release.prev.env.next
   mv release.prev.env.next release.prev.env
 fi
-rm -f release.before.tar release.before.pending
-if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi
-rm -f release.before-login.env
-if [ -f secrets.env ]; then cp secrets.env release.before-login.env; fi
-if [ -f release.pending ]; then cp release.pending release.before.pending; fi
 printf 'starting\\n' > release.pending
 for f in ${Object.keys(FILES).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
 rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" sites/; done; rmdir sites.next

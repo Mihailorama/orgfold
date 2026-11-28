@@ -253,8 +253,8 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
         // A managed S3 endpoint can include a path. CSP needs its origin, while the signer
         // must still receive the full endpoint. Keep accepting existing answers files.
         const endpoint = v || env.S3_PUBLIC_ENDPOINT;
-        const parsed = endpoint && URL.parse(endpoint);
-        if (endpoint && (!parsed || parsed.protocol !== 'https:')) {
+        const parsed = endpoint ? URL.parse(endpoint) : null;
+        if (endpoint && parsed?.protocol !== 'https:') {
           invalid.push(f.key);
           continue;
         }
