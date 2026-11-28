@@ -19,7 +19,7 @@
 		# ponytail: rd is not URL-encoded, so a query string after "&" is lost on the way back.
 		@out status 401
 		handle_response @out {
-			redir {$GATE_PUBLIC_URL}/oauth2/start?rd={scheme}://{host}{uri} 302
+			redir {$GATE_PUBLIC_URL}/oauth2/start?rd={scheme}://{hostport}{uri} 302
 		}
 	}
 }
