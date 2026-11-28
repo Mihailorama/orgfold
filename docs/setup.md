@@ -197,6 +197,13 @@ or connect to an existing Solidtime instance and GLPI portal.
   Automatic Solidtime telemetry and update checks are disabled. Keep the `solidtime_storage`
   volume with your database backups as described in [Backups](backups.md).
   [Solidtime Docker guide](https://docs.solidtime.io/self-hosting/guides/docker)
+- **Send hours to CRM:** with the Twenty connector configured, add `SOLIDTIME_CRM_COMPANIES`
+  to the encrypted deployment environment as a JSON object mapping each Solidtime client UUID
+  to its existing Twenty company UUID. Re-run setup. In **Stack → Hours by client and project**,
+  use **Send to CRM** next to a mapped client and confirm the destination. The worker attaches one
+  note with that client's displayed period and project hours. Unmapped clients and billing
+  amounts are excluded. A changed report needs a new confirmation. The console confirms
+  queueing, and the `CrmSyncWorkflow` shows delivery status in Temporal.
 - **GLPI:** choose **Internal IT service desk (GLPI)** or run `pnpm run infra -- add glpi`.
   Enter the existing portal's HTTPS URL. Verification checks whether the portal responds.
   Staff open it from Stack and sign in with their GLPI accounts. [GLPI ticketing](https://www.glpi-project.org/en/ticketing-tool/)

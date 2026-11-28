@@ -121,7 +121,8 @@ export type CrmEvent = {
     | 'signal'
     | 'support.conversation'
     | 'booking'
-    | 'tawk.chat';
+    | 'tawk.chat'
+    | 'solidtime.report';
   /** Source event id: the workflow id and the CRM note's appEventId, so it is applied once. */
   eventId: string;
   userId?: string;
@@ -132,6 +133,7 @@ export type CrmEvent = {
   /** Booking: the S3 key of the webhook's booking fields, written by the API (routes/crm.ts). */
   bookingKey?: string;
   supportKey?: string;
+  solidtimeKey?: string;
 };
 export const crmWorkflowId = (eventId: string) => `crm-${eventId}`;
 export async function crmEventSeen(eventId: string) {

@@ -471,7 +471,7 @@
       "tier": "optional",
       "description": "Time tracking and hours by client and project (docs/setup.md)",
       "modes": ["install", "connect", "skip"],
-      "keys": ["SOLIDTIME_REPORT_ORG_ID", "SOLIDTIME_API_TOKEN"],
+      "keys": ["SOLIDTIME_REPORT_ORG_ID", "SOLIDTIME_API_TOKEN", "SOLIDTIME_CRM_COMPANIES"],
       "connectSite": "SOLIDTIME_URL",
       "install": {
         "profile": "solidtime",

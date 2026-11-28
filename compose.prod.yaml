@@ -224,6 +224,8 @@ services:
       - SOLIDTIME_URL
       - SOLIDTIME_API_TOKEN
       - SOLIDTIME_REPORT_ORG_ID
+      - SOLIDTIME_CRM_COMPANIES
+      - SOLIDTIME_CRM_ENABLED=${TWENTY_API_KEY:+${TWENTY_API_URL:+true}}
       - GLPI_PUBLIC_URL
       # billing (docs/billing.md); AI_CONTOUR picks the cost currencies the billing page shows
       - AI_CONTOUR=${AI_CONTOUR:-}

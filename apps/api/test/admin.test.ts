@@ -19,7 +19,7 @@ import {
 import { and, eq, like } from 'drizzle-orm';
 import type { LightMyRequestResponse } from 'fastify';
 import * as OTPAuth from 'otpauth';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // The operator list is env (read once at import), so set it before the app loads.
 const opEmail = `op-${randomUUID()}@example.com`;
@@ -42,9 +42,9 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
 });
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
-const { allowedOrigins } = await import('../src/env.ts');
-const { ensureBucket } = await import('../src/s3.ts');
-const { closeTemporal } = await import('../src/temporal.ts');
+const { allowedOrigins, env } = await import('../src/env.ts');
+const { ensureBucket, getJson } = await import('../src/s3.ts');
+const { closeTemporal, crmEventSeen } = await import('../src/temporal.ts');
 const { syncOperators } = await import('../src/operator-guard.ts');
 const { signUp: codeSignUp } = await import('./sign-in.ts');
 
@@ -258,6 +258,73 @@ describe('stack (docs/admin.md "Stack")', () => {
     const report = await get(op, '/api/admin/stack/solidtime');
     expect(report.statusCode).toBe(404);
     expect(report.headers['cache-control']).toBe('no-store');
+  });
+
+  it('queues only a fresh, explicitly mapped Solidtime report and deduplicates delivery', async () => {
+    const clientId = randomUUID();
+    const otherClient = randomUUID();
+    const companyId = randomUUID();
+    const projectId = randomUUID();
+    const prevModes = env.STACK_MODES;
+    env.STACK_MODES = 'solidtime:connect';
+    vi.stubEnv('SOLIDTIME_URL', 'https://time.example.test');
+    vi.stubEnv('SOLIDTIME_API_TOKEN', 'fixture.api.token');
+    vi.stubEnv('SOLIDTIME_REPORT_ORG_ID', randomUUID());
+    vi.stubEnv('SOLIDTIME_CRM_ENABLED', 'true');
+    vi.stubEnv('SOLIDTIME_CRM_COMPANIES', JSON.stringify({ [clientId]: companyId }));
+    const originalFetch = globalThis.fetch;
+    let seconds = 3600;
+    vi.stubGlobal('fetch', (url: URL | string | Request, init?: RequestInit) => {
+      if (!(url instanceof URL) || url.hostname !== 'time.example.test')
+        return originalFetch(url, init);
+      if (url.pathname.endsWith('/aggregate'))
+        return Promise.resolve(
+          Response.json({
+            data: {
+              seconds: seconds + 36000,
+              grouped_data: [
+                { key: clientId, seconds, grouped_data: [{ key: projectId, seconds }] },
+                { key: otherClient, seconds: 36000, grouped_data: null },
+              ],
+            },
+          }),
+        );
+      const data = url.pathname.endsWith('/clients')
+        ? [
+            { id: clientId, name: 'Acme' },
+            { id: otherClient, name: 'Hidden' },
+          ]
+        : [{ id: projectId, name: 'Launch' }];
+      return Promise.resolve(Response.json({ data, links: { next: null } }));
+    });
+    try {
+      const report = '/api/admin/stack/solidtime';
+      const path = `${report}/crm`;
+      const { clients } = (await get(op, report)).json();
+      const { revision } = clients[0].crm;
+      expect(clients[0].crm.companyId).toBe(companyId);
+      expect(clients[1].crm).toBeUndefined();
+      expect((await post(owner, path, { clientId, revision })).statusCode).toBe(403);
+      expect((await post(op, path, { clientId: otherClient, revision })).statusCode).toBe(404);
+      seconds = 7200;
+      expect((await post(op, path, { clientId, revision })).statusCode).toBe(409);
+      expect(await crmEventSeen(`solidtime:${revision}`)).toBe(false);
+      seconds = 3600;
+      const queued = await post(op, path, { clientId, revision });
+      expect(queued.statusCode, queued.body).toBe(202);
+      expect(queued.json()).toEqual({ status: 'queued' });
+      expect((await post(op, path, { clientId, revision })).json()).toEqual({
+        status: 'duplicate',
+      });
+      const day = new Date().toISOString().slice(0, 10);
+      const note = await getJson(env.S3_BUCKET, `crm-solidtime/${day}/${revision}.json`);
+      expect(note).toMatchObject({ companyId, body: expect.stringContaining('Launch: 1.00 h') });
+      expect(JSON.stringify(note)).not.toContain('Hidden');
+    } finally {
+      env.STACK_MODES = prevModes;
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('plans a change; approving needs a recent sign-in and the stack it was made for', async () => {

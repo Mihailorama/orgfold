@@ -6,17 +6,19 @@ import { z } from 'zod';
 import { db } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
-import { s3Reachable } from '../s3.ts';
+import { putJson, s3Reachable } from '../s3.ts';
 import {
   hasSolidtimeReport,
   installedSolidtimeReady,
   SolidtimeReport,
+  solidtimeCrmCompanies,
+  solidtimeCrmNote,
   solidtimeReady,
   solidtimeReport,
 } from '../solidtime.ts';
 import { catalog, connectFields } from '../stack-catalog.ts';
 import { staffWorkspaceAssignments } from '../staff-sso.ts';
-import { startStackPlan } from '../temporal.ts';
+import { crmEventSeen, startCrmSync, startStackPlan } from '../temporal.ts';
 import { httpError } from '../tenant.ts';
 import { encryptSecret } from '../webhook-secret.ts';
 import {
@@ -120,6 +122,28 @@ const Stack = z.object({
   ),
 });
 export type StackComponent = z.infer<typeof Component>;
+
+const solidtimeCompanyMappings = () =>
+  solidtimeCrmCompanies(
+    process.env.SOLIDTIME_CRM_ENABLED === 'true' ? process.env.SOLIDTIME_CRM_COMPANIES : undefined,
+  );
+
+async function loadSolidtimeReport() {
+  const mode = parseModes(env.STACK_MODES).get('solidtime');
+  const report =
+    (mode === 'connect' || mode === 'install') &&
+    (await solidtimeReport(
+      process.env.SOLIDTIME_URL,
+      process.env.SOLIDTIME_API_TOKEN,
+      process.env.SOLIDTIME_REPORT_ORG_ID,
+      undefined,
+      mode === 'install',
+    ).catch(() => {
+      throw httpError(502, 'Solidtime could not return the time report');
+    }));
+  if (!report) throw httpError(404, 'Solidtime reporting is not configured');
+  return report;
+}
 
 const Plan = z.object({
   id: z.string(),
@@ -264,20 +288,62 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
     },
     async (_req, reply) => {
       reply.header('cache-control', 'no-store');
-      const mode = parseModes(env.STACK_MODES).get('solidtime');
-      if (mode !== 'connect' && mode !== 'install')
-        throw httpError(404, 'Solidtime reporting is not configured');
-      const report = await solidtimeReport(
-        process.env.SOLIDTIME_URL,
-        process.env.SOLIDTIME_API_TOKEN,
-        process.env.SOLIDTIME_REPORT_ORG_ID,
-        undefined,
-        mode === 'install',
-      ).catch(() => {
-        throw httpError(502, 'Solidtime could not return the time report');
-      });
-      if (!report) throw httpError(404, 'Solidtime reporting is not configured');
-      return report;
+      const report = await loadSolidtimeReport();
+      const companies = solidtimeCompanyMappings();
+      return {
+        ...report,
+        clients: report.clients.map((client) => {
+          const companyId = client.id && companies[client.id];
+          return companyId
+            ? {
+                ...client,
+                crm: { companyId, revision: solidtimeCrmNote(report, client, companyId).revision },
+              }
+            : client;
+        }),
+      };
+    },
+  );
+  app.post(
+    '/stack/solidtime/crm',
+    {
+      preHandler: requireOperator,
+      schema: {
+        hide: true,
+        body: z.object({ clientId: z.uuid(), revision: z.hex().length(64) }),
+        response: {
+          202: z.object({ status: z.enum(['queued', 'duplicate']) }),
+          401: ErrorBody,
+          404: ErrorBody,
+          409: ErrorBody,
+          502: ErrorBody,
+        },
+      },
+    },
+    async (req, reply) => {
+      if (Date.now() - req.operator.signedInAt > REAUTH_MAX_AGE_SECONDS * 1000) {
+        throw httpError(
+          401,
+          'Publishing hours needs a recent sign-in. Sign in again and reload the report.',
+        );
+      }
+      const { clientId, revision } = req.body;
+      const companyId = solidtimeCompanyMappings()[clientId];
+      if (!companyId) throw httpError(404, 'This client has no CRM company mapping');
+      const report = await loadSolidtimeReport();
+      const client = report.clients.find((row) => row.id === clientId);
+      if (!client) throw httpError(409, 'The time report changed. Reload it before publishing.');
+      const snapshot = solidtimeCrmNote(report, client, companyId);
+      if (snapshot.revision !== revision)
+        throw httpError(409, 'The time report changed. Reload it before publishing.');
+      const eventId = `solidtime:${revision}`;
+      const day = new Date().toISOString().slice(0, 10);
+      const solidtimeKey = `crm-solidtime/${day}/${revision}.json`;
+      if (await crmEventSeen(eventId)) return reply.code(202).send({ status: 'duplicate' });
+      await putJson(solidtimeKey, snapshot.note, { once: true });
+      await db.transaction((tx) => auditPlatform(tx, req, 'solidtime.crm.approved', revision));
+      const started = await startCrmSync({ kind: 'solidtime.report', eventId, solidtimeKey });
+      return reply.code(202).send({ status: started ? 'queued' : 'duplicate' });
     },
   );
 

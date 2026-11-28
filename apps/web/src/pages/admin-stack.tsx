@@ -7,6 +7,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { PageContainer, PageHeader } from '@/components/patterns/page-header';
 import { QueryView } from '@/components/patterns/states';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -262,7 +263,7 @@ type TimeReport = {
   start: string;
   end: string;
   seconds: number;
-  clients: (Hours & { projects: Hours[] })[];
+  clients: (Hours & { projects: Hours[]; crm?: { companyId: string; revision: string } })[];
 };
 const hours = (seconds: number) =>
   `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(seconds / 3600)} h`;
@@ -277,6 +278,8 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
   const [report, setReport] = useState<TimeReport>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [toPublish, setToPublish] = useState<TimeReport['clients'][number]>();
+  const [publishing, setPublishing] = useState(false);
   async function load() {
     setLoading(true);
     setError('');
@@ -289,13 +292,29 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
       setLoading(false);
     }
   }
+  async function publish() {
+    if (!toPublish?.id || !toPublish.crm) return;
+    setPublishing(true);
+    setError('');
+    try {
+      const { status } = await api<{ status: 'queued' | 'duplicate' }>(
+        '/api/admin/stack/solidtime/crm',
+        { method: 'POST', json: { clientId: toPublish.id, revision: toPublish.crm.revision } },
+      );
+      toast.success(status === 'queued' ? 'CRM delivery queued' : 'This report was already queued');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not queue CRM delivery');
+    } finally {
+      setPublishing(false);
+    }
+  }
   return (
     <Section
       title="Hours by client and project"
       description="Completed Solidtime entries from the last 30 complete UTC days."
     >
       {configured ? (
-        <Button variant="outline" onClick={load} disabled={loading}>
+        <Button variant="outline" onClick={load} disabled={loading || publishing}>
           {loading ? 'Loading hours…' : 'Load hours'}
         </Button>
       ) : (
@@ -322,6 +341,17 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
                     {client.name ?? (client.id ? `Unlisted client (${client.id})` : 'No client')}
                   </span>{' '}
                   · {hours(client.seconds)}
+                  {client.crm && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="ms-2"
+                      disabled={publishing}
+                      onClick={() => setToPublish(client)}
+                    >
+                      Send to CRM
+                    </Button>
+                  )}
                   <ul className="list-disc ps-5 text-muted-foreground">
                     {client.projects.map((project) => (
                       <li key={project.id ?? 'unassigned'}>
@@ -337,6 +367,22 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
           ) : (
             <p>No time recorded in this period.</p>
           )}
+          <ConfirmDialog
+            open={Boolean(toPublish)}
+            onOpenChange={(open) => {
+              if (!open) setToPublish(undefined);
+            }}
+            title="Send these hours to CRM?"
+            description={
+              <span className="ph-no-capture ph-no-record ym-hide-content">
+                Send the displayed hours and project names for {toPublish?.name ?? 'this client'} to
+                CRM company {toPublish?.crm?.companyId}.
+              </span>
+            }
+            confirmLabel="Queue CRM delivery"
+            onConfirm={publish}
+            destructive={false}
+          />
         </div>
       )}
     </Section>

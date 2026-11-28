@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 from urllib.parse import quote
 
 import asyncpg
@@ -221,6 +222,33 @@ async def test_tawk_chat_writes_one_note_and_discards_transient_email(
     assert note["appEventId"] == e.eventId
     assert email not in str(note)
     assert fake.count("POST", "notes") == 1
+
+
+async def test_solidtime_report_links_one_note_to_the_explicit_company(
+    pool: asyncpg.Pool,
+) -> None:
+    fake = FakeTwenty()
+    company_id = str(uuid.uuid4())
+    fake.rows["companies"].append({"id": company_id, "name": "Mapped company"})
+    files = AsyncMock(spec=S3)
+    key = "crm-solidtime/2026-11-28/fixture.json"
+    files.get.return_value = json.dumps(
+        {
+            "companyId": company_id,
+            "title": "Solidtime hours, 2026-10-29 through 2026-11-27 UTC",
+            "body": "Total: 1 h\n\n- Launch: 1 h",
+        }
+    ).encode()
+    acts = fake.activities(pool, files)
+    event = CrmEvent("solidtime.report", "solidtime:fixture", solidtimeKey=key)
+    assert await acts.sync(event) == "note"
+    assert await acts.sync(event) == "note"
+    assert fake.count("POST", "notes") == 1
+    [note] = fake.rows["notes"]
+    assert note["bodyV2"]["markdown"] == "Total: 1 h\n\n- Launch: 1 h"
+    [target] = fake.rows["noteTargets"]
+    assert (target["noteId"], target["targetCompanyId"]) == (note["id"], company_id)
+    files.delete.assert_awaited_with(key)
 
 
 async def test_crm_lookup_failure_has_no_email_or_query_in_report() -> None:

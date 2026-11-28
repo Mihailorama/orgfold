@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 
@@ -33,8 +34,51 @@ export const SolidtimeReport = z.object({
   start: z.iso.datetime(),
   end: z.iso.datetime(),
   seconds: z.int().nonnegative(),
-  clients: z.array(reportRow.extend({ projects: z.array(reportRow) })),
+  clients: z.array(
+    reportRow.extend({
+      projects: z.array(reportRow),
+      crm: z.object({ companyId: z.uuid(), revision: z.hex().length(64) }).optional(),
+    }),
+  ),
 });
+type TimeReport = z.infer<typeof SolidtimeReport>;
+
+export function solidtimeCrmCompanies(raw: string | undefined): Record<string, string> {
+  if (!raw) return {};
+  try {
+    return z.record(z.uuid(), z.uuid()).parse(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+/** ORGFOLD-99: create the exact snapshot shown for approval. Scope it to a single CRM company. */
+export function solidtimeCrmNote(
+  report: TimeReport,
+  client: TimeReport['clients'][number],
+  companyId: string,
+) {
+  const hours = (seconds: number) => `${(seconds / 3600).toFixed(2)} h`;
+  const plain = (label: string) =>
+    label.replace(/\s+/g, ' ').replace(/[!"#$%&'()*+,./:;<=>?@[\\\]^_`{|}~-]/g, '\\$&');
+  const projects = client.projects.toSorted((a, b) => (a.id ?? '').localeCompare(b.id ?? ''));
+  const title = 'Solidtime hours snapshot';
+  const body = [
+    `Period in UTC: ${report.start.slice(0, 10)} to before ${report.end.slice(0, 10)}`,
+    `Client: ${plain(client.name ?? `Unlisted client (${client.id})`)}`,
+    `Total: ${hours(client.seconds)}`,
+    '',
+    ...projects.map(
+      (project) =>
+        `- ${plain(project.name ?? (project.id ? `Unlisted project (${project.id})` : 'No project'))}: ${hours(project.seconds)}`,
+    ),
+  ].join('\n');
+  const note = { companyId, title, body };
+  const revision = createHash('sha256')
+    .update(JSON.stringify([note, report.start, report.end, client.id, client.seconds, projects]))
+    .digest('hex');
+  return { note, revision };
+}
 
 function httpsOrigin(origin: string | undefined) {
   const url = origin ? URL.parse(origin) : null;

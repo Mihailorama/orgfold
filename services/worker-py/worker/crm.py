@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 # Booking payloads in S3_BUCKET, written by apps/api/src/routes/crm.ts (BOOKING_PREFIX there).
 BOOKING_PREFIX = "crm-bookings/"
 SUPPORT_PREFIX = "crm-support/"  # tawk.to, routes/crm.ts
+SOLIDTIME_PREFIX = "crm-solidtime/"  # approved snapshots, routes/admin-stack.ts
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ class CrmEvent:
     conversationId: int = 0
     bookingKey: str = ""  # S3 key of the Booking (deleted once the note is written)
     supportKey: str = ""  # S3 key of the contact address (tawk.to)
+    solidtimeKey: str = ""  # S3 key of an approved company hours snapshot
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,7 @@ class Crm(Protocol):
         ...
 
     async def company(self, app_org_id: str, name: str) -> str: ...
+    async def has_company(self, company_id: str) -> bool: ...
     async def join(self, person: Contact, company_id: str) -> None:
         """Puts the person in the company unless they already belong to one."""
         ...
@@ -170,6 +173,9 @@ class Twenty:
     async def _find(self, plural: str, filter: str) -> dict[str, Any] | None:
         rows = await self._list(plural, filter)
         return rows[0] if rows else None
+
+    async def has_company(self, company_id: str) -> bool:
+        return await self._find("companies", f"id[eq]:{_q(company_id)}") is not None
 
     async def _create(self, plural: str, singular: str, body: dict[str, Any], key: str) -> Any:
         """POST, or the row that won the race for the unique `key` filter."""
@@ -290,6 +296,8 @@ class CrmActivities:
     async def sync(self, e: CrmEvent) -> str:
         """Applies one source event to the CRM; safe to retry (see the module docstring)."""
         if self.crm is None:
+            if e.kind == "solidtime.report":
+                raise ApplicationError("CRM is not configured", non_retryable=True)
             log.info("dry run: TWENTY_API_URL/TWENTY_API_KEY unset, %s %s", e.kind, e.eventId)
             return "dry-run"
         handlers = {
@@ -300,6 +308,7 @@ class CrmActivities:
             "support.conversation": self._support,
             "booking": self._booking,
             "tawk.chat": self._tawk_chat,
+            "solidtime.report": self._solidtime_report,
         }
         handler = handlers.get(e.kind)
         if handler is None:
@@ -457,3 +466,15 @@ class CrmActivities:
             )
         await self.files.put(e.supportKey, b"{}")
         return "note" if person else "anonymous"
+
+    async def _solidtime_report(self, crm: Crm, e: CrmEvent) -> str:
+        try:
+            doc = json.loads(await self.files.get(e.solidtimeKey))
+        except NotFound:
+            return "gone"
+        company_id = str(doc["companyId"])
+        if not await crm.has_company(company_id):
+            raise ApplicationError("The mapped CRM company does not exist", non_retryable=True)
+        await crm.note(e.eventId, doc["title"], doc["body"], None, company_id)
+        await self.files.delete(e.solidtimeKey)
+        return "note"
