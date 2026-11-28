@@ -21,6 +21,8 @@ const webPort = process.env.PLAYWRIGHT_PORT ?? '5173';
 const consentPort = process.env.PLAYWRIGHT_CONSENT_PORT ?? '5174';
 const bookingPort = process.env.PLAYWRIGHT_BOOKING_PORT ?? '5175';
 const onboardingPort = process.env.PLAYWRIGHT_ONBOARDING_PORT ?? '5176';
+// The simultaneous builds must not invalidate each other's optimized dependency bundles.
+const viteCache = (port: string) => ({ ORGFOLD_VITE_CACHE_DIR: `node_modules/.vite-e2e-${port}` });
 // Booking configured everywhere (docs/crm.md); only the build on bookingPort turns its flag on.
 const booking = { VITE_BOOKING_ORIGIN: 'https://cal.example.com', VITE_BOOKING_LINK: 'acme/demo' };
 
@@ -61,28 +63,28 @@ export default defineConfig({
     },
     {
       command: `pnpm dev --port ${webPort} --strictPort`,
-      env: booking,
+      env: { ...viteCache(webPort), ...booking },
       url: `http://localhost:${webPort}`,
       reuseExistingServer: !process.env.CI,
     },
     // The same app with GA4 configured, for e2e/consent.spec.ts (it aborts requests to Google).
     {
       command: `pnpm dev --port ${consentPort} --strictPort`,
-      env: { VITE_GA4_ID: 'G-E2ETEST' },
+      env: { ...viteCache(consentPort), VITE_GA4_ID: 'G-E2ETEST' },
       url: `http://localhost:${consentPort}`,
       reuseExistingServer: !process.env.CI,
     },
     // The same app with the `booking` flag on, for e2e/booking.spec.ts.
     {
       command: `pnpm dev --port ${bookingPort} --strictPort`,
-      env: { ...booking, VITE_FLAGS_ON: 'booking' },
+      env: { ...viteCache(bookingPort), ...booking, VITE_FLAGS_ON: 'booking' },
       url: `http://localhost:${bookingPort}`,
       reuseExistingServer: !process.env.CI,
     },
     // The same app with the `onboarding` flag on, for e2e/onboarding.spec.ts.
     {
       command: `pnpm dev --port ${onboardingPort} --strictPort`,
-      env: { VITE_FLAGS_ON: 'onboarding' },
+      env: { ...viteCache(onboardingPort), VITE_FLAGS_ON: 'onboarding' },
       url: `http://localhost:${onboardingPort}`,
       reuseExistingServer: !process.env.CI,
     },
