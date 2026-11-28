@@ -319,6 +319,9 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   }
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
+  if (modeOf(a, byId.linear) === 'connect') env.TRACKER = 'linear';
+  else if (env.TRACKER === 'linear' && previous?.components?.linear?.mode === 'connect')
+    delete env.TRACKER;
   if (env.HERMES_LLM_API_KEY && env.HERMES_LLM_API_KEY === current.LLM_CLI_TOKEN) {
     delete env.HERMES_LLM_API_KEY;
   }

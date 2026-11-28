@@ -44,3 +44,5 @@ jobs:
           PLANE_WORKSPACE: ${{ vars.PLANE_WORKSPACE }}
           PLANE_PROJECT_ID: ${{ vars.PLANE_PROJECT_ID }}
           PLANE_API_TOKEN: ${{ secrets.PLANE_API_TOKEN }}
+          LINEAR_TEAM_ID: ${{ vars.LINEAR_TEAM_ID }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}

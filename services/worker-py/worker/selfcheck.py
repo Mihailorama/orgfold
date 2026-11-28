@@ -3,6 +3,7 @@
 `pnpm run infra -- verify` runs them inside the worker container on the server:
   python -m worker.selfcheck s3            put, read back and delete one object in S3_BUCKET
   python -m worker.selfcheck smtp [to]     one test mail from MAIL_FROM (to MAIL_FROM by default)
+  python -m worker.selfcheck linear       read the authenticated viewer and configured team
   python -m worker.selfcheck llm [org_id]  a one-token call through Gateway.call_llm, purpose
                                            project.summary, the model of AI_PROJECT_SUMMARY_*
 Prints one line, never a value or a reply. Exit 0 = ok, 1 = failed, 3 = skipped (not configured).
@@ -17,6 +18,7 @@ import uuid
 from email.utils import parseaddr
 
 import asyncpg
+import httpx2
 
 from worker import prompts, settings
 from worker.activities import SUMMARY_PROMPT, SUMMARY_PURPOSE
@@ -25,6 +27,7 @@ from worker.billing import load_plans
 from worker.mail import SendEmail, build_message, deliver, parse_smtp_url
 from worker.providers import load_providers, providers_from_config
 from worker.s3 import S3
+from worker.tracker import Linear, connect
 
 SKIP = 3
 
@@ -125,6 +128,13 @@ async def run(check: str, arg: str | None) -> str:
             await s3.close()
     if check == "smtp":
         return await check_smtp(arg)
+    if check == "linear":
+        async with httpx2.AsyncClient(timeout=15) as http:
+            tracker = await connect(http)
+            if not isinstance(tracker, Linear):
+                raise ValueError("Linear tracker is not configured")
+            await tracker.identity()
+        return "authenticated viewer and team are reachable"
     if check == "llm":
         provider, model = settings.AI_PROJECT_SUMMARY_PROVIDER, settings.AI_PROJECT_SUMMARY_MODEL
         if not (settings.AI_CONTOUR and provider and model):
@@ -139,7 +149,7 @@ async def run(check: str, arg: str | None) -> str:
             return await check_llm(ai, org_id, provider, model)
         finally:
             await pool.close()
-    raise SystemExit("usage: python -m worker.selfcheck s3 | smtp [to] | llm [org_id]")
+    raise SystemExit("usage: python -m worker.selfcheck s3 | smtp [to] | linear | llm [org_id]")
 
 
 def main(argv: list[str]) -> int:

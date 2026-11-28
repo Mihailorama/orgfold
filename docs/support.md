@@ -250,6 +250,15 @@ the existing issue. Duplicates come from `GET /search/issues` (`repo:<repo> is:i
 <words>`). GitHub is a US processor: issues contain the model's summary, not the transcript, but
 still a description of a user's problem; use Plane on-prem where that is not allowed.
 
+**Linear** ([ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)). Run
+`pnpm run infra -- add linear`, enter the team UUID, and supply a personal API key with
+Read, Create issues and Create comments permissions scoped to that team. For manual deployments,
+set `TRACKER=linear`, `LINEAR_TEAM_ID` and `LINEAR_API_KEY`. Verification reads the authenticated
+user and the configured team. New items use the team's default status and existing matching
+workspace or team labels. Reports and support summaries are sent to Linear when enabled.
+Linear issue changes do not send automatic replies to support conversations.
+[Linear API key permissions](https://linear.app/docs/api-and-webhooks).
+
 ### Live smoke run
 
 Against a real Plane test project, once a token is available. It files one alert (`[cjm] smoke test: signup funnel`, a comment on later runs),

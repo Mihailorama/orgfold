@@ -413,6 +413,28 @@
       "keys": ["IMAGE_LLM_CLI", "LLM_CLI_TOKEN", "LLM_CLI_HERMES_TOKEN", "LLM_CLI_SECRETS_DIR"]
     },
     {
+      "id": "linear",
+      "title": "Linear",
+      "tier": "optional",
+      "group": "product",
+      "description": "File new support requests and product alerts in a Linear team",
+      "modes": ["connect", "skip"],
+      "connect": [
+        {
+          "key": "LINEAR_TEAM_ID",
+          "prompt": "Linear team UUID",
+          "secret": false,
+          "validate": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        {
+          "key": "LINEAR_API_KEY",
+          "prompt": "Team-scoped Linear personal API key",
+          "secret": true
+        }
+      ],
+      "verify": "docker compose exec -T worker python -m worker.selfcheck linear"
+    },
+    {
       "id": "booking",
       "title": "Booking (Cal.diy)",
       "tier": "optional",
