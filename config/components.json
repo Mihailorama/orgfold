@@ -471,6 +471,7 @@
       "tier": "optional",
       "description": "Connect the Solidtime instance the company uses for time tracking (docs/setup.md)",
       "modes": ["connect", "skip"],
+      "keys": ["SOLIDTIME_REPORT_ORG_ID"],
       "connectSite": "SOLIDTIME_URL",
       "connect": [
         {

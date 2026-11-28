@@ -171,8 +171,11 @@ existing Solidtime instance and GLPI portal. Both appear with links in the compa
 
 - **Solidtime:** choose **Time tracking (Solidtime)** or run `pnpm run infra -- add solidtime`.
   Enter the instance's HTTPS origin and a personal API token from Solidtime's profile settings.
-  `pnpm run infra -- verify` checks that the account can authenticate. Automatic installation
-  and reporting hours in Orgfold or the CRM remain separate work. [Solidtime API access](https://docs.solidtime.io/user-guide/access-api)
+  `pnpm run infra -- verify` checks that the account can authenticate. For the report in
+  **Stack → Hours by client and project**, set `SOLIDTIME_REPORT_ORG_ID` to the Solidtime
+  organization UUID in the encrypted environment and re-run setup. Use an account that can see all
+  entries in that organization. The report includes completed entries whose start is in the last
+  30 complete UTC days. The report is read-only. [Solidtime API access](https://docs.solidtime.io/user-guide/access-api)
 - **GLPI:** choose **Internal IT service desk (GLPI)** or run `pnpm run infra -- add glpi`.
   Enter the existing portal's HTTPS URL. Verification checks whether the portal responds.
   Staff open it from Stack and sign in with their GLPI accounts. [GLPI ticketing](https://www.glpi-project.org/en/ticketing-tool/)

@@ -253,6 +253,13 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(res.body).not.toContain(staffKeyDigest);
   });
 
+  it('keeps Solidtime reporting operator-only and skips an unconfigured report', async () => {
+    expect((await get(owner, '/api/admin/stack/solidtime')).statusCode).toBe(403);
+    const report = await get(op, '/api/admin/stack/solidtime');
+    expect(report.statusCode).toBe(404);
+    expect(report.headers['cache-control']).toBe('no-store');
+  });
+
   it('plans a change; approving needs a recent sign-in and the stack it was made for', async () => {
     expect(
       (await post(owner, '/api/admin/stack/plans', { request: 'We need a CRM' })).statusCode,

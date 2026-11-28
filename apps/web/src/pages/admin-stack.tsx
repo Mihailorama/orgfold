@@ -188,6 +188,7 @@ function StackBody({ stack }: { stack: Stack }) {
       </Section>
 
       {stack.reported && <SetupChecklist profile={stack.profile} />}
+      {used.some(({ id }) => id === 'solidtime') && <SolidtimeHours />}
       <ModelBlock />
       {stack.staffWorkspaces?.length ? (
         <Section
@@ -250,6 +251,67 @@ function StackBody({ stack }: { stack: Stack }) {
         </section>
       )}
     </>
+  );
+}
+
+type Hours = { id: string | null; name: string | null; seconds: number };
+type TimeReport = {
+  start: string;
+  end: string;
+  seconds: number;
+  clients: (Hours & { projects: Hours[] })[];
+};
+const hours = (seconds: number) =>
+  `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(seconds / 3600)} h`;
+
+function SolidtimeHours() {
+  const report = useQuery({
+    queryKey: ['admin', 'stack', 'solidtime'],
+    queryFn: () => api<TimeReport>('/api/admin/stack/solidtime'),
+    enabled: false,
+    retry: false,
+  });
+  return (
+    <Section
+      title="Hours by client and project"
+      description="Completed Solidtime entries from the last 30 complete UTC days."
+    >
+      <Button variant="outline" onClick={() => report.refetch()} disabled={report.isFetching}>
+        {report.isFetching ? 'Loading hours…' : 'Load hours'}
+      </Button>
+      {report.isError ? (
+        <p role="alert" className="text-sm">
+          {report.error.message}
+        </p>
+      ) : null}
+      {report.data && !report.isError && (
+        <div className="ph-no-capture ph-no-record space-y-3 text-sm">
+          <p className="text-muted-foreground">
+            From {report.data.start.slice(0, 10)} to before {report.data.end.slice(0, 10)} ·{' '}
+            {hours(report.data.seconds)}
+          </p>
+          {report.data.clients.length ? (
+            <ul className="space-y-2">
+              {report.data.clients.map((client) => (
+                <li key={client.id ?? 'unassigned'} className="break-words">
+                  <span className="font-medium">{client.name ?? 'No client'}</span> ·{' '}
+                  {hours(client.seconds)}
+                  <ul className="list-disc ps-5 text-muted-foreground">
+                    {client.projects.map((project) => (
+                      <li key={project.id ?? 'unassigned'}>
+                        {project.name ?? 'No project'} · {hours(project.seconds)}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No time recorded in this period.</p>
+          )}
+        </div>
+      )}
+    </Section>
   );
 }
 

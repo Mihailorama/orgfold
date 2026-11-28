@@ -1,11 +1,42 @@
 import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
+
+const named = z.object({ id: z.uuid(), name: z.string() });
+const group = z.object({ key: z.uuid().nullable(), seconds: z.int().nonnegative() });
+const aggregate = z.object({
+  data: z.object({
+    seconds: z.int().nonnegative(),
+    grouped_data: z.array(group.extend({ grouped_data: z.array(group).nullable() })).nullable(),
+  }),
+});
+const namePage = z.object({
+  data: z.array(named),
+  links: z.object({ next: z.string().nullable() }),
+});
+
+const reportRow = named.extend({
+  id: z.uuid().nullable(),
+  name: z.string().nullable(),
+  seconds: z.int().nonnegative(),
+});
+export const SolidtimeReport = z.object({
+  start: z.iso.datetime(),
+  end: z.iso.datetime(),
+  seconds: z.int().nonnegative(),
+  clients: z.array(reportRow.extend({ projects: z.array(reportRow) })),
+});
+
+function httpsOrigin(origin: string | undefined) {
+  const url = origin ? URL.parse(origin) : null;
+  return url?.protocol === 'https:' && !url.username && !url.password ? url : null;
+}
 
 /** ORGFOLD-99: read-only verification of the connected Solidtime credentials. */
 export async function solidtimeReady(origin: string | undefined, token: string | undefined) {
   if (!origin || !token) return false;
   try {
-    const url = new URL(origin);
-    if (url.protocol !== 'https:' || url.username || url.password) return false;
+    const url = httpsOrigin(origin);
+    if (!url) return false;
     const response = await fetch(new URL('/api/v1/users/me', url), {
       headers: { accept: 'application/json', authorization: `Bearer ${token}` },
       redirect: 'error',
@@ -19,6 +50,83 @@ export async function solidtimeReady(origin: string | undefined, token: string |
   } catch {
     return false;
   }
+}
+
+/** ORGFOLD-99: completed entries started in the last 30 complete UTC days. */
+export async function solidtimeReport(
+  origin: string | undefined,
+  token: string | undefined,
+  orgId: string | undefined,
+  now = new Date(),
+): Promise<z.infer<typeof SolidtimeReport> | null> {
+  const url = httpsOrigin(origin);
+  if (!url || !token || !z.uuid().safeParse(orgId).success) return null;
+
+  const endDay = new Date(now);
+  endDay.setUTCHours(0, 0, 0, 0);
+  const startDay = new Date(endDay);
+  startDay.setUTCDate(startDay.getUTCDate() - 30);
+  const timestamp = (d: Date) => d.toISOString().replace('.000Z', 'Z');
+  const start = timestamp(startDay);
+  const end = timestamp(endDay);
+  const prefix = `/api/v1/organizations/${orgId}`;
+  const signal = AbortSignal.timeout(5000);
+  const get = async (path: string, query: Record<string, string>) => {
+    const target = new URL(prefix + path, url);
+    target.search = new URLSearchParams(query).toString();
+    const response = await fetch(target, {
+      headers: { accept: 'application/json', authorization: `Bearer ${token}` },
+      redirect: 'error',
+      signal,
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('Solidtime report request failed');
+    }
+    return response.json() as Promise<unknown>;
+  };
+  const getNames = async (path: string, ids: Set<string>) => {
+    const names = new Map<string, string>();
+    for (let page = 1; ids.size && page <= 50; page++) {
+      const batch = namePage.parse(await get(path, { page: String(page) }));
+      for (const { id, name } of batch.data) {
+        if (ids.delete(id)) names.set(id, name);
+      }
+      if (!batch.links.next) break;
+    }
+    return names;
+  };
+
+  const { data } = aggregate.parse(
+    await get('/time-entries/aggregate', {
+      group: 'client',
+      sub_group: 'project',
+      active: 'false',
+      start,
+      end,
+    }),
+  );
+  const clients = data.grouped_data ?? [];
+  const ids = (rows: z.infer<typeof group>[]) =>
+    new Set(rows.flatMap(({ key }) => (key ? [key] : [])));
+  const [clientNames, projectNames] = await Promise.all([
+    getNames('/clients', ids(clients)),
+    getNames('/projects', ids(clients.flatMap((client) => client.grouped_data ?? []))),
+  ]);
+  const row = ({ key, seconds }: z.infer<typeof group>, names: Map<string, string>) => ({
+    id: key,
+    name: key ? (names.get(key) ?? key) : null,
+    seconds,
+  });
+  return {
+    start,
+    end,
+    seconds: data.seconds,
+    clients: clients.map((client) => ({
+      ...row(client, clientNames),
+      projects: (client.grouped_data ?? []).map((project) => row(project, projectNames)),
+    })),
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

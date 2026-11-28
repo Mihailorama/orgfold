@@ -7,7 +7,7 @@ import { db } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
 import { s3Reachable } from '../s3.ts';
-import { solidtimeReady } from '../solidtime.ts';
+import { SolidtimeReport, solidtimeReady, solidtimeReport } from '../solidtime.ts';
 import { catalog, connectFields } from '../stack-catalog.ts';
 import { staffWorkspaceAssignments } from '../staff-sso.ts';
 import { startStackPlan } from '../temporal.ts';
@@ -235,6 +235,29 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         components,
         staffWorkspaces: await staffWorkspaceAssignments(),
       };
+    },
+  );
+
+  app.get(
+    '/stack/solidtime',
+    {
+      preHandler: requireOperator,
+      schema: { hide: true, response: { 200: SolidtimeReport, 404: ErrorBody, 502: ErrorBody } },
+    },
+    async (_req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const mode = parseModes(env.STACK_MODES).get('solidtime');
+      if (mode !== 'connect' && mode !== 'install')
+        throw httpError(404, 'Solidtime reporting is not configured');
+      const report = await solidtimeReport(
+        process.env.SOLIDTIME_URL,
+        process.env.SOLIDTIME_API_TOKEN,
+        process.env.SOLIDTIME_REPORT_ORG_ID,
+      ).catch(() => {
+        throw httpError(502, 'Solidtime could not return the time report');
+      });
+      if (!report) throw httpError(404, 'Solidtime reporting is not configured');
+      return report;
     },
   );
 
