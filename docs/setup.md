@@ -87,6 +87,13 @@ on the server, **connect** one you already have, or **skip** it.
 | Vault     | Vaultwarden (`vault`), `vault.<domain>`      | Bitwarden Cloud or your Vaultwarden          | -                            |
 | CRM       | Twenty (`crm`), `crm.<domain>`               | your Twenty: address and API key             | no CRM                       |
 
+For managed S3, enter the complete endpoint, including any path prefix, for example
+`https://storage.example.com/storage/v1/s3`. Enter the complete browser upload endpoint too.
+The browser origin is derived automatically. Allow the app origin in the storage service's CORS
+configuration and make the configured attachments and AI content buckets available to the service
+credentials. The worker uses `AI_CONTENT_BUCKET` from the deployment environment for AI content
+and privacy exports. See [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/).
+
 Everything else (backups to off-site S3, Temporal UI, PII redaction, llm-cli, booking, Chatwoot,
 Stripe, Langfuse, error tracking) is listed in [config/components.json](../config/components.json)
 and comes later through `pnpm run infra -- add <component>` (docs/TODO.md). The plan shows the RAM
