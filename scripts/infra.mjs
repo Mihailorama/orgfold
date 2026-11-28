@@ -543,8 +543,7 @@ function serverMiB(env) {
   return r.status === 0 ? Number(r.stdout.trim()) : undefined;
 }
 
-/** Subscriptions: build the llm-cli image on the server (check-then-act) and put the logins
- * where it reads them, owned by its user, mode 600. Values travel on stdin only. */
+/** Build the llm-cli image on the target. Deployment applies managed logins under its lock. */
 function llmCli(env, source) {
   const tag = env.IMAGE_LLM_CLI;
   const on = (cmd, opts) => ssh(env.DEPLOY_HOST, `cd ${q(env.DEPLOY_PATH)} && ${cmd}`, opts);
@@ -560,21 +559,6 @@ function llmCli(env, source) {
       input: tar.stdout,
     });
     if (r.status !== 0) die('building llm-cli on the server failed; run again');
-  }
-  on('mkdir -p llm-cli-secrets');
-  for (const l of Object.values(LOGINS)) {
-    const value = env[l.key];
-    const file = `/s/${l.file}`;
-    const script = value ? `umask 077; cat > ${file}; chown node:node /s ${file}` : `rm -f ${file}`;
-    const r = on(
-      `docker run --rm -i --user 0 --entrypoint sh -v "$PWD/llm-cli-secrets:/s" ${q(tag)} -c ${q(script)}`,
-      {
-        input:
-          l.key === 'LLM_CLI_CODEX_AUTH' && value ? Buffer.from(value, 'base64') : (value ?? ''),
-        capture: true,
-      },
-    );
-    if (r.status !== 0) die(`llm-cli: could not write ${l.file} on the server`);
   }
 }
 
@@ -992,6 +976,10 @@ async function main() {
       ...(attempt ? ['--pending', attempt] : []),
       ...(backups ? [] : ['--skip-backup']),
     ]);
+    if (deploy === 5) {
+      safeToRelease = true;
+      die('another deploy holds the installation lock; retry after it finishes');
+    }
     if (deploy !== 0) die('deploy failed: fix the cause and run the same command again');
     for (const c of catalog.filter((c) => modeOf(a, c) === 'install' && c.install?.after)) {
       const r = ssh(out.env.DEPLOY_HOST, `cd ${q(out.env.DEPLOY_PATH)} && sh -s`, {

@@ -133,15 +133,18 @@ restores the verified configuration before returning, without restarting the run
 `--rollback` restores the image manifest, Compose files, Caddy files and server environment
 from one verified snapshot, then runs the same startup and health check on the restored address.
 A second rollback returns to the former release if that release was verified. An unverified
-candidate never becomes the return target. An older installation needs a complete snapshot
-before this command can restore it. The first deployment with this installer captures the
-last known good configuration if it is still active. Database migrations follow the
-expand/contract rule (section 5).
+candidate never becomes the return target. A legacy installation needs a verified deployment
+with this installer before it has a complete snapshot. A migration failure preserves the
+configuration that was active at the start of that attempt. Review the migration output and
+check that the running release can still connect to the database before retrying. Database
+migrations follow the expand/contract rule (section 5).
 
 Server layout (`DEPLOY_PATH`): `compose.yaml`, `Caddyfile`, `sites/`, `db-init.sh`, `temporal-*.{sh,yaml}`, `secrets.env`,
 `release.env`, `release.prev.env`, `release.good.env`, `.env` (= secrets + release, read by compose), `deploy.log`.
 The mode-0600 `release.good.tar` and `release.prev.tar` snapshots contain credentials just like
 `secrets.env`. Keep them in the protected deploy directory.
+Installer-managed subscription login changes run under the deployment lock. A redeploy with
+the same values leaves login files alone so tokens refreshed by the provider stay current.
 Day-to-day commands work there directly: `cd /opt/app && docker compose logs -f api`.
 
 Profiles in `COMPOSE_PROFILES`: `db` (Postgres on the box), `s3` (SeaweedFS on the box; Caddy

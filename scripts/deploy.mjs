@@ -134,7 +134,7 @@ mkdir -p ${q(dir)} && cd ${q(dir)}
 `;
 const locked = `${head}umask 077
 exec 9>.deploy.lock
-flock -n 9 || { echo "another operation is changing this installation" >&2; exit 1; }
+flock -n 9 || { echo "another operation is changing this installation" >&2; exit 5; }
 `;
 // ORGFOLD-98: keep a private snapshot of the manifest and matching runtime configuration.
 // Preserve the live file and directory inodes for Compose bind mounts.
@@ -156,12 +156,14 @@ restore_config() (
   for f in secrets.env release.env compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh; do
     cat "$from/$f" > "$f"
   done
+  mkdir -p sites infra/backup
+  find infra/backup sites -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   if [ -f "$from/compose.backup.yaml" ]; then
     cat "$from/compose.backup.yaml" > compose.backup.yaml
-    mkdir -p infra/backup
     cp -R "$from/infra/backup/." infra/backup/
+  else
+    rm -f compose.backup.yaml
   fi
-  rm -f sites/*.caddy
   cp -R "$from/sites/." sites/
   cat secrets.env release.env > .env
 )
@@ -188,7 +190,51 @@ echo "healthy: $url"
 docker compose ps --format 'table {{.Service}}\\t{{.Image}}\\t{{.Status}}' </dev/null
 `;
 const promote = `save_config release.good.tar
-cp release.env release.good.env.next && mv release.good.env.next release.good.env`;
+cp release.env release.good.env.next
+mv release.good.env.next release.good.env`;
+// Change only installer-managed credentials whose declared value changed. Console logins
+// can contain refreshed credentials, so an ordinary re-deploy leaves their files alone.
+const loginFiles = `apply_logins() (
+  set -eu
+  old=$1
+  value() { [ ! -f "$2" ] || sed -n "s/^$1=//p" "$2"; }
+  image=$(value IMAGE_LLM_CLI secrets.env)
+  [ -n "$image" ] || exit 0
+  location=$(value LLM_CLI_SECRETS_DIR secrets.env)
+  case "$location" in
+    '') location="$PWD/llm-cli-secrets";;
+    /*) ;;
+    *) location="$PWD/$location";;
+  esac
+  if [ ! -d "$location" ]; then
+    mkdir -p "$location"
+    docker run --rm --user 0 --entrypoint sh -v "$location:/s" "$image" -c 'chown node:node /s' </dev/null
+  fi
+  for pair in LLM_CLI_CLAUDE_TOKEN:claude-1.token LLM_CLI_CODEX_AUTH:codex-1.auth.json; do
+    key=\${pair%%:*}
+    name=\${pair#*:}
+    previous=$(value "$key" "$old")
+    next=$(value "$key" secrets.env)
+    [ "$previous" != "$next" ] || continue
+    if [ -z "$next" ]; then
+      docker run --rm --user 0 --entrypoint sh -v "$location:/s" "$image" -c 'rm -f "/s/$1"' sh "$name" </dev/null
+    else
+      [ "$key" != LLM_CLI_CODEX_AUTH ] || printf '%s' "$next" | base64 -d >/dev/null
+      {
+        if [ "$key" = LLM_CLI_CODEX_AUTH ]; then printf '%s' "$next" | base64 -d
+        else printf '%s' "$next"; fi
+      } | docker run --rm -i --user 0 --entrypoint sh -v "$location:/s" "$image" -c '
+        set -eu
+        umask 077
+        tmp="/s/.$1.next"
+        cat > "$tmp"
+        chown node:node /s "$tmp"
+        mv "$tmp" "/s/$1"
+      ' sh "$name"
+    fi
+  done
+)
+`;
 const log = (action) =>
   `printf '%s %s %s\\n' "$(date -u +%FT%TZ)" ${q(action)} "$(tr '\\n' ' ' < release.env)" >> deploy.log\n`;
 
@@ -286,7 +332,7 @@ rm release.pending
 
 if (mode === 'rollback') {
   console.log(`rolling back ${envName} on ${host}`);
-  const ok = run(`${locked}${snapshots}
+  const ok = run(`${locked}${snapshots}${loginFiles}
 [ -f release.prev.tar ] || { echo "no complete previous release in ${dir}" >&2; exit 1; }
 # Only a verified active configuration may become the return target after rollback.
 rm -f release.return.tar
@@ -294,7 +340,10 @@ if [ ! -f release.pending ] && [ -f release.good.tar ] && tar -df release.good.t
   cp release.good.tar release.return.tar
 fi
 printf 'rollback\\n' > release.pending
+cp secrets.env release.before-login.env
 restore_config release.prev.tar
+apply_logins release.before-login.env
+rm -f release.before-login.env
 cat release.env
 ${up}${promote}
 if [ -f release.return.tar ]; then
@@ -369,31 +418,37 @@ fi
 // Serialize staging, backup and activation on the same target, including direct deploys.
 const code = run(
   `${staged}${backup}
-${snapshots}
-# Seed the first full snapshot on a legacy target only when its recorded good release is live.
-if [ ! -f release.good.tar ] && [ ! -f release.pending ] &&
-   [ -f release.good.env ] && cmp -s release.good.env release.env; then
-  save_config release.good.tar
-fi
+${snapshots}${loginFiles}
 if [ -f release.good.tar ]; then
-  cp release.good.tar release.prev.tar.next && mv release.prev.tar.next release.prev.tar
-  tar -xOf release.prev.tar release.env > release.prev.env.next && mv release.prev.env.next release.prev.env
+  cp release.good.tar release.prev.tar.next
+  mv release.prev.tar.next release.prev.tar
+  tar -xOf release.prev.tar release.env > release.prev.env.next
+  mv release.prev.env.next release.prev.env
 fi
-printf '%s\\n' ${q(pending ?? 'unverified')} > release.pending
+rm -f release.before.tar release.before.pending
+if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi
+rm -f release.before-login.env
+if [ -f secrets.env ]; then cp secrets.env release.before-login.env; fi
+if [ -f release.pending ]; then cp release.pending release.before.pending; fi
+printf 'starting\\n' > release.pending
 for f in ${Object.keys(FILES).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
 rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" sites/; done; rmdir sites.next
 umask 077
 cat secrets.env.next > secrets.env; rm secrets.env.next .env.next
 cat secrets.env release.env > .env; chmod 600 secrets.env .env
 if ! docker compose run --rm -T migrate </dev/null; then
-  if [ -f release.good.tar ]; then
-    restore_config release.good.tar
-    rm -f release.pending
+  if [ -f release.before.tar ]; then
+    restore_config release.before.tar
+    if [ -f release.before.pending ]; then mv release.before.pending release.pending; else rm release.pending; fi
   fi
+  rm -f release.before.tar release.before-login.env
   ${log(`migration failed ${version ?? 'pinned'}`).trim()}
   exit 3
 fi
-${up}${pending ? ':' : `${promote}\nrm release.pending`}
+apply_logins release.before-login.env
+rm -f release.before-login.env
+${up}${pending ? `printf '%s\\n' ${q(pending)} > release.pending` : `${promote}\nrm release.pending`}
+rm -f release.before.tar release.before.pending
 ${log(`deploy ${version ?? 'pinned'}`)}`,
   { status: true },
 );
@@ -403,10 +458,11 @@ if (code === 2 || code === 4)
       ? 'staging failed; the running release is unchanged'
       : 'pre-migration backup failed; the running release is unchanged',
   );
+if (code === 5) process.exit(5);
 if (code === 3) {
   die(
-    'migration failed: nothing was restarted and the previous release stays current. The database\n' +
-      'is unchanged (drizzle applies pending migrations in one transaction). Fix it, release again.',
+    'migration failed before containers were restarted. Inspect the migration output and\n' +
+      'verify the running release can still connect to the database before retrying.',
   );
 }
 if (code !== 0) {

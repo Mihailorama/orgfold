@@ -16,14 +16,19 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   executable('sops', 'for arg do input=$arg; done; cat "$input"');
   executable(
     'docker',
-    'if [ "$1 $2" = "compose run" ]; then test "$DEPLOY_TEST_MIGRATE" != fail; fi',
+    `case "$1 $2" in
+  'compose run') test "$DEPLOY_TEST_MIGRATE" != fail;;
+  'compose up') test "$DEPLOY_TEST_MIGRATE" != fail-start; cp release.env running.env;;
+  'run --rm')
+    if [ "$3" = -i ]; then cat > managed-login; fi;;
+esac`,
   );
   executable('curl', 'echo "$*" >> "$DEPLOY_TEST_CURL"');
   const deploy = (domain, id, args, migrate = 'pass', holdLock = false) => {
     const image = `sha256:${id.repeat(64)}`;
     writeFileSync(
       input,
-      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=${domain === 'new.example.test' ? 'crm' : ''}\n`,
+      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=${domain === 'new.example.test' ? 'crm' : ''}\nIMAGE_LLM_CLI=stub:test\nLLM_CLI_CLAUDE_TOKEN=fixture-${domain}\n`,
     );
     const nodeArgs = ['scripts/deploy.mjs', 'fixture', ...args];
     const command = holdLock
@@ -56,14 +61,35 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
     'pass',
     true,
   );
-  assert.equal(contested.status, 1);
+  assert.equal(contested.status, 5);
   assert.match(contested.stderr, /another operation is changing this installation/);
+  assert.doesNotMatch(contested.stderr, /Roll back/);
   assert.match(read('release.env'), /RELEASE_VERSION=v1/);
+  assert.equal(read('managed-login'), 'fixture-old.example.test');
   const id = 'b8013176-c78b-4094-aa56-c30ac3d274ee';
+  const failedStart = deploy(
+    'new.example.test',
+    'b',
+    ['--version', 'v2', '--skip-backup', '--pending', id],
+    'fail-start',
+  );
+  assert.equal(failedStart.status, 1);
+  assert.equal(deploy('new.example.test', 'b', ['--accept', id]).status, 1);
   run('new.example.test', 'b', ['--version', 'v2', '--skip-backup', '--pending', id]);
   assert.match(read('release.good.env'), /RELEASE_VERSION=v1/);
   assert.match(read('.env'), /COMPOSE_PROFILES=crm/);
   assert.ok(read('sites/crm.caddy'));
+  writeFileSync(join(target, 'sites', 'candidate.ready'), '');
+  const retry = deploy(
+    'new.example.test',
+    'c',
+    ['--version', 'v3', '--skip-backup', '--pending', id],
+    'fail',
+  );
+  assert.equal(retry.status, 1);
+  assert.match(read('release.env'), /RELEASE_VERSION=v2/);
+  assert.equal(read('release.env'), read('running.env'));
+  assert.equal(read('release.pending').trim(), id);
   assert.equal(
     deploy('new.example.test', 'b', ['--accept', '99ad32e6-6754-4224-bce8-be21cefb3688']).status,
     1,
@@ -73,6 +99,8 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   assert.match(read('.env'), new RegExp(`IMAGE_API=sha256:${'a'.repeat(64)}`));
   assert.doesNotMatch(read('.env'), /COMPOSE_PROFILES=crm/);
   assert.throws(() => read('sites/crm.caddy'), { code: 'ENOENT' });
+  assert.throws(() => read('sites/candidate.ready'), { code: 'ENOENT' });
+  assert.equal(read('managed-login'), 'fixture-old.example.test');
   assert.match(
     readFileSync(join(root, 'curl.log'), 'utf8').trim().split('\n').at(-1),
     /old\.example\.test/,
