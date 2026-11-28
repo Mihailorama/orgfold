@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto';
-import { auditLog, member, organization, projects, type Tx, user, withOrg } from '@app/db';
+import {
+  auditLog,
+  member,
+  organization,
+  projects,
+  staffProjectDrafts,
+  type Tx,
+  user,
+  withOrg,
+} from '@app/db';
 import { APIError } from 'better-auth/api';
 import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
@@ -14,6 +23,8 @@ export const StaffProject = z.object({
   name: z.string(),
   description: z.string().nullable(),
 });
+export const StaffDraftInput = z.object({ description: z.string().trim().min(1).max(2000) });
+export const StaffDraftReceipt = z.object({ id: z.uuid() });
 
 const config = z.object({
   orgId: z.string().min(1),
@@ -27,11 +38,14 @@ const config = z.object({
   projectReads: z
     .record(
       z.string().regex(/^[a-f0-9]{64}$/),
-      z.object({
-        userId: z.string().min(1),
-        membershipId: z.string().min(1).optional(),
-        projectIds: z.array(z.uuid()).min(1),
-      }),
+      z
+        .object({
+          userId: z.string().min(1),
+          membershipId: z.string().min(1).optional(),
+          projectIds: z.array(z.uuid()).min(1),
+          draftProjectIds: z.array(z.uuid()).default([]),
+        })
+        .refine((grant) => grant.draftProjectIds.every((id) => grant.projectIds.includes(id))),
     )
     .default({}),
 });
@@ -79,18 +93,18 @@ export async function staffWorkspaceAssignments() {
     seats.map(([, seat]) => seat.membershipId),
   );
   const reads = Object.values(staff.projectReads);
-  return seats.map(([userId, seat]) => ({
-    name: seat.name,
-    userId,
-    active: memberships.get(seat.membershipId) === userId,
-    readableProjects: [
-      ...new Set(
-        reads
-          .filter((grant) => grant.userId === userId && grant.membershipId === seat.membershipId)
-          .flatMap((grant) => grant.projectIds),
-      ),
-    ],
-  }));
+  return seats.map(([userId, seat]) => {
+    const grants = reads.filter(
+      (grant) => grant.userId === userId && grant.membershipId === seat.membershipId,
+    );
+    return {
+      name: seat.name,
+      userId,
+      active: memberships.get(seat.membershipId) === userId,
+      readableProjects: [...new Set(grants.flatMap((grant) => grant.projectIds))],
+      draftableProjects: [...new Set(grants.flatMap((grant) => grant.draftProjectIds))],
+    };
+  });
 }
 
 async function activeStaffMemberships(tx: typeof db | Tx, orgId: string, membershipIds: string[]) {
@@ -122,17 +136,21 @@ async function hasStaffMembership(
 
 function staffProjectGrant(token: string) {
   if (!staff || !/^[a-f0-9]{64}$/.test(token)) return null;
-  const digest = createHash('sha256').update(token).digest('hex');
+  return staffGrantByDigest(createHash('sha256').update(token).digest('hex'));
+}
+
+function staffGrantByDigest(digest: string) {
+  if (!staff) return null;
   const grant = staff.projectReads[digest];
   if (!grant || staff.seats[grant.userId]?.membershipId !== grant.membershipId) return null;
-  return { ...grant, orgId: staff.orgId };
+  return { ...grant, orgId: staff.orgId, digest };
 }
 
 export async function verifyStaffProjectKey(token: string) {
   const grant = staffProjectGrant(token);
   if (!grant || !(await hasStaffMembership(db, grant.orgId, grant.membershipId, grant.userId)))
     return null;
-  return { orgId: grant.orgId, userId: grant.userId };
+  return { orgId: grant.orgId, userId: grant.userId, mayDraft: grant.draftProjectIds.length > 0 };
 }
 
 export async function readStaffProject(token: string, projectId: string) {
@@ -156,6 +174,52 @@ export async function readStaffProject(token: string, projectId: string) {
     });
     return project;
   });
+}
+
+export async function proposeStaffProjectDraft(
+  token: string,
+  projectId: string,
+  description: string,
+) {
+  const grant = staffProjectGrant(token);
+  if (!grant?.draftProjectIds.includes(projectId)) return null;
+
+  return withOrg(db, grant.orgId, async (tx) => {
+    if (!(await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId))) return null;
+    const [project] = await tx
+      .select({ description: projects.description })
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    if (!project) return null;
+    const [draft] = await tx
+      .insert(staffProjectDrafts)
+      .values({
+        orgId: grant.orgId,
+        projectId,
+        authorId: grant.userId,
+        grantDigest: grant.digest,
+        previousDescription: project.description,
+        description,
+      })
+      .returning({ id: staffProjectDrafts.id });
+    await tx.insert(auditLog).values({
+      orgId: grant.orgId,
+      actorId: grant.userId,
+      action: 'staff_agent.project.propose',
+      target: draft!.id,
+    });
+    return draft!;
+  });
+}
+
+export async function staffDraftAuthorized(tx: Tx, draft: typeof staffProjectDrafts.$inferSelect) {
+  const grant = staffGrantByDigest(draft.grantDigest);
+  return (
+    grant?.orgId === draft.orgId &&
+    grant.userId === draft.authorId &&
+    grant.draftProjectIds.includes(draft.projectId) &&
+    (await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId))
+  );
 }
 
 export async function staffAgentClaims(user: { id: string } | null | undefined) {

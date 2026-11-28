@@ -58,6 +58,27 @@ export const projects = pgTable(
   ],
 );
 
+// ORGFOLD-142: only the owner can publish the exact staff proposal after review.
+export const staffProjectDrafts = pgTable(
+  'staff_project_drafts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: orgId(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    authorId: text('author_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    grantDigest: text('grant_digest').notNull(),
+    previousDescription: text('previous_description'),
+    description: text('description').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+  },
+  (t) => [index().on(t.orgId, t.projectId, t.createdAt), index().on(t.authorId), tenantIsolation()],
+);
+
 /**
  * One row per LLM call, written by the worker's `ai.call_llm` gateway. Append-only: the app
  * role gets no UPDATE/DELETE on it (packages/db/src/migrate.ts). Prompt and completion

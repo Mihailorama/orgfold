@@ -57,6 +57,7 @@ SECRET_COLUMNS = {
     "apikey": {"key"},
     "webhook_endpoints": {"secret", "previous_secret"},
     "mcp_servers": {"auth_secret"},
+    "staff_project_drafts": {"grant_digest"},
 }
 
 
@@ -660,6 +661,7 @@ class PrivacyActivities:
             "audit_log": "select * from audit_log where actor_id = $1",
             "ai_calls": "select * from ai_calls where actor_id = $1",
             "projects": "select * from projects where reviewed_by = $1",
+            "staff_project_drafts": "select * from staff_project_drafts where author_id = $1",
             "attachments": "select * from attachments where created_by = $1",
             "reward_grants": "select * from reward_grants where subject = $1",
         }
@@ -691,6 +693,7 @@ class PrivacyActivities:
             out[table] = rows(table, await self.pool.fetch(sql, oid))
         tenant = (
             "projects",
+            "staff_project_drafts",
             "attachments",
             "ai_calls",
             "audit_log",

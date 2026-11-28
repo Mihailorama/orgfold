@@ -108,6 +108,7 @@ const Stack = z.object({
       userId: z.string(),
       active: z.boolean(),
       readableProjects: z.array(z.uuid()),
+      draftableProjects: z.array(z.uuid()).optional(),
     }),
   ),
 });

@@ -179,8 +179,15 @@ digest and apply the deployment config to revoke only the tool.
 Set up the seat's model provider separately. The tool sends project data to the seat runtime,
 and a configured cloud model may receive that data.
 
-Write approvals, collaboration across an external shared document or channel, and testing
-concurrent agent workloads remain tracked in [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
+To let a seat prepare a project update, list that project ID in its grant's optional
+`draftProjectIds` as well as `projectIds`. In Hermes, the `propose_company_project_update`
+tool saves a draft. The project stays unchanged until an organization owner opens **Agent drafts**
+on the project and publishes the exact proposed description. Publication checks the grant again
+and refuses a completed draft or one whose original description has changed. Both operations are
+audit-logged. People and agents with read access see the published description.
+
+Collaboration across external documents or channels and workload validation remain tracked in
+[ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
 
 ## Not in the catalog yet
 

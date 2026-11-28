@@ -96,10 +96,12 @@ Recipe in AGENTS.md, "Recipe: expose a tool over MCP".
 
 ### Staff workspaces
 
-With `mcp-server` enabled, a [staff workspace key](app-builders.md#staff-workspace-sign-in-for-a-pilot)
-also connects to `/mcp` using the bearer header. The one tool it lists, `get_company_project`,
-takes a project `id` and returns the brief if the workspace has a read grant. Each call
-checks the staff membership and grant again and records the successful read in the audit log.
+With `mcp-server` enabled, a [staff workspace key](app-builders.md#staff-workspace-identity-and-access)
+also connects to `/mcp` using the bearer header. `get_company_project` takes a project `id`
+and returns the brief if the workspace has a read grant. With an explicit draft grant,
+`propose_company_project_update` takes a project `id` and a `description` and returns a draft ID.
+Each call checks the current grant and membership and records the result in the audit log.
+An organization owner reviews and publishes the proposal on the project page.
 See [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
 
 ## Calling external tools

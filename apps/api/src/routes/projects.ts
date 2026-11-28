@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { aiCalls, attachments, projects, type Tx } from '@app/db';
-import { and, count, desc, eq, getTableColumns } from 'drizzle-orm';
+import { aiCalls, attachments, projects, staffProjectDrafts, type Tx } from '@app/db';
+import { and, count, desc, eq, getTableColumns, isNull } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { requireEntitlement } from '../billing/entitlements.ts';
 import { publishEvent } from '../events.ts';
 import { presignDownload, presignUpload } from '../s3.ts';
+import { staffDraftAuthorized } from '../staff-sso.ts';
 import { startProjectCreated } from '../temporal.ts';
-import { access, httpError, withTenant } from '../tenant.ts';
+import { access, httpError, requireRole, withTenant } from '../tenant.ts';
 
 export const Project = z.object({
   id: z.uuid(),
@@ -29,6 +30,12 @@ export const ProjectInput = z.object({
   description: z.string().trim().max(2000).optional(),
 });
 const SummaryCorrection = z.object({ summary: z.string().trim().min(1).max(1000) });
+const StaffDraftPreview = z.object({
+  id: z.uuid(),
+  description: z.string(),
+  previousDescription: z.string().nullable(),
+  createdAt: z.string(),
+});
 const Attachment = z.object({
   id: z.uuid(),
   filename: z.string(),
@@ -155,6 +162,77 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
         await publishEvent(req, tx, 'project.updated', project);
         return project;
       }),
+  );
+
+  const owner = requireRole('owner');
+  app.get(
+    '/:id/staff-drafts',
+    {
+      preHandler: owner,
+      schema: { tags, params: Id, response: { 200: z.array(StaffDraftPreview) } },
+    },
+    async (req) =>
+      withTenant(req, async (tx) => {
+        const d = staffProjectDrafts;
+        const drafts = await tx
+          .select({
+            id: d.id,
+            description: d.description,
+            previousDescription: d.previousDescription,
+            createdAt: d.createdAt,
+          })
+          .from(d)
+          .where(and(eq(d.projectId, req.params.id), isNull(d.publishedAt)))
+          .orderBy(desc(d.createdAt))
+          .limit(20);
+        return drafts.map(toDto);
+      }),
+  );
+  app.post(
+    '/:id/staff-drafts/:draftId/publish',
+    {
+      preHandler: owner,
+      schema: {
+        tags,
+        params: Id.extend({ draftId: z.uuid() }),
+        response: { 200: Project, 404: ErrorBody, 409: ErrorBody },
+      },
+    },
+    async (req) =>
+      withTenant(
+        req,
+        async (tx) => {
+          const { id, draftId } = req.params;
+          const d = staffProjectDrafts;
+          const [draft] = await tx
+            .select()
+            .from(d)
+            .where(and(eq(d.id, draftId), eq(d.projectId, id)))
+            .for('update');
+          if (!draft) throw httpError(404, 'not found');
+          if (draft.publishedAt) throw httpError(409, 'Draft already published');
+          if (!(await staffDraftAuthorized(tx, draft)))
+            throw httpError(409, 'Draft access expired');
+          const [updated] = await tx
+            .update(projects)
+            .set({ description: draft.description })
+            .where(
+              and(
+                eq(projects.id, id),
+                draft.previousDescription === null
+                  ? isNull(projects.description)
+                  : eq(projects.description, draft.previousDescription),
+              ),
+            )
+            .returning({ id: projects.id });
+          if (!updated) throw httpError(409, 'Project changed after this draft was prepared');
+          await tx.update(d).set({ publishedAt: new Date() }).where(eq(d.id, draftId));
+          const project = projectDto((await loadProject(tx, id))!);
+          await publishEvent(req, tx, 'project.updated', project);
+          return project;
+        },
+        () => req.params.draftId,
+      ),
   );
 
   // Human oversight of the AI summary: confirm it as is, or replace it with a correction.

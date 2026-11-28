@@ -43,10 +43,13 @@ import { webhookRoutes } from './routes/webhooks.ts';
 import { redactUrl } from './sentry.ts';
 import { ssoClientIds } from './sso.ts';
 import {
+  proposeStaffProjectDraft,
   readStaffProject,
   STAFF_ACCESS_CONTRACT,
   STAFF_AGENT_CLIENT,
   STAFF_SEAT,
+  StaffDraftInput,
+  StaffDraftReceipt,
   StaffProject,
   staffWorkspaceGroup,
 } from './staff-sso.ts';
@@ -414,6 +417,31 @@ export async function buildApp() {
       if (!token) return reply.code(401).send({ error: 'unauthorized' });
       const project = await readStaffProject(token, req.params.projectId);
       return project ? reply.send(project) : reply.code(404).send({ error: 'not found' });
+    },
+  );
+  app.post(
+    '/api/staff-agents/projects/:projectId/drafts',
+    {
+      schema: {
+        hide: true,
+        params: z.object({ projectId: z.uuid() }),
+        body: StaffDraftInput,
+        response: {
+          201: StaffDraftReceipt,
+          401: z.object({ error: z.string() }),
+          404: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send({ error: 'unauthorized' });
+      const draft = await proposeStaffProjectDraft(
+        token,
+        req.params.projectId,
+        req.body.description,
+      );
+      return draft ? reply.code(201).send(draft) : reply.code(404).send({ error: 'not found' });
     },
   );
   await app.register(referralRoutes, { prefix: '/api/referrals' });

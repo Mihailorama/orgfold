@@ -5,11 +5,16 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { env } from '../env.ts';
 import { isEnabled } from '../flags.ts';
-import { StaffProject, verifyStaffProjectKey } from '../staff-sso.ts';
+import {
+  StaffDraftInput,
+  StaffDraftReceipt,
+  StaffProject,
+  verifyStaffProjectKey,
+} from '../staff-sso.ts';
 import { bearerToken, type Scope, verifiedKey } from '../tenant.ts';
 import { Id, Project, ProjectInput } from './projects.ts';
 
-type ToolScope = Scope | 'staff-project:read';
+type ToolScope = Scope | 'staff-project:read' | 'staff-project:propose';
 
 /**
  * MCP server for organization API keys and scoped staff tools (docs/mcp.md): Streamable HTTP at /mcp,
@@ -63,6 +68,31 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
           annotations: read,
         },
         ({ id }) => rest(req, 'get_company_project', 'GET', `/api/staff-agents/projects/${id}`),
+      );
+    }
+    if (scopes.has('staff-project:propose')) {
+      mcp.registerTool(
+        'propose_company_project_update',
+        {
+          description:
+            'Draft an exact project-description update for the company owner to review and publish.',
+          inputSchema: Id.extend(StaffDraftInput.shape),
+          outputSchema: StaffDraftReceipt,
+          annotations: {
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: false,
+            openWorldHint: false,
+          },
+        },
+        ({ id, description }) =>
+          rest(
+            req,
+            'propose_company_project_update',
+            'POST',
+            `/api/staff-agents/projects/${id}/drafts`,
+            { description },
+          ),
       );
     }
     if (scopes.has('projects:read')) {
@@ -137,7 +167,9 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       }
       const scopes = new Set<ToolScope>(
         staff
-          ? ['staff-project:read']
+          ? staff.mayDraft
+            ? ['staff-project:read', 'staff-project:propose']
+            : ['staff-project:read']
           : Object.entries(key?.permissions ?? {}).flatMap(([r, actions]) =>
               actions.map((a) => `${r}:${a}` as Scope),
             ),

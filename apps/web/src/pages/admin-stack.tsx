@@ -75,6 +75,7 @@ type Stack = {
     userId: string;
     active?: boolean;
     readableProjects: string[];
+    draftableProjects?: string[];
   }[];
 };
 
@@ -191,7 +192,7 @@ function StackBody({ stack }: { stack: Stack }) {
       {stack.staffWorkspaces?.length ? (
         <Section
           title="Staff workspace access"
-          description="Project reads configured for each seat."
+          description="Project permissions configured for each seat."
         >
           <ul className="space-y-3 text-sm">
             {stack.staffWorkspaces.map((seat) => (
@@ -208,6 +209,7 @@ function StackBody({ stack }: { stack: Stack }) {
                     {seat.readableProjects.map((id) => (
                       <li key={id} className="break-all">
                         {id}
+                        {seat.draftableProjects?.includes(id) && ' · Can propose updates'}
                       </li>
                     ))}
                   </ul>

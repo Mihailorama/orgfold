@@ -21,6 +21,7 @@ const legacyUserId = randomUUID();
 const legacyToken = randomBytes(32).toString('hex');
 const projectTokens = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
 const sharedProjectId = randomUUID();
+const publishedUpdate = 'Five approved listings. Two remain before launch.';
 const privateProjectId = randomUUID();
 const otherOrgId = randomUUID();
 const outsideProjectId = randomUUID();
@@ -44,6 +45,7 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
         userId: staffIds[index],
         membershipId: membershipIds[index],
         projectIds: [sharedProjectId, outsideProjectId, ...(index === 0 ? [privateProjectId] : [])],
+        draftProjectIds: index === 0 ? [sharedProjectId, outsideProjectId] : [],
       },
     ]),
   ]),
@@ -63,7 +65,9 @@ const { allowedOrigins, env } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
 const { syncOperators } = await import('../src/operator-guard.ts');
 const { syncSsoClients } = await import('../src/sso.ts');
-const { staffWorkspaceAssignments } = await import('../src/staff-sso.ts');
+const { StaffDraftReceipt, StaffProject, staffWorkspaceAssignments } = await import(
+  '../src/staff-sso.ts'
+);
 const { signUp } = await import('./sign-in.ts');
 
 const app = await buildApp();
@@ -280,6 +284,29 @@ describe('staff single sign-on', () => {
     });
     expect(legacy.statusCode).toBe(404);
     env.FLAGS_ON.push('mcp-server');
+    const owner = await signUp(app);
+    await db.insert(orgMember).values({
+      id: randomUUID(),
+      userId: owner.id,
+      organizationId: staffOrgId,
+      role: 'owner',
+      createdAt: new Date(),
+    });
+    const selectOrg = (cookie: string, organizationId: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/auth/organization/set-active',
+        headers: { cookie, origin },
+        payload: { organizationId },
+      });
+    expect((await selectOrg(owner.cookie, staffOrgId)).statusCode).toBe(200);
+    const draftList = `/api/projects/${sharedProjectId}/staff-drafts`;
+    const publish = (id: string, cookie = owner.cookie) =>
+      app.inject({
+        method: 'POST',
+        url: `${draftList}/${id}/publish`,
+        headers: { cookie, origin },
+      });
     const start = (cookie: string) =>
       authorize(cookie, { client_id: staffGate, redirect_uri: staffRedirect });
     for (const [index, label] of ['first', 'second'].entries()) {
@@ -331,13 +358,14 @@ describe('staff single sign-on', () => {
       const agent = await staffTools(projectTokens[index]!);
       expect((await agent.listTools()).tools.map(({ name }) => name)).toEqual([
         'get_company_project',
+        ...(index === 0 ? ['propose_company_project_update'] : []),
       ]);
       const project = (id: string) =>
         agent.callTool({ name: 'get_company_project', arguments: { id } });
       expect((await project(sharedProjectId)).structuredContent).toEqual({
         id: sharedProjectId,
         name: 'Shared product brief',
-        description: null,
+        description: index === 0 ? null : publishedUpdate,
       });
       expect((await tool(privateProjectId)).statusCode).toBe(index === 0 ? 200 : 404);
       expect((await tool(outsideProjectId)).statusCode).toBe(404);
@@ -347,7 +375,57 @@ describe('staff single sign-on', () => {
       const assignment = async () =>
         (await staffWorkspaceAssignments()).find((seat) => seat.userId === id);
       expect(await assignment()).toMatchObject({ active: true });
+      expect((await selectOrg(employee.cookie, staffOrgId)).statusCode).toBe(200);
+      expect(
+        (await app.inject({ url: draftList, headers: { cookie: employee.cookie, origin } }))
+          .statusCode,
+      ).toBe(403);
+      const propose = (project: string, description: string) =>
+        agent.callTool({
+          name: 'propose_company_project_update',
+          arguments: { id: project, description },
+        });
+      let beforeRevocation: string | undefined;
+      if (index === 0) {
+        expect((await propose(privateProjectId, publishedUpdate)).isError).toBe(true);
+        expect((await propose(outsideProjectId, publishedUpdate)).isError).toBe(true);
+        const draftId = async (text: string) =>
+          StaffDraftReceipt.parse((await propose(sharedProjectId, text)).structuredContent).id;
+        const approved = await draftId(publishedUpdate);
+        const stale = await draftId('Different result');
+        expect(
+          StaffProject.parse((await project(sharedProjectId)).structuredContent).description,
+        ).toBeNull();
+        expect((await publish(approved, employee.cookie)).statusCode).toBe(403);
+        const preview = await app.inject({
+          url: draftList,
+          headers: { cookie: owner.cookie, origin },
+        });
+        expect(preview.json()).toContainEqual(
+          expect.objectContaining({
+            id: approved,
+            description: publishedUpdate,
+            previousDescription: null,
+          }),
+        );
+        const outcomes = await Promise.all([publish(approved), publish(approved)]);
+        expect(outcomes.map(({ statusCode }) => statusCode).sort()).toEqual([200, 409]);
+        expect(outcomes.find(({ statusCode }) => statusCode === 200)?.json().description).toBe(
+          publishedUpdate,
+        );
+        expect((await publish(stale)).statusCode).toBe(409);
+        beforeRevocation = await draftId('After withdrawal');
+      } else {
+        const denied = await app.inject({
+          method: 'POST',
+          url: `/api/staff-agents/projects/${sharedProjectId}/drafts`,
+          headers: { authorization: `Bearer ${projectTokens[index]}` },
+          payload: { description: 'No draft grant' },
+        });
+        expect(denied.statusCode).toBe(404);
+      }
       await db.delete(orgMember).where(eq(orgMember.id, membershipId));
+      if (beforeRevocation) expect((await publish(beforeRevocation)).statusCode).toBe(409);
       expect(await assignment()).toMatchObject({ active: false });
       expect([401, 403]).toContain((await userinfo()).statusCode);
       expect((await check(label)).statusCode).toBe(403);
@@ -374,7 +452,7 @@ describe('staff single sign-on', () => {
         .from(auditLog)
         .where(eq(auditLog.target, sharedProjectId)),
     );
-    expect(reads.map(({ actorId }) => actorId).sort()).toEqual([...staffIds].sort());
+    expect([...new Set(reads.map(({ actorId }) => actorId))].sort()).toEqual([...staffIds].sort());
     const outsider = await token(
       location(await start(member)).searchParams.get('code')!,
       staffGate,
