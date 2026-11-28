@@ -417,7 +417,9 @@ esac`,
   assert.match(read('secrets.env'), /^SOLIDTIME_MAIL_URL=.*rotated.*$/m);
   assert.match(read('secrets.env'), /^SOLIDTIME_MAIL_FROM_NAME=New Orbit$/m);
   assert.doesNotMatch(read('secrets.env'), /fixture:original/);
-  staffConfig = installedMail + 'SOLIDTIME_MAIL_URL=smtp://stale-copy@smtp.example.test\n';
+  staffConfig =
+    installedMail +
+    'SOLIDTIME_MAILER=smtp\nSOLIDTIME_MAIL_URL=smtp://stale-copy@smtp.example.test\n';
   run('old.example.test', 'c', ['--version', 'v3', '--skip-backup']);
-  assert.doesNotMatch(read('secrets.env'), /^SOLIDTIME_MAIL_/m);
+  assert.doesNotMatch(read('secrets.env'), /^SOLIDTIME_MAIL/m);
 });

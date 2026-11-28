@@ -426,7 +426,7 @@ esac`,
     const result = apply('pass');
     assert.equal(result.status, 0, result.stderr);
     const stored = readFileSync(envFile, 'utf8');
-    assert.doesNotMatch(stored, /^SOLIDTIME_MAIL_/m);
+    assert.doesNotMatch(stored, /^SOLIDTIME_MAIL/m);
     assert.match(stored, new RegExp(`solidtime:${mode}`));
     canonical = Object.fromEntries(
       stored
