@@ -21,6 +21,7 @@ test('the installation logo appears on sign-in and falls back when unavailable',
       ? route.abort()
       : route.fulfill({
           contentType: 'image/svg+xml',
+          headers: { 'access-control-allow-origin': '*' },
           body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>',
         }),
   );
@@ -28,6 +29,7 @@ test('the installation logo appears on sign-in and falls back when unavailable',
   const logo = page.locator('img[data-slot="avatar-image"]');
   await expect(logo).toBeVisible();
   await expect(logo).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await expect(logo).toHaveAttribute('crossorigin', 'anonymous');
   await expect(page.getByText('Orbit', { exact: true })).toBeVisible();
   unavailable = true;
   await page.reload();

@@ -21,6 +21,7 @@ export function BrandMark({
           <AvatarImage
             alt=""
             className="object-contain"
+            crossOrigin="anonymous"
             referrerPolicy="no-referrer"
             src={brand.logoUrl}
           />

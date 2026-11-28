@@ -96,8 +96,9 @@ credentials. `S3_BUCKET` holds attachments and privacy exports. `AI_CONTENT_BUCK
 request and response objects. See [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/).
 
 To set the optional company logo, add `product.logoUrl` to the setup answers. Use a public HTTPS
-image URL on the configured storage origin, without query parameters or credentials. Keep the
-image outside the private attachments and AI-content buckets. The sign-in page, operator console
+image URL on the configured storage origin, without query parameters or credentials. Allow
+cross-origin GET from the app in the storage service's CORS configuration. Keep the image
+outside the private attachments and AI-content buckets. The sign-in page, operator console
 and Stack use this logo at runtime, so all installations can share the same release images.
 Set `product.logoUrl` to an empty string to restore the first-letter mark.
 [ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
