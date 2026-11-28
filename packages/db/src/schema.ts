@@ -491,7 +491,7 @@ export const telegramSupportLinks = pgTable('telegram_support_links', {
  * Stack console plans (docs/admin.md "Plan a change"): an operator's request, the agent's plan
  * made only of catalog actions (config/components.json), and its approval. Not tenant-scoped:
  * the stack is the operator's. A plan is bound to the stack it was made for (`stackVersion`,
- * a hash of STACK_MODES); `pnpm run infra -- apply <id>` reads it over SSH and marks it applied.
+ * the installed configuration fingerprint); `pnpm run infra -- apply <id>` reads it over SSH and marks it applied.
  */
 export const stackPlans = pgTable(
   'stack_plans',

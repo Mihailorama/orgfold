@@ -74,16 +74,18 @@ the account's role to `user`.
   made only of catalog actions (a component and one of its modes) outside the base: the app, the
   database, S3 and mail change only through `pnpm run infra`. Nothing changes
   on the servers from the page: "Approve plan" needs a sign-in of the last 10 minutes (email code
-  and TOTP) and the stack the plan was made for (`STACK_MODES` unchanged since), and writes
+  and TOTP) and the same installed configuration the plan was made for, and writes
   `operator.stack_plan.approved`. Then `pnpm run infra -- apply <id>` on the admin's machine reads
   the plan over SSH (`apps/api/src/stack-plan.ts` in the API container: SSH is the authorization),
   checks the approval and stack again, asks for any missing connection fields, and shows
-  the infrastructure plan. Before making changes it claims that exact approval. Only one
+  the infrastructure plan. Before making changes it claims that exact approval. The deploy
+  checks the configuration fingerprint again after acquiring the installation lock. Only one
   plan can be in Applying at a time, and its connection fields cannot be edited while
   claimed. After component verification, the CLI promotes the release for future rollback
   and marks the plan applied (ORGFOLD-98).
-  A failed component check releases the claim for retry and keeps the previous verified
-  release. After an interruption or uncertain deploy failure, the claim stays in Applying.
+  A failed component check keeps the previous verified release and leaves the local config
+  unchanged. Roll back to that release before reusing the approval. After an interruption
+  or uncertain deploy failure, the claim stays in Applying.
   Inspect the server and confirm the previous deploy has stopped before you clear it.
   In the deploy directory on the target, run
   `docker compose exec -T api node apps/api/src/stack-plan.ts release <plan-id> <apply-attempt-id>`

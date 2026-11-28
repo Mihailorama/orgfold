@@ -164,8 +164,8 @@ const toPlan = (p: PlanRow): z.infer<typeof Plan> => ({
   approvedAt: iso(p.approvedAt),
   appliedAt: iso(p.appliedAt),
 });
-/** The stack a plan is made for: STACK_MODES itself (scripts/infra.mjs compares it at apply). */
-const stackVersion = () => env.STACK_MODES ?? '';
+/** Fingerprint of the active server configuration, or the old modes marker on legacy installs. */
+const stackVersion = () => env.STACK_CONFIG_REVISION ?? env.STACK_MODES ?? '';
 
 /** STACK_MODES=postgres:install,smtp:connect,... (written by scripts/infra.mjs). */
 export function parseModes(raw: string | undefined) {
@@ -301,7 +301,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         if (!c || c.tier === 'core' || !c.modes.includes(mode)) {
           throw httpError(400, 'not an action of the catalog');
         }
-        if ((parseModes(stackVersion()).get(component) ?? 'skip') === mode) {
+        if ((parseModes(env.STACK_MODES).get(component) ?? 'skip') === mode) {
           throw httpError(409, 'it already runs that way');
         }
         const [row] = await db

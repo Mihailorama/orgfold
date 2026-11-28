@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { stackPlans } from '@app/db';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './db.ts';
+import { env } from './env.ts';
 import { openSecret } from './webhook-secret.ts';
 
 const [cmd, id, run, expected] = process.argv.slice(2);
@@ -21,6 +22,7 @@ if (
   );
   process.exit(2);
 }
+const liveVersion = env.STACK_CONFIG_REVISION ?? env.STACK_MODES ?? '';
 const revision = (p: typeof stackPlans.$inferSelect) =>
   createHash('sha256')
     .update(
@@ -30,7 +32,7 @@ const revision = (p: typeof stackPlans.$inferSelect) =>
         p.stackVersion,
         p.actions,
         p.connect,
-        process.env.STACK_MODES ?? '',
+        liveVersion,
       ]),
     )
     .digest('hex');
@@ -41,7 +43,12 @@ const plan = await db
     if (cmd === 'get') return row;
     if (row?.status !== 'approved') return;
     if (cmd === 'claim') {
-      if (row.applyRunId || revision(row) !== expected) return;
+      if (
+        row.applyRunId ||
+        (env.STACK_CONFIG_REVISION && row.stackVersion !== liveVersion) ||
+        revision(row) !== expected
+      )
+        return;
       // The partial unique index prevents two different plans from running on this installation.
       const [claimed] = await tx
         .update(stackPlans)
@@ -103,7 +110,8 @@ process.stdout.write(
     applyRunId: plan.applyRunId,
     actions: plan.actions,
     stackVersion: plan.stackVersion,
-    liveModes: process.env.STACK_MODES ?? '',
+    liveModes: env.STACK_MODES ?? '',
+    liveVersion,
     connect,
     revision: revision(plan),
   })}\n`,

@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -27,6 +28,7 @@ import { pathToFileURL } from 'node:url';
 // deploy/env/<env>.enc.env (DEPLOY_ENV_FILE), piped into sops on stdin. Nothing prints a value:
 // plans show key names. SSH: your ssh config and agent (DEPLOY_SSH_CONFIG: another config file).
 import { latestRelease } from './registry.mjs';
+import { stackConfigRevision } from './stack-revision.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const read = (f) => readFileSync(join(ROOT, f), 'utf8');
@@ -284,7 +286,11 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   // there (its image holds vendor CLIs, so it is built on the server, never published).
   profiles.push('llm-cli');
   generated.push('LLM_CLI_TOKEN');
-  const keepToken = current.LLM_CLI_TOKEN && !rotate.includes('LLM_CLI_TOKEN');
+  owned.add('LLM_CLI_TOKEN');
+  const formerHermesAdminKey =
+    !current.LLM_CLI_HERMES_TOKEN && current.COMPOSE_PROFILES?.split(',').includes('hermes');
+  const keepToken =
+    current.LLM_CLI_TOKEN && !rotate.includes('LLM_CLI_TOKEN') && !formerHermesAdminKey;
   env.LLM_CLI_TOKEN = keepToken ? current.LLM_CLI_TOKEN : randomBytes(32).toString('hex');
   generated.push('LLM_CLI_HERMES_TOKEN');
   owned.add('LLM_CLI_HERMES_TOKEN');
@@ -313,6 +319,9 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   }
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
+  if (env.HERMES_LLM_API_KEY && env.HERMES_LLM_API_KEY === current.LLM_CLI_TOKEN) {
+    delete env.HERMES_LLM_API_KEY;
+  }
   // compose interpolates `$` in .env, and one line holds one value
   for (const [k, v] of Object.entries(env)) if (/[$\n\r]/.test(v)) invalid.push(k);
   return { env, generated, missing, invalid };
@@ -412,9 +421,9 @@ function decrypt(file) {
   return parseDotenv(r.stdout);
 }
 
-function encrypt(file, env) {
+function encrypt(file, env, rulesPath = file) {
   const to = process.env.SOPS_AGE_RECIPIENTS; // else the creation rule in .sops.yaml
-  const keys = ['--filename-override', file, ...(to ? ['--age', to] : [])];
+  const keys = ['--filename-override', rulesPath, ...(to ? ['--age', to] : [])];
   const args = [
     ...(to ? ['--config', '/dev/null'] : []), // global flag: before the subcommand
     'encrypt',
@@ -789,11 +798,10 @@ const sameModes = (x, y) =>
 
 /**
  * A plan from the Stack page (docs/admin.md "Plan a change") as component -> mode, or an error:
- * it must be approved, made for the stack as it is now (STACK_MODES; or as the plan leaves it,
- * when an earlier apply of it failed after writing the env), and only catalog actions outside
+ * it must be approved, made for the active configuration, and only catalog actions outside
  * the base (the database, S3 and mail change only through `pnpm run infra`).
  */
-export function checkPlan(plan, stackModes) {
+export function checkPlan(plan, stackModes, liveVersion) {
   if (plan.status !== 'approved') {
     return `the plan is ${plan.status}: ${plan.status === 'applied' ? 'it ran already' : 'approve it on the Stack page first'}`;
   }
@@ -801,7 +809,10 @@ export function checkPlan(plan, stackModes) {
   const after = { ...made };
   for (const { component, mode } of plan.actions ?? []) after[component] = mode;
   const now = modesOf(stackModes);
-  if (!plan.stackVersion || !(sameModes(made, now) || sameModes(after, now))) {
+  const current = /^[a-f0-9]{64}$/.test(liveVersion ?? '')
+    ? plan.stackVersion === liveVersion
+    : sameModes(made, now) || sameModes(after, now);
+  if (!plan.stackVersion || !current) {
     return 'the stack changed since this plan was made: ask again on the Stack page';
   }
   const fixed = {};
@@ -914,13 +925,21 @@ async function main() {
   }
   let fixed;
   let expectedApproval;
+  let expectedStackVersion;
   let approvedValues;
   if (planId) {
     const got = stackPlan(current, planId, 'get');
-    fixed = checkPlan(got, current.STACK_MODES);
+    const liveVersion = got.liveVersion;
+    if (/^[a-f0-9]{64}$/.test(liveVersion ?? '')) {
+      expectedStackVersion = liveVersion;
+      if (stackConfigRevision(current) !== liveVersion) {
+        die(`plan ${planId}: local and installed settings differ; reconcile them before applying`);
+      }
+    }
+    fixed = checkPlan(got, current.STACK_MODES, liveVersion);
     if (typeof fixed === 'string') die(`plan ${planId}: ${fixed}`);
     if (got.liveModes !== undefined) {
-      const live = checkPlan(got, got.liveModes);
+      const live = checkPlan(got, got.liveModes, liveVersion);
       if (typeof live === 'string') die(`plan ${planId}: target reports ${live}`);
     }
     expectedApproval = got.revision;
@@ -941,12 +960,26 @@ async function main() {
       ? execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' }).trim()
       : undefined;
   const out = render(a, current, { rotate, secrets, previous: saved, source });
+  if (planId) {
+    const baseKeys = [
+      'DEPLOY_HOST',
+      'DEPLOY_PATH',
+      'COMPOSE_PROJECT_NAME',
+      'APP_DOMAIN',
+      'CADDY_TLS',
+      ...['postgres', 's3', 'smtp'].flatMap((id) => [
+        ...Object.keys(byId[id].install?.env ?? {}),
+        ...(byId[id].connect ?? []).map((field) => field.key),
+      ]),
+    ];
+    if (baseKeys.some((key) => current[key] !== out.env[key])) {
+      die('the installation target or a base component changed; configure it through infra first');
+    }
+  }
   const domainChanged = current.APP_DOMAIN && current.APP_DOMAIN !== out.env.APP_DOMAIN;
   if (domainChanged && (!current.SMTP_URL || !out.env.SMTP_URL))
     die('connect and verify email on the current domain before changing the app address');
   const mailChanged = ['SMTP_URL', 'MAIL_FROM'].some((k) => current[k] !== out.env[k]);
-  if (planId && mailChanged)
-    die('mail changed outside this plan: configure it through infra first');
   const rotateErr = rotateErrors(rotate);
   if (rotateErr.length) die(rotateErr.join('\n'));
   if (out.invalid.length) die(`invalid value (format, or contains $): ${out.invalid.join(', ')}`);
@@ -981,28 +1014,41 @@ async function main() {
     stackPlan(current, planId, 'claim', attempt, expectedApproval);
   }
   let safeToRelease = false;
+  let staging;
+  let deployEnv = envFile;
   try {
-    if (interactive || planId) writeFileSync(file, `${JSON.stringify(a, null, 2)}\n`);
-    if (toDotenv(current) !== toDotenv(out.env)) encrypt(envFile, out.env);
-    bootstrap(a, out.env, interactive);
+    if (toDotenv(current) !== toDotenv(out.env)) {
+      if (attempt) {
+        staging = mkdtempSync(join(dirname(envFile), '.orgfold-plan-'));
+        deployEnv = join(staging, 'candidate.enc.env');
+      }
+      encrypt(deployEnv, out.env, envFile);
+    }
+    if (interactive && !attempt) writeFileSync(file, `${JSON.stringify(a, null, 2)}\n`);
+    if (!attempt) bootstrap(a, out.env, interactive);
     if (out.env.COMPOSE_PROFILES.split(',').includes('llm-cli')) llmCli(out.env, source);
     const backups = (out.env.COMPOSE_FILE ?? '').includes('compose.backup.yaml');
     if (!backups) console.warn('  warning: no backups configured (docs/backups.md): --skip-backup');
     const runDeploy = (args) =>
       spawnSync('node', ['scripts/deploy.mjs', a.env, ...args], {
         stdio: 'inherit',
-        env: { ...process.env, DEPLOY_ENV_FILE: envFile },
+        env: { ...process.env, DEPLOY_ENV_FILE: deployEnv },
       }).status;
     const deploy = runDeploy([
       '--version',
       release,
       ...(source ? ['--source', source] : []),
       ...(attempt ? ['--pending', attempt] : []),
+      ...(expectedStackVersion ? ['--expect-stack-version', expectedStackVersion] : []),
       ...(backups ? [] : ['--skip-backup']),
     ]);
     if (deploy === 5) {
       safeToRelease = true;
       die('another deploy holds the installation lock; retry after it finishes');
+    }
+    if (deploy === 6) {
+      safeToRelease = true;
+      die('the target changed after approval; approve a new plan for the active configuration');
     }
     if (deploy !== 0) die('deploy failed: fix the cause and run the same command again');
     for (const c of catalog.filter((c) => modeOf(a, c) === 'install' && c.install?.after)) {
@@ -1011,7 +1057,7 @@ async function main() {
       });
       if (r.status !== 0) die(`${c.id}: ${c.install.after} failed`);
     }
-    if (interactive && modeOf(a, byId.vault) !== 'skip') {
+    if (interactive && !attempt && modeOf(a, byId.vault) !== 'skip') {
       vaultPush(a, out.env, out.generated);
       writeFileSync(file, `${JSON.stringify(a, null, 2)}\n`);
     }
@@ -1028,6 +1074,8 @@ async function main() {
     if (attempt && runDeploy(['--accept', attempt]) !== 0)
       die('could not record the verified release; inspect the target before retrying');
     if (attempt) {
+      if (staging) renameSync(deployEnv, envFile);
+      writeFileSync(file, `${JSON.stringify(a, null, 2)}\n`);
       stackPlan(out.env, planId, 'applied', attempt);
     }
   } catch (error) {
@@ -1035,6 +1083,8 @@ async function main() {
     else if (attempt)
       console.error(`Apply claim ${attempt} remains. Inspect the target before releasing it.`);
     throw error;
+  } finally {
+    if (staging) rmSync(staging, { recursive: true, force: true });
   }
   console.log(`\n${summary(a, out.env, release)}`);
   if (interactive && cmd === 'setup' && modeOf(a, byId.smtp) === 'skip') {

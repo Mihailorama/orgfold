@@ -145,8 +145,10 @@ The mode-0600 `release.good.tar` and `release.prev.tar` snapshots contain creden
 `secrets.env`. Keep them in the protected deploy directory.
 Installer-managed subscription login changes run under the deployment lock. A redeploy with
 the same values leaves login files alone so tokens refreshed by the provider stay current.
-The private `.installer-logins/` directory also retains the previous console login when an
-installer credential replaces it, so rolling back the first import can restore access.
+The private `.installer-logins/` directory also retains the login file as it was before an
+installer credential replaced it. Rollback can restore that file even if the provider refreshed
+the login after the previous release. Stop llm-cli before replacing credentials so the old
+process cannot write its cached login back.
 Day-to-day commands work there directly: `cd /opt/app && docker compose logs -f api`.
 
 Profiles in `COMPOSE_PROFILES`: `db` (Postgres on the box), `s3` (SeaweedFS on the box; Caddy

@@ -16,6 +16,7 @@ import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { latestRelease, registryDigest } from './registry.mjs';
+import { stackConfigRevision } from './stack-revision.mjs';
 
 process.chdir(new URL('..', import.meta.url).pathname);
 const USAGE =
@@ -32,6 +33,7 @@ const source = args.includes('--source') ? (args[args.indexOf('--source') + 1] ?
 const attempt = (flag) => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?? '') : undefined);
 const pending = attempt('--pending');
 const accept = attempt('--accept');
+const expectedStack = attempt('--expect-stack-version');
 const mode = args.includes('--rollback')
   ? 'rollback'
   : args.includes('--status')
@@ -45,6 +47,7 @@ for (const id of [accept, pending]) {
   if (id !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) die(USAGE);
 }
 if (pending && mode !== 'deploy') die(USAGE);
+if (expectedStack !== undefined && (!pending || !/^[a-f0-9]{64}$/.test(expectedStack))) die(USAGE);
 if (mode === 'deploy' && !version && !process.env.IMAGE_API) die(USAGE);
 
 // --- configuration: the decrypted env file (process env wins for the DEPLOY_* target keys) ---
@@ -63,6 +66,11 @@ const env = Object.fromEntries(
     return m ? [[m[1], m[2]]] : [];
   }),
 );
+const stackRevision = stackConfigRevision(env);
+const configWithoutRevision = secrets.replace(/^STACK_CONFIG_REVISION=.*\n?/gm, '');
+const targetSecrets = stackRevision
+  ? `${configWithoutRevision}${configWithoutRevision.endsWith('\n') ? '' : '\n'}STACK_CONFIG_REVISION=${stackRevision}\n`
+  : secrets;
 const cfg = (key, fallback) => {
   const value = process.env[key] ?? env[key] ?? fallback;
   if (value === undefined) die(`${key} is not set in ${file}`);
@@ -223,6 +231,7 @@ const loginFiles = `save_login_baseline() (
 apply_logins() (
   set -eu
   old=$1
+  operation=$2
   value() { [ ! -f "$2" ] || sed -n "s/^$1=//p" "$2"; }
   image=$(value IMAGE_LLM_CLI secrets.env)
   [ -n "$image" ] || exit 0
@@ -253,6 +262,7 @@ apply_logins() (
     fi
   }
   empty=$(digest '')
+  stopped=0
   for pair in LLM_CLI_CLAUDE_TOKEN:claude-1.token LLM_CLI_CODEX_AUTH:codex-1.auth.json; do
     key=\${pair%%:*}
     name=\${pair#*:}
@@ -261,6 +271,8 @@ apply_logins() (
     receipt="$receipt_dir/$name"
     pending="$receipt.pending"
     expected=$(digest "$next")
+    baseline="$empty"
+    if [ "$previous_location" = "$location" ]; then baseline=$(digest "$previous"); fi
     last=$(if [ -f "$receipt" ]; then cat "$receipt"; else printf '%s' "$empty"; fi)
     if [ ! -f "$pending" ] && [ "$last" = "$expected" ] &&
       { [ -f "$receipt" ] || [ "$previous_location" != "$location" ] || [ -z "$previous" ]; }; then
@@ -271,9 +283,17 @@ apply_logins() (
       # Adopt a credential installed before receipts existed, including a refreshed login.
       :
     else
+      case ",$(value COMPOSE_PROFILES secrets.env)," in
+        *,llm-cli,*)
+          if [ "$stopped" -eq 0 ]; then
+            # It holds the prior login in memory and can write that login back on completion.
+            docker compose stop llm-cli </dev/null
+            stopped=1
+          fi;;
+      esac
       # Keep the intent until the file and its receipt both agree.
-      if [ -n "$next" ] && [ "$last" = "$empty" ] && [ ! -f "$pending" ] &&
-        { [ "$previous_location" != "$location" ] || [ -z "$previous" ]; }; then
+      if [ "$baseline" != "$expected" ] && [ ! -f "$pending" ] &&
+        { [ "$last" = "$baseline" ] || [ ! -f "$receipt" ]; }; then
         docker run --rm --user 0 --entrypoint sh -v "$location:/s:ro" -v "$PWD/$receipt_dir:/r" "$image" -c '
           set -eu
           umask 077
@@ -281,21 +301,23 @@ apply_logins() (
           cleanup() { rm -rf "$tmp"; }
           trap cleanup EXIT
           if [ -f "/s/$1" ]; then cp -p "/s/$1" "$tmp/login"; fi
-          rm -rf "/r/$1.console"
-          mv "$tmp" "/r/$1.console"
-        ' sh "$name" </dev/null
+          rm -rf "/r/$2"
+          mv "$tmp" "/r/$2"
+        ' sh "$name" "$name.$baseline" </dev/null
       fi
       : > "$pending"
-      if [ -z "$next" ]; then
+      if [ -z "$next" ] ||
+        { [ -d "$receipt.$expected" ] &&
+          { [ "$operation" = rollback ] || [ "$expected" = "$baseline" ]; }; }; then
         docker run --rm --user 0 --entrypoint sh -v "$location:/s" -v "$PWD/$receipt_dir:/r:ro" "$image" -c '
           set -eu
-          if [ -f "/r/$1.console/login" ]; then
-            cp -p "/r/$1.console/login" "/s/.$1.next"
+          if [ -f "/r/$2/login" ]; then
+            cp -p "/r/$2/login" "/s/.$1.next"
             mv "/s/.$1.next" "/s/$1"
           else
             rm -f "/s/$1"
           fi
-        ' sh "$name" </dev/null
+        ' sh "$name" "$name.$expected" </dev/null
       else
         [ "$key" != LLM_CLI_CODEX_AUTH ] || printf '%s' "$next" | base64 -d >/dev/null
         {
@@ -424,15 +446,14 @@ fi
 printf 'rollback\\n' > release.pending
 save_login_baseline
 restore_config release.prev.tar
-apply_logins release.before-login.env
-rm -f release.before-login.env
+apply_logins release.before-login.env rollback
 cat release.env
 ${up}${promote}
 if [ -f release.return.tar ]; then
   mv release.return.tar release.prev.tar
   tar -xOf release.prev.tar release.env > release.prev.env
 fi
-rm release.pending
+rm release.pending release.before-login.env
 ${log('rollback')}`);
   process.exit(ok ? 0 : 1);
 }
@@ -473,6 +494,11 @@ console.log(`deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n$
 // Phase 1: stage the new files as *.next and pull the images. Nothing running changes, so a
 // failure here needs no rollback.
 const staged = `${locked}${snapshots}${loginFiles}
+${
+  expectedStack
+    ? `[ "$(sed -n 's/^STACK_CONFIG_REVISION=//p' secrets.env)" = ${q(expectedStack)} ] || exit 6`
+    : ''
+}
 trap 'exit 2' EXIT
 rm -f release.before.tar release.before.pending
 if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi
@@ -485,7 +511,7 @@ ${Object.entries(FILES)
 rm -rf sites.next && mkdir -p sites sites.next
 ${sites.map((p) => put(`sites.next/${p}.caddy`, releaseFile(`deploy/sites/${p}.caddy`))).join('\n')}
 ${put('release.env.next', release)}
-(umask 077; ${put('secrets.env.next', secrets)})
+(umask 077; ${put('secrets.env.next', targetSecrets)})
 (umask 077; cat secrets.env.next release.env.next > .env.next)
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null
 trap - EXIT
@@ -533,10 +559,9 @@ if ! docker compose run --rm -T migrate </dev/null; then
   trap - EXIT
   exit 3
 fi
-apply_logins release.before-login.env
-rm -f release.before-login.env
+apply_logins release.before-login.env deploy
 ${up}${pending ? `printf '%s\\n' ${q(pending)} > release.pending` : `${promote}\nrm release.pending`}
-rm -f release.before.tar release.before.pending
+rm -f release.before.tar release.before.pending release.before-login.env
 ${log(`deploy ${version ?? 'pinned'}`)}`,
   { status: true },
 );
@@ -546,7 +571,7 @@ if (code === 2 || code === 4)
       ? 'staging failed; the running release is unchanged'
       : 'pre-migration backup failed; the running release is unchanged',
   );
-if (code === 5) process.exit(5);
+if (code === 5 || code === 6) process.exit(code);
 if (code === 3) {
   die(
     'migration failed before containers were restarted. Inspect the migration output and\n' +

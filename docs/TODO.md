@@ -6,8 +6,8 @@
   before advancing the good image manifest. The database and admin API checks cover
   competing applies and edits. The deploy lock serializes direct deploy, rollback and acceptance,
   and rollback restores the env, Compose and Caddy files from the verified manifest snapshot.
-  Verify this on a Compose host with real credentials. Extend the live stack version beyond
-  component modes so intervening changes to connection settings also invalidate old plans.
+  Connection changes invalidate plans even when component modes match. Verify a complete
+  approval, activation, component check and rollback on a Compose host with real credentials.
 - **Hermes on a subscription runs without tools** (ORGFOLD-122) (docs/app-builders.md). llm-cli
   answers text only (`services/llm-cli/src/server.ts` ignores `tools`, rejects `tool` messages and
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.

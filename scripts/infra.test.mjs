@@ -22,6 +22,7 @@ import {
   takeEntered,
   validateAnswers,
 } from './infra.mjs';
+import { stackConfigRevision } from './stack-revision.mjs';
 
 const answers = () => ({
   env: 'production',
@@ -83,6 +84,35 @@ test('ORGFOLD-142: Hermes uses a separate model credential that survives a repea
   assert.match(env.LLM_CLI_HERMES_TOKEN, /^[a-f0-9]{64}$/);
   assert.notEqual(env.LLM_CLI_HERMES_TOKEN, env.LLM_CLI_TOKEN);
   assert.equal(render(a, env, { secrets }).env.LLM_CLI_HERMES_TOKEN, env.LLM_CLI_HERMES_TOKEN);
+  a.components.hermes = { mode: 'install' };
+  const legacy = {
+    ...env,
+    COMPOSE_PROFILES: `${env.COMPOSE_PROFILES},hermes`,
+    HERMES_LLM_API_KEY: env.LLM_CLI_TOKEN,
+  };
+  delete legacy.LLM_CLI_HERMES_TOKEN;
+  const upgraded = render(a, legacy, { secrets }).env;
+  assert.notEqual(upgraded.LLM_CLI_TOKEN, env.LLM_CLI_TOKEN);
+  assert.equal(upgraded.HERMES_LLM_API_KEY, undefined);
+  assert.equal(
+    render(a, { ...legacy, HERMES_LLM_API_KEY: 'custom-provider-key' }, { secrets }).env
+      .HERMES_LLM_API_KEY,
+    'custom-provider-key',
+  );
+});
+
+test('ORGFOLD-98: changing a connection invalidates approval with identical component modes', () => {
+  const { env } = render(answers(), {}, { secrets });
+  const approval = stackConfigRevision(env);
+  const plan = {
+    status: 'approved',
+    stackVersion: approval,
+    actions: [{ component: 'crm', mode: 'connect' }],
+  };
+  assert.match(approval, /^[a-f\d]{64}$/);
+  assert.deepEqual(checkPlan(plan, env.STACK_MODES, approval), { crm: 'connect' });
+  const changed = stackConfigRevision({ ...env, SMTP_URL: 'smtp://another-host.test:587' });
+  assert.match(checkPlan(plan, env.STACK_MODES, changed), /the stack changed/);
 });
 
 test('apply builds the committed product on the target and completes only after verification', (t) => {
@@ -108,7 +138,9 @@ test('apply builds the committed product on the target and completes only after 
     join(dir, 'plan.json'),
     JSON.stringify({
       status: 'approved',
-      stackVersion: out.env.STACK_MODES,
+      stackVersion: stackConfigRevision(out.env),
+      liveVersion: stackConfigRevision(out.env),
+      liveModes: out.env.STACK_MODES,
       revision: 'a'.repeat(64),
       actions: [{ component: 'crm', mode: 'install' }],
     }),
@@ -118,7 +150,7 @@ test('apply builds the committed product on the target and completes only after 
   executable('age-keygen', 'exit 0');
   executable(
     'sops',
-    'case "$*" in *decrypt*) cat "$ORGFOLD_TEST_DIR/fake.env";; *encrypt*) cat;; esac',
+    'case "$*" in *decrypt*) for arg do file=$arg; done; cat "$file";; *encrypt*) cat;; esac',
   );
   executable(
     'ssh',
@@ -174,10 +206,12 @@ esac`,
       },
     );
   const trace = () => readFileSync(join(dir, 'trace'), 'utf8').trim().split('\n');
+  const originalEnv = readFileSync(envFile, 'utf8');
   const failed = apply('fail');
   assert.equal(failed.status, 1, failed.stderr);
   assert.match(failed.stderr, /checks?\(s\) failed/);
   assert.deepEqual(trace().slice(-2), ['verify', 'release']);
+  assert.equal(readFileSync(envFile, 'utf8'), originalEnv);
   assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
   assert.match(
     trace().find((line) => line.includes('apps/web/Dockerfile')),

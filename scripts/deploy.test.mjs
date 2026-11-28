@@ -18,7 +18,13 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
     'docker',
     `case "$1 $2" in
   'compose run') test "$DEPLOY_TEST_MIGRATE" != fail;;
-  'compose up') test "$DEPLOY_TEST_MIGRATE" != fail-start; cp release.env running.env;;
+  'compose stop') rm -f running-login;;
+  'compose up')
+    test "$DEPLOY_TEST_MIGRATE" != fail-start
+    cp release.env running.env
+    if [ ! -f running-login ] && [ -f llm-cli-secrets/claude-1.token ]; then
+      cp llm-cli-secrets/claude-1.token running-login
+    fi;;
   'run --rm')
     write=$3
     for arg do
@@ -26,17 +32,18 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
         *:/s|*:/s:ro) location=$(printf '%s' "$arg" | sed 's|:/s.*$||');;
         *:/r|*:/r:ro) recovery=$(printf '%s' "$arg" | sed 's|:/r.*$||');;
         claude-1.token|codex-1.auth.json) name="$arg";;
+        claude-1.token.*|codex-1.auth.json.*) checkpoint="$arg";;
         *'mktemp -d /r/'*) snapshot=1;;
         *'rm -f'*) remove=1;;
       esac
     done
     if [ "\${snapshot:-}" = 1 ]; then
-      rm -rf "$recovery/$name.console"
-      mkdir "$recovery/$name.console"
-      if [ -f "$location/$name" ]; then cp -p "$location/$name" "$recovery/$name.console/login"; fi
+      rm -rf "$recovery/$checkpoint"
+      mkdir "$recovery/$checkpoint"
+      if [ -f "$location/$name" ]; then cp -p "$location/$name" "$recovery/$checkpoint/login"; fi
     elif [ "\${remove:-}" = 1 ]; then
-      if [ -f "$recovery/$name.console/login" ]; then
-        cp -p "$recovery/$name.console/login" "$location/$name"
+      if [ -f "$recovery/$checkpoint/login" ]; then
+        cp -p "$recovery/$checkpoint/login" "$location/$name"
       else
         rm -f "$location/$name"
       fi
@@ -56,7 +63,7 @@ esac`,
         : `LLM_CLI_CLAUDE_TOKEN=fixture-${domain}\nLLM_CLI_CODEX_AUTH=${Buffer.from(`auth-${domain}`).toString('base64')}\n`;
     writeFileSync(
       input,
-      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=${domain === 'new.example.test' ? 'crm' : ''}\nIMAGE_LLM_CLI=stub:test\n${login}`,
+      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=llm-cli${domain === 'new.example.test' ? ',crm' : ''}\nIMAGE_LLM_CLI=stub:test\nBETTER_AUTH_SECRET=fixture-key\nSTACK_MODES=crm:skip\n${login}`,
     );
     const nodeArgs = ['scripts/deploy.mjs', 'fixture', ...args];
     const command = holdLock
@@ -81,6 +88,8 @@ esac`,
   };
   const read = (name) => readFileSync(join(target, name), 'utf8');
   run('old.example.test', 'a', ['--version', 'v1', '--skip-backup']);
+  const stackVersion = /^STACK_CONFIG_REVISION=(.+)$/m.exec(read('secrets.env'))?.[1];
+  assert.match(stackVersion, /^[a-f0-9]{64}$/);
   assert.equal(statSync(join(target, 'release.good.tar')).mode & 0o077, 0);
   const contested = deploy(
     'new.example.test',
@@ -110,9 +119,20 @@ esac`,
   );
   assert.equal(failedStart.status, 1);
   assert.equal(deploy('new.example.test', 'b', ['--accept', id]).status, 1);
+  const stale = deploy('new.example.test', 'b', [
+    '--version',
+    'v2',
+    '--skip-backup',
+    '--pending',
+    id,
+    '--expect-stack-version',
+    stackVersion,
+  ]);
+  assert.equal(stale.status, 6);
+  assert.match(read('release.pending'), /starting/);
   run('new.example.test', 'b', ['--version', 'v2', '--skip-backup', '--pending', id]);
   assert.match(read('release.good.env'), /RELEASE_VERSION=v1/);
-  assert.match(read('.env'), /COMPOSE_PROFILES=crm/);
+  assert.match(read('.env'), /COMPOSE_PROFILES=llm-cli,crm/);
   assert.ok(read('sites/crm.caddy'));
   writeFileSync(join(target, 'sites', 'candidate.ready'), '');
   const retry = deploy(
@@ -132,7 +152,7 @@ esac`,
   run('new.example.test', 'b', ['--rollback']);
   assert.match(read('.env'), /APP_DOMAIN=old.example.test/);
   assert.match(read('.env'), new RegExp(`IMAGE_API=sha256:${'a'.repeat(64)}`));
-  assert.doesNotMatch(read('.env'), /COMPOSE_PROFILES=crm/);
+  assert.doesNotMatch(read('.env'), /COMPOSE_PROFILES=llm-cli,crm/);
   assert.throws(() => read('sites/crm.caddy'), { code: 'ENOENT' });
   assert.throws(() => read('sites/candidate.ready'), { code: 'ENOENT' });
   assert.equal(read(login), 'fixture-old.example.test');
@@ -161,6 +181,7 @@ esac`,
   assert.match(read('secrets.env'), /LLM_CLI_CLAUDE_TOKEN=fixture-new.example.test/);
   run('new.example.test', 'b', ['--version', 'v2', '--skip-backup']);
   assert.equal(read(login), 'fixture-new.example.test');
+  assert.equal(read('running-login'), 'fixture-new.example.test');
   assert.equal(read('llm-cli-secrets/codex-1.auth.json'), 'auth-new.example.test');
   writeFileSync(join(target, login), 'refreshed-in-console');
   run('new.example.test', 'b', ['--version', 'v2', '--skip-backup']);
@@ -175,7 +196,8 @@ esac`,
   assert.match(interrupted.stderr, /deploy failed during activation/);
   assert.equal(read(login), 'fixture-old.example.test');
   run('new.example.test', 'b', ['--rollback']);
-  assert.equal(read(login), 'fixture-new.example.test');
+  assert.equal(read(login), 'refreshed-in-console');
+  assert.equal(read('running-login'), 'refreshed-in-console');
 
   run('console.example.test', 'a', ['--version', 'v4', '--skip-backup']);
   rmSync(join(target, '.installer-logins'), { recursive: true });

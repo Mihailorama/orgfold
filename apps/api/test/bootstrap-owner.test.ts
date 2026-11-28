@@ -7,7 +7,7 @@ const email = `setup-${randomUUID()}@example.com`;
 process.env.OPERATOR_EMAILS = email;
 process.env.STACK_MODES = 'smtp:skip';
 const { buildApp } = await import('../src/app.ts');
-const { auth } = await import('../src/auth.ts');
+const { auth, issueSetupOtp } = await import('../src/auth.ts');
 const { pool } = await import('../src/db.ts');
 const { allowedOrigins } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
@@ -30,8 +30,7 @@ it('ORGFOLD-130: SSH provisions a single-use sign-in link without sending mail',
     ).trim();
   const post = (url: string, payload: object) =>
     app.inject({ method: 'POST', url, headers: { origin: allowedOrigins[0] }, payload });
-  const fragmentOf = (url: string) => new URLSearchParams(new URL(url).hash.slice(1));
-  const replaced = fragmentOf(issue()).get('setupToken');
+  const replaced = await issueSetupOtp(email);
   const url = new URL(issue());
   expect(url.pathname).toBe('/sign-in');
   expect(url.search).toBe('');

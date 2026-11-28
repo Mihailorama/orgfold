@@ -87,8 +87,9 @@ PolyForm Noncommercial license needs a paid license per person for company use. 
   or the app builders; it can reach the internet. With an API key, code the agent runs can read
   that key (as with OpenHands): use a key with a spending limit, used for nothing else. The default
   Hermes key can call chat completions but cannot read or change subscription logins. When upgrading
-  a manual Compose deployment, set `LLM_CLI_HERMES_TOKEN` to a new random value of at least
-  32 characters. `pnpm run infra` creates it automatically.
+  a manual Compose deployment, rebuild llm-cli, set a new `LLM_CLI_HERMES_TOKEN`, rotate
+  `LLM_CLI_TOKEN` and remove any Hermes override that used the former admin token. Both tokens
+  must have at least 32 characters. `pnpm run infra` handles these changes on managed installations.
 - **State.** `hermes_data` volume: settings, sessions (SQLite), memories, skills, schedules and the
   agent's files (docs/backups.md).
 - **Usage data.** Hermes' shared metrics are off by default (`telemetry.shared_metrics`, nothing is
