@@ -72,7 +72,7 @@ async def new_plan(pool: asyncpg.Pool, request: str) -> tuple[str, str]:
         "insert into stack_plans (request, stack_version, created_by) values ($1, $2, $3)"
         " returning id::text",
         request,
-        MODES,
+        f"{'a' * 64}\n{MODES}",
         user,
     )
     return plan, user

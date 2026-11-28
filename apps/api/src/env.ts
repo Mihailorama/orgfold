@@ -209,3 +209,7 @@ if (!parsed.success) {
 
 export const env = parsed.data;
 export const allowedOrigins = [new URL(env.BETTER_AUTH_URL).origin, ...env.CORS_ORIGINS];
+export const stackVersion = () =>
+  env.STACK_CONFIG_REVISION
+    ? `${env.STACK_CONFIG_REVISION}\n${env.STACK_MODES ?? ''}`
+    : (env.STACK_MODES ?? '');

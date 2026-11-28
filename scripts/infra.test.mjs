@@ -115,6 +115,14 @@ test('ORGFOLD-98: changing a connection invalidates approval with identical comp
   assert.match(checkPlan(plan, env.STACK_MODES, changed), /the stack changed/);
 });
 
+test('ORGFOLD-98: a missing approved value uses the catalog default, not a saved override', () => {
+  const a = answers();
+  a.components.analytics.POSTHOG_HOST = 'https://us.i.posthog.com';
+  takeEntered(a, {}, { analytics: {} }, ['analytics']);
+  assert.equal(a.components.analytics.POSTHOG_HOST, undefined);
+  assert.equal(render(a, {}, { secrets }).env.POSTHOG_HOST, 'https://eu.i.posthog.com');
+});
+
 test('ORGFOLD-99: preserve manual Linear settings, and restore the prior tracker on disconnect', () => {
   const a = answers();
   const configured = {
@@ -140,7 +148,7 @@ test('ORGFOLD-99: preserve manual Linear settings, and restore the prior tracker
   assert.equal(disabled.LINEAR_API_KEY, undefined);
 });
 
-test('apply builds the committed product on the target and completes only after verification', (t) => {
+test('apply keeps the installed images; ordinary setup builds the committed product on the target', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-apply-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const a = answers();
@@ -153,6 +161,10 @@ test('apply builds the committed product on the target and completes only after 
   const envFile = join(dir, 'fake.env');
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const out = render(a, {}, { secrets, source });
+  writeFileSync(
+    join(dir, 'release-manifest'),
+    `RELEASE_VERSION=v1.0.0\nINSTALLER_COMMIT=${source}\nMANIFEST_SHA=${'b'.repeat(64)}\n`,
+  );
   writeFileSync(answersFile, JSON.stringify(a));
   writeFileSync(
     envFile,
@@ -183,6 +195,7 @@ test('apply builds the committed product on the target and completes only after 
     `if [ "$1" = -G ]; then echo 'hostname 127.0.0.1'; exit 0; fi
 for arg do command=$arg; done
 case "$command" in
+  *'sha256sum < release.env'*) cat "$ORGFOLD_TEST_DIR/release-manifest";;
   *stack-plan.ts*" get "*) cat "$ORGFOLD_TEST_DIR/plan.json";;
   *stack-plan.ts*" claim "*) echo claim >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
@@ -243,21 +256,11 @@ esac`,
   assert.match(failed.stderr, /checks?\(s\) failed/);
   assert.deepEqual(trace().slice(-2), ['verify', 'release']);
   assert.equal(readFileSync(envFile, 'utf8'), originalEnv);
-  assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  assert.equal(trace().filter((line) => line.startsWith('build ')).length, 0);
   assert.match(
-    trace().find((line) => line.includes('apps/web/Dockerfile')),
-    /VITE_SITE_URL=https:\/\/site\.example\.test/,
+    readFileSync(join(dir, 'remote-scripts'), 'utf8'),
+    /cp release\.env release\.env\.next/,
   );
-  const stage = readFileSync(join(dir, 'remote-scripts'), 'utf8');
-  const encodedRelease = /printf %s '([^']+)' \| base64 -d > 'release.env.next'/.exec(stage)?.[1];
-  assert.ok(encodedRelease);
-  const release = Buffer.from(encodedRelease, 'base64').toString('utf8');
-  for (const [i, name] of ['API', 'WORKER', 'WEB'].entries()) {
-    assert.match(
-      release,
-      new RegExp(`^IMAGE_${name}=sha256:${String(i + 1).padStart(64, '0')}$`, 'm'),
-    );
-  }
   assert.equal(trace().includes('applied'), false);
   const retried = apply('pass');
   assert.equal(retried.status, 0, retried.stderr);
@@ -274,6 +277,21 @@ esac`,
   assert.match(failedSetup.stderr, /Candidate retained at .*candidate\.enc\.env/);
   assert.equal(readFileSync(envFile, 'utf8'), verifiedEnv);
   assert.equal(trace().filter((line) => line === 'accept').length, 1);
+  assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  assert.match(
+    trace().find((line) => line.includes('apps/web/Dockerfile')),
+    /VITE_SITE_URL=https:\/\/site\.example\.test/,
+  );
+  const stage = readFileSync(join(dir, 'remote-scripts'), 'utf8');
+  const encodedRelease = /printf %s '([^']+)' \| base64 -d > 'release.env.next'/.exec(stage)?.[1];
+  assert.ok(encodedRelease);
+  const release = Buffer.from(encodedRelease, 'base64').toString('utf8');
+  for (const [i, name] of ['API', 'WORKER', 'WEB'].entries()) {
+    assert.match(
+      release,
+      new RegExp(`^IMAGE_${name}=sha256:${String(i + 1).padStart(64, '0')}$`, 'm'),
+    );
+  }
 });
 
 test('the catalog covers every prod profile and example.env key', () => {

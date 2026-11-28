@@ -5,7 +5,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
 import { db } from '../db.ts';
-import { env } from '../env.ts';
+import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
 import { s3Reachable } from '../s3.ts';
 import { startStackPlan } from '../temporal.ts';
@@ -112,7 +112,7 @@ const toActions = (actions: { component: string; mode: string }[], entered: Ente
  * carries one is refused, and the page points to the connect card. Known key shapes only.
  */
 const KEY_LIKE =
-  /\b(sk-[\w-]{16,}|sk_(live|test)_\w{10,}|(ghp|gho|github_pat)_\w{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.)|\b[a-zA-Z][\w+.-]{1,15}:\/\/[^\s/:@]{1,256}:[^\s/@]{1,256}@/;
+  /\b(sk-[\w-]{16,}|sk_(live|test)_\w{10,}|(ghp|gho|github_pat)_\w{20,}|lin_api_[\w-]{16,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.)|\b[a-zA-Z][\w+.-]{1,15}:\/\/[^\s/:@]{1,256}:[^\s/@]{1,256}@/;
 const Status = z.enum(['up', 'down', 'unchecked']);
 const Component = z.object({
   id: z.string(),
@@ -164,8 +164,6 @@ const toPlan = (p: PlanRow): z.infer<typeof Plan> => ({
   approvedAt: iso(p.approvedAt),
   appliedAt: iso(p.appliedAt),
 });
-/** Fingerprint of the active server configuration, or the old modes marker on legacy installs. */
-const stackVersion = () => env.STACK_CONFIG_REVISION ?? env.STACK_MODES ?? '';
 
 /** STACK_MODES=postgres:install,smtp:connect,... (written by scripts/infra.mjs). */
 export function parseModes(raw: string | undefined) {

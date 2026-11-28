@@ -266,6 +266,8 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(leak.json().error).toMatch(/connect card/);
     const mail = { request: 'Mail through smtps://mailer:hunter22@smtp.example.com:465' };
     expect((await post(op, '/api/admin/stack/plans', mail)).statusCode).toBe(400);
+    const linear = { request: 'Use Linear with lin_api_fixture1234567890' };
+    expect((await post(op, '/api/admin/stack/plans', linear)).statusCode).toBe(400);
     for (const bad of [
       { component: 'core', mode: 'skip' },
       { component: 'crm', mode: 'nope' },

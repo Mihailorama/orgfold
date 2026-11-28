@@ -681,7 +681,7 @@ function vaultPush(a, env, generated) {
   }
 }
 
-async function ask(a, current, secrets, only, fixed, entered) {
+async function ask(a, current, secrets, only, approvedPlan) {
   const p = await import('@clack/prompts');
   const ok = (v) => {
     if (!p.isCancel(v)) return v;
@@ -704,14 +704,13 @@ async function ask(a, current, secrets, only, fixed, entered) {
     const options = c.modes.map((m) => ({ value: m, label: c.labels?.[m] ?? LABEL[m] }));
     const initialValue = ca.mode ?? c.modes[0];
     const message = c.ask ? `${c.ask} (${c.description})` : `${c.id}: ${c.description}`;
-    if (c.modes.length === 1 || fixed?.[c.id]) {
+    if (c.modes.length === 1) {
       p.log.step(message);
-      ca.mode = fixed?.[c.id] ?? c.modes[0];
+      ca.mode = c.modes[0];
     } else ca.mode = ok(await p.select({ message, options, initialValue }));
     if (ca.mode !== 'connect') return;
     if (c.offers?.length) p.log.info(offersText(c.offers));
     for (const f of (c.connect ?? []).flatMap((f) => expandField(f, ca))) {
-      if (entered?.[c.id]?.[f.key] !== undefined) continue;
       if (!f.secret) {
         const list = choices(f.key, ca);
         const label = (value) => ({ value, label: PROVIDER_LABEL[value] ?? value });
@@ -735,7 +734,7 @@ async function ask(a, current, secrets, only, fixed, entered) {
       }
     }
   };
-  if (!only && !fixed) {
+  if (!only && !approvedPlan) {
     a.product ??= {};
     a.product.name = await text(
       'What is the product called?',
@@ -753,8 +752,7 @@ async function ask(a, current, secrets, only, fixed, entered) {
     );
   }
   if (only) await component(byId[only]);
-  else if (fixed) for (const id of Object.keys(fixed)) await component(byId[id]);
-  else {
+  else if (!approvedPlan) {
     a.server.host = await text('Server: IP, host name or ssh alias', a.server.host, '^[\\w.-]+$');
     a.server.admin = await text('Admin user (root, or passwordless sudo)', a.server.admin);
     a.images.source = ok(
@@ -847,13 +845,16 @@ export const offersText = (offers) =>
  * Values entered in the Stack page's connect cards: secrets join the run's secrets (never the
  * answers file), plain values replace saved answers. Existing approvals cannot be overridden.
  */
-export function takeEntered(a, secrets, entered) {
-  for (const [id, values] of Object.entries(entered ?? {})) {
+export function takeEntered(a, secrets, entered, components = Object.keys(entered ?? {})) {
+  for (const id of components) {
     const c = byId[id];
     if (!c || a.components[id]?.mode !== 'connect') continue;
     for (const f of fields(c, a.components[id])) {
-      const v = values[f.key];
-      if (v === undefined) continue;
+      const v = entered?.[id]?.[f.key];
+      if (v === undefined) {
+        if (!f.secret && f.default !== undefined) delete a.components[id][f.key];
+        continue;
+      }
       if (f.secret) {
         if (secrets[f.key] !== undefined && secrets[f.key] !== v)
           die(`${f.key} differs from the approved value; update the Stack plan and approve again`);
@@ -873,6 +874,24 @@ function stackPlan(env, id, verb, ...args) {
   );
   if (r.status !== 0) die(`plan ${id}: ${(r.stderr || r.stdout).trim() || 'could not read it'}`);
   return JSON.parse(r.stdout);
+}
+
+function installedRelease(env) {
+  const result = ssh(
+    env.DEPLOY_HOST,
+    `cd ${q(env.DEPLOY_PATH)} && test ! -f release.pending && cmp -s release.env release.good.env && cat release.env && printf 'MANIFEST_SHA=%s\\n' "$(sha256sum < release.env | cut -d ' ' -f 1)"`,
+    { capture: true },
+  );
+  const manifest = parseDotenv(result.stdout ?? '');
+  if (
+    result.status !== 0 ||
+    !/^[a-f0-9]{64}$/.test(manifest.MANIFEST_SHA ?? '') ||
+    !/^[a-f0-9]{40}$/.test(manifest.INSTALLER_COMMIT ?? '') ||
+    !/^\w[\w.-]*$/.test(manifest.RELEASE_VERSION ?? '')
+  ) {
+    die('the installed release has no verified manifest; run infra setup first');
+  }
+  return manifest;
 }
 
 async function main() {
@@ -937,7 +956,7 @@ async function main() {
   let fixed;
   let expectedApproval;
   let expectedStackVersion;
-  let approvedValues;
+  let releaseToKeep;
   if (planId) {
     const got = stackPlan(current, planId, 'get');
     const liveVersion = got.liveVersion;
@@ -954,24 +973,24 @@ async function main() {
       const live = checkPlan(got, got.liveModes, liveVersion);
       if (typeof live === 'string') die(`plan ${planId}: target reports ${live}`);
     }
+    releaseToKeep = installedRelease(current);
     expectedApproval = got.revision;
-    approvedValues = got.connect;
     for (const [id, mode] of Object.entries(fixed)) {
       a.components[id] ??= {};
       a.components[id].mode = mode;
     }
-    takeEntered(a, secrets, got.connect);
+    takeEntered(a, secrets, got.connect, Object.keys(fixed));
   }
-  const confirm = interactive
-    ? await ask(a, current, secrets, only, fixed, approvedValues)
-    : undefined;
+  const confirm = interactive ? await ask(a, current, secrets, only, Boolean(fixed)) : undefined;
   const errors = validateAnswers(a);
   if (errors.length) die(`${file}:\n  ${errors.join('\n  ')}`);
   const source =
-    a.images.source === 'server'
+    releaseToKeep?.INSTALLER_COMMIT ??
+    (a.images.source === 'server'
       ? execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' }).trim()
-      : undefined;
+      : undefined);
   const out = render(a, current, { rotate, secrets, previous: saved, source });
+  if (releaseToKeep) out.env.IMAGE_LLM_CLI = current.IMAGE_LLM_CLI;
   if (fixed) {
     const selected = Object.keys(fixed).map((id) => byId[id]);
     const keys = new Set(['STACK_MODES', 'COMPOSE_PROFILES']);
@@ -982,6 +1001,7 @@ async function main() {
       }
     }
     if (fixed.linear) keys.add('TRACKER');
+    if (fixed.llm) keys.add('AI_STACK_PLAN_PROVIDER').add('AI_STACK_PLAN_MODEL');
     const oldModes = modesOf(current.STACK_MODES);
     const newModes = modesOf(out.env.STACK_MODES);
     const modeChanged = catalog.some(
@@ -1008,11 +1028,12 @@ async function main() {
   if (out.invalid.length) die(`invalid value (format, or contains $): ${out.invalid.join(', ')}`);
   await checkDns(a, out.env);
   const release =
+    releaseToKeep?.RELEASE_VERSION ??
     source ??
     (a.images.version === 'latest'
       ? await latestRelease(a.images.repo).catch((err) => die(err.message))
       : a.images.version);
-  if (source)
+  if (source && !releaseToKeep)
     console.log(
       `Build on the target from Git commit ${source}. Commit any product changes you want included.`,
     );
@@ -1048,13 +1069,18 @@ async function main() {
       encrypt(deployEnv, out.env, envFile);
     }
     if (!planId) bootstrap(a, out.env, interactive);
-    if (out.env.COMPOSE_PROFILES.split(',').includes('llm-cli')) llmCli(out.env, source);
+    if (!releaseToKeep && out.env.COMPOSE_PROFILES.split(',').includes('llm-cli'))
+      llmCli(out.env, source);
     const backups = (out.env.COMPOSE_FILE ?? '').includes('compose.backup.yaml');
     if (!backups) console.warn('  warning: no backups configured (docs/backups.md): --skip-backup');
     const runDeploy = (args) =>
       spawnSync('node', ['scripts/deploy.mjs', a.env, ...args], {
         stdio: 'inherit',
-        env: { ...process.env, DEPLOY_ENV_FILE: deployEnv },
+        env: {
+          ...process.env,
+          ...(releaseToKeep?.IMAGE_CALDIY ? { IMAGE_CALDIY: releaseToKeep.IMAGE_CALDIY } : {}),
+          DEPLOY_ENV_FILE: deployEnv,
+        },
       }).status;
     const deploy = runDeploy([
       '--version',
@@ -1064,6 +1090,7 @@ async function main() {
       '--pending',
       attempt,
       ...(expectedStackVersion ? ['--expect-stack-version', expectedStackVersion] : []),
+      ...(releaseToKeep ? ['--reuse-release', releaseToKeep.MANIFEST_SHA] : []),
       ...(backups ? [] : ['--skip-backup']),
     ]);
     if (deploy === 5) {

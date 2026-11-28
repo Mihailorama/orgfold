@@ -34,6 +34,7 @@ const attempt = (flag) => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?
 const pending = attempt('--pending');
 const accept = attempt('--accept');
 const expectedStack = attempt('--expect-stack-version');
+const existingRelease = attempt('--reuse-release');
 const mode = args.includes('--rollback')
   ? 'rollback'
   : args.includes('--status')
@@ -48,6 +49,11 @@ for (const id of [accept, pending]) {
 }
 if (pending && mode !== 'deploy') die(USAGE);
 if (expectedStack !== undefined && (!pending || !/^[a-f0-9]{64}$/.test(expectedStack))) die(USAGE);
+if (
+  existingRelease !== undefined &&
+  (!expectedStack || !source || !/^[a-f0-9]{64}$/.test(existingRelease))
+)
+  die(USAGE);
 if (mode === 'deploy' && !version && !process.env.IMAGE_API) die(USAGE);
 
 // --- configuration: the decrypted env file (process env wins for the DEPLOY_* target keys) ---
@@ -461,13 +467,15 @@ ${log('rollback')}`);
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
 let images;
 try {
-  images = source
-    ? buildSource(source)
-    : {
-        api: await digest('api'),
-        worker: await digest('worker'),
-        web: await digest('web'),
-      };
+  images = existingRelease
+    ? {}
+    : source
+      ? buildSource(source)
+      : {
+          api: await digest('api'),
+          worker: await digest('worker'),
+          web: await digest('web'),
+        };
 } catch (err) {
   die(`image preparation failed before deployment: ${err.message}`);
 }
@@ -495,7 +503,11 @@ const componentSetup = args.includes('--component-setup')
 const release = `${Object.entries(images)
   .map(([k, v]) => `IMAGE_${k.toUpperCase()}=${v}`)
   .join('\n')}\nRELEASE_VERSION=${version ?? 'pinned'}\n`;
-console.log(`deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n${release}`);
+const installerCommit =
+  source ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+console.log(
+  `deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n${existingRelease ? 'Keeping the installed application images.' : release}`,
+);
 
 // Phase 1: stage the new files as *.next and pull the images. Nothing running changes, so a
 // failure here needs no rollback.
@@ -503,6 +515,11 @@ const staged = `${locked}${snapshots}${loginFiles}
 ${
   expectedStack
     ? `[ "$(sed -n 's/^STACK_CONFIG_REVISION=//p' secrets.env)" = ${q(expectedStack)} ] || exit 6`
+    : ''
+}
+${
+  existingRelease
+    ? `[ ! -f release.pending ] && [ "$(sha256sum < release.env | cut -d ' ' -f 1)" = ${q(existingRelease)} ] || exit 6`
     : ''
 }
 trap 'exit 2' EXIT
@@ -516,7 +533,12 @@ ${Object.entries(FILES)
   .join('\n')}
 rm -rf sites.next && mkdir -p sites sites.next
 ${sites.map((p) => put(`sites.next/${p}.caddy`, releaseFile(`deploy/sites/${p}.caddy`))).join('\n')}
-${put('release.env.next', release)}
+${
+  existingRelease
+    ? `cp release.env release.env.next
+${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' ${q(`IMAGE_CALDIY=${images.caldiy}`)} >> release.env.next` : ''}`
+    : put('release.env.next', `${release}INSTALLER_COMMIT=${installerCommit}\n`)
+}
 (umask 077; ${put('secrets.env.next', targetSecrets)})
 (umask 077; cat secrets.env.next release.env.next > .env.next)
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null

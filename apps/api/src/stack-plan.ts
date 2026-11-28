@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { stackPlans } from '@app/db';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './db.ts';
-import { env } from './env.ts';
+import { env, stackVersion } from './env.ts';
 import { openSecret } from './webhook-secret.ts';
 
 const [cmd, id, run, expected] = process.argv.slice(2);
@@ -46,7 +46,7 @@ const plan = await db
       if (
         row.applyRunId ||
         (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION) ||
-        (env.STACK_CONFIG_REVISION && row.stackVersion !== liveVersion) ||
+        (env.STACK_CONFIG_REVISION && row.stackVersion !== stackVersion()) ||
         revision(row) !== expected
       )
         return;
@@ -110,7 +110,7 @@ process.stdout.write(
     status: plan.applyRunId ? 'applying' : plan.status,
     applyRunId: plan.applyRunId,
     actions: plan.actions,
-    stackVersion: plan.stackVersion,
+    stackVersion: plan.stackVersion.split('\n')[0],
     liveModes: env.STACK_MODES ?? '',
     liveVersion,
     connect,

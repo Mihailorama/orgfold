@@ -125,7 +125,7 @@ class StackActivities:
             return "off"
         if not self.ai_org_id:
             self.ai_org_id = await self._console_org()
-        modes = parse_modes(row["stack_version"])
+        modes = parse_modes(row["stack_version"].split("\n", 1)[-1])
         try:
             result = await self._call(row, modes, model)
         except ModelNotAllowed as e:  # configuration, not a passing failure: say what to fix

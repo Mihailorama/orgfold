@@ -79,7 +79,8 @@ the account's role to `user`.
   the plan over SSH (`apps/api/src/stack-plan.ts` in the API container: SSH is the authorization),
   checks the approval and stack again and shows
   the infrastructure plan. Before making changes it claims that exact approval. The deploy
-  checks the configuration fingerprint again after acquiring the installation lock. Only one
+  checks the configuration and image manifest again after acquiring the installation lock.
+  A component plan keeps the installed application images. Only one
   plan can be in Applying at a time, and its connection fields cannot be edited while
   claimed. After component verification, the CLI promotes the release for future rollback
   and marks the plan applied (ORGFOLD-98).
