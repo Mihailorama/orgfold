@@ -11,23 +11,22 @@ The LLM call is a real, logged call (ai_calls) billed to the organization given,
 SUPPORT_AI_ORG_ID; a fresh install has none yet, so it is skipped until you pass one.
 """
 
+from __future__ import annotations
+
 import asyncio
 import os
 import sys
 import uuid
 from email.utils import parseaddr
+from typing import TYPE_CHECKING
 
-import asyncpg
-import httpx2
-
-from worker import prompts, settings
-from worker.activities import SUMMARY_PROMPT, SUMMARY_PURPOSE
-from worker.ai import Gateway, Message, load_registry
-from worker.billing import load_plans
-from worker.mail import SendEmail, build_message, deliver, parse_smtp_url
-from worker.providers import load_providers, providers_from_config
+from worker import settings
 from worker.s3 import S3
-from worker.tracker import Linear, connect
+
+if TYPE_CHECKING:
+    import asyncpg
+
+    from worker.ai import Gateway
 
 SKIP = 3
 
@@ -60,6 +59,8 @@ async def check_s3(s3: S3) -> str:
 
 
 async def check_smtp(to: str | None) -> str:
+    from worker.mail import SendEmail, build_message, deliver, parse_smtp_url
+
     if not settings.SMTP_URL or not settings.MAIL_FROM:
         raise Skipped("SMTP_URL / MAIL_FROM not set")
     to = to or parseaddr(settings.MAIL_FROM)[1]
@@ -76,6 +77,10 @@ async def check_smtp(to: str | None) -> str:
 
 
 async def check_llm(ai: Gateway, org_id: str, provider: str, model: str) -> str:
+    from worker import prompts
+    from worker.activities import SUMMARY_PROMPT, SUMMARY_PURPOSE
+    from worker.ai import Message
+
     prompt = prompts.load(*SUMMARY_PROMPT)
     result = await ai.call_llm(
         SUMMARY_PURPOSE,
@@ -92,6 +97,10 @@ async def check_llm(ai: Gateway, org_id: str, provider: str, model: str) -> str:
 
 
 def _gateway(pool: asyncpg.Pool) -> Gateway:
+    from worker.ai import Gateway, load_registry
+    from worker.billing import load_plans
+    from worker.providers import load_providers, providers_from_config
+
     configs = load_providers(
         settings.AI_MODELS_FILE,
         os.environ,
@@ -129,6 +138,10 @@ async def run(check: str, arg: str | None) -> str:
     if check == "smtp":
         return await check_smtp(arg)
     if check == "linear":
+        import httpx2
+
+        from worker.tracker import Linear, connect
+
         async with httpx2.AsyncClient(timeout=15) as http:
             tracker = await connect(http)
             if not isinstance(tracker, Linear):
@@ -142,6 +155,8 @@ async def run(check: str, arg: str | None) -> str:
         org_id = arg or settings.SUPPORT_AI_ORG_ID
         if not org_id:
             raise Skipped("no organization: sign up, then `pnpm run infra -- verify --org <id>`")
+        import asyncpg
+
         pool = await asyncpg.create_pool(settings.DATABASE_URL)
         try:
             ai = _gateway(pool)

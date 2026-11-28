@@ -1,6 +1,8 @@
 """`python -m worker.selfcheck` (pnpm run infra -- verify) against the compose S3, Mailpit and a
 fake LLM provider through the real Gateway."""
 
+import subprocess
+import sys
 import uuid
 from collections.abc import Sequence
 from decimal import Decimal
@@ -18,6 +20,22 @@ from worker.s3 import S3
 
 async def test_s3_roundtrip(s3: S3) -> None:
     assert "put, get and delete" in await selfcheck.check_s3(s3)
+
+
+def test_s3_command_does_not_load_the_model_gateway() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from worker import selfcheck; "
+            "assert selfcheck.main(['s3']) == 0; assert 'litellm' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 async def test_smtp_sends_one_mail() -> None:
