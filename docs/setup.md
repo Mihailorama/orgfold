@@ -47,8 +47,8 @@ the chat, recommends choices for your case, writes `deploy/setup/<env>.answers.j
 the `plan`. It never asks for a secret: you run `pnpm run infra -- <env>` yourself at the end and
 type them there.
 
-Setup asks only for the base; every other component is added afterwards, one at a time, with
-`pnpm run infra -- add <component>` (the same action the stack console will call, SAASSTARTER-98):
+Setup asks only for the base. Add other components later from Stack or with
+`pnpm run infra -- add <component>`. [ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
 
 1. The product: its name (the app's `APP_NAME`) and a sentence or two about it, and your e-mail:
    the operator console's admin (`OPERATOR_EMAILS`, docs/admin.md).
@@ -59,10 +59,11 @@ Setup asks only for the base; every other component is added afterwards, one at 
    sets a model from the terminal instead (a subscription login there: `claude setup-token`, or
    Codex's device-code sign-in into a throwaway `CODEX_HOME`).
 3. The server's address (IP, host name or an alias from `~/.ssh/config`), and the admin user.
-4. The app's address (`app.example.com` or the bare domain: the domain's owner decides), and the
-   e-mail for Let's Encrypt (`internal`: Caddy's own CA, for intranets).
-5. The base components: Postgres and S3 (install on the server or connect yours) and mail
-   (required: sign-in codes go by e-mail). Secrets are typed hidden and never shown again.
+4. The app's address. Setup uses the operator's email for the temporary address it derives from
+   the server's public IPv4. For a domain you control, enter the email for public TLS or choose
+   `internal` for an intranet that trusts Caddy's local CA.
+5. Postgres and S3 (install on the server or connect yours). Connect mail now or choose
+   **Do it later** and use the one-time owner setup link. Secrets are entered in hidden fields.
 6. For a new interactive setup, the default is to build API, worker and web images from the
    checkout's committed Git revision on the target server (ORGFOLD-134). Commit product
    changes before setup. The installer transfers the committed source over SSH and records
