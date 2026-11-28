@@ -206,7 +206,8 @@ export const supportHookRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const token = env.ZULIP_WEBHOOK_TOKEN;
       if (!token) return reply.code(404).send({ error: 'not found' });
-      if (!sameString(req.body.token, token)) return reply.code(401).send({ error: 'unauthorized' });
+      if (!sameString(req.body.token, token))
+        return reply.code(401).send({ error: 'unauthorized' });
       const stack = new URL('/admin/stack', env.BETTER_AUTH_URL);
       return { content: `Open [Orgfold Stack](${stack}) to plan a change.` };
     },
