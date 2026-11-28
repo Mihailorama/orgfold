@@ -24,6 +24,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // The operator list is env (read once at import), so set it before the app loads.
 const opEmail = `op-${randomUUID()}@example.com`;
 process.env.OPERATOR_EMAILS = opEmail.toUpperCase(); // matched case-insensitively
+const staffProjectId = randomUUID();
+const staffKeyDigest = 'a'.repeat(64);
+process.env.STAFF_AGENT_SEATS = JSON.stringify({
+  orgId: 'fixture-staff-org',
+  seats: { 'fixture-staff-user': { name: 'first', membershipId: 'fixture-membership' } },
+  projectReads: {
+    [staffKeyDigest]: {
+      userId: 'fixture-staff-user',
+      membershipId: 'fixture-membership',
+      projectIds: [staffProjectId],
+    },
+  },
+});
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
 const { allowedOrigins } = await import('../src/env.ts');
@@ -203,6 +216,7 @@ describe('stack (docs/admin.md "Stack")', () => {
       reported: boolean;
       profile: { name: string };
       components: { id: string; mode: string | null; status: string; group: string }[];
+      staffWorkspaces: unknown;
     };
     expect(body.reported).toBe(true); // STACK_MODES from .env.example
     const by = Object.fromEntries(body.components.map((c) => [c.id, c]));
@@ -214,6 +228,10 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(by.backups).toBeUndefined(); // not available yet in config/components.json
     expect(by.vault).toMatchObject({ description: expect.stringMatching(/\(Vaultwarden\)$/) });
     expect(body.components.some((c) => /docs\//.test(JSON.stringify(c)))).toBe(false);
+    expect(body.staffWorkspaces).toEqual([
+      { name: 'first', userId: 'fixture-staff-user', readableProjects: [staffProjectId] },
+    ]);
+    expect(res.body).not.toContain(staffKeyDigest);
   });
 
   it('plans a change; approving needs a recent sign-in and the stack it was made for', async () => {

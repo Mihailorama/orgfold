@@ -419,5 +419,13 @@ describe('webhooks', () => {
       .terminate('test');
     await call(a.owner, 'PATCH', `/api/webhooks/endpoints/${endpoint.id}`, { enabled: false });
     expect((await call(a.owner, 'POST', testUrl)).statusCode).toBe(409);
+    await withOrg(db, a.org, async (tx) => {
+      await tx.delete(webhookDeliveries).where(eq(webhookDeliveries.id, checked.json().id));
+      const rows = await tx
+        .select({ target: auditLog.target })
+        .from(auditLog)
+        .where(eq(auditLog.action, 'POST /api/webhooks/endpoints/:id/test'));
+      expect(rows).toEqual([{ target: endpoint.id }]);
+    });
   });
 });

@@ -363,6 +363,7 @@ export const auth = betterAuth({
       cachedTrustedClients: ssoClientIds,
       customTokenResponseFields: async ({ user, metadata }) => {
         if (metadata?.staffAgentSso) await staffAgentClaims(user);
+        else if (metadata?.staffSso) ssoClaims(user, true);
         return {};
       },
       customIdTokenClaims: ({ user, metadata }) =>

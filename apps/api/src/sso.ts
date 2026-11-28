@@ -94,11 +94,14 @@ export const TOOL_METADATA = { staffSso: true } as const;
  * issued, but without these claims no token comes out.
  */
 export function ssoClaims(
-  u: { email: string; emailVerified: boolean; twoFactorEnabled?: boolean | null },
+  u:
+    | { email: string; emailVerified: boolean; twoFactorEnabled?: boolean | null }
+    | null
+    | undefined,
   isTool: boolean,
 ) {
   if (!isTool) return {};
-  if (!isListedOperator(u)) throw new APIError('FORBIDDEN', { message: 'not an operator' });
+  if (!u || !isListedOperator(u)) throw new APIError('FORBIDDEN', { message: 'not an operator' });
   if (!u.twoFactorEnabled) {
     throw new APIError('FORBIDDEN', { message: 'turn on two-factor authentication first' });
   }

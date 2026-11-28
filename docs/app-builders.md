@@ -104,7 +104,8 @@ in the dashboard; the catalog budgets 1 GiB, the container limit is 2 GiB.
 ### Staff workspace sign-in for a pilot
 
 The workspace gate uses the existing Orgfold sign-in. Set `STAFF_AGENT_SEATS` in the encrypted
-deployment environment, for example `{"orgId":"<staff-org-id>","seats":{"<user-id>":"first"}}`.
+deployment environment, for example
+`{"orgId":"<staff-org-id>","seats":{"<user-id>":{"name":"first","membershipId":"<membership-id>"}}}`.
 Configure `SSO_STAFF_AGENT_GATE_SECRET` and list the workspace OAuth callback URLs in
 `SSO_STAFF_AGENT_GATE_REDIRECT_URIS`. The `staff-agent-gate` client gives each assigned
 member their own `agent-workspace:<seat>` group. Removing a member from the staff organization
@@ -120,16 +121,19 @@ Only Caddy should join all seat networks. Give each agent its own volume and mod
 For a first company-data tool, a seat can read the name and description of selected Orgfold
 projects. Generate a separate 32-byte key per seat with `openssl rand -hex 32`, put the original
 in that seat's runtime secret store, and add its SHA-256 digest as a key in `projectReads` inside
-`STAFF_AGENT_SEATS`. For each digest set `{"userId":"<staff-user-id>","projectIds":["<project-uuid>"]}`.
+`STAFF_AGENT_SEATS`. For each digest set
+`{"userId":"<staff-user-id>","membershipId":"<membership-id>","projectIds":["<project-uuid>"]}`.
 Hash the exact 64-character hex key without a trailing newline. After applying the updated
 configuration, use the key as `Authorization: Bearer <key>` on
 `GET /api/staff-agents/projects/<project-uuid>` from the tool. Keep the key out of model input and
-tool output. Assign the same project ID to multiple seats to share that project brief.
+tool output. Assign the same project ID to multiple seats to share that project brief. The owner
+can see the configured project reads under **Stack → Staff workspace access**.
 
-The product API checks the grant, staff membership and required two-factor on every call,
+The product API checks the grant, staff membership and required two-factor enrollment on every call,
 including scheduled calls. It checks the target against the staff organization using RLS and
 records each successful read in `audit_log`. Remove a staff member to revoke the next access
-immediately, or remove the key digest and apply the deployment config to revoke only the tool.
+immediately. Re-inviting the same account does not reactivate its old tool key. Remove the key
+digest and apply the deployment config to revoke only the tool.
 Set up the seat's model provider separately. The tool sends project data to the seat runtime,
 and a configured cloud model may receive that data.
 

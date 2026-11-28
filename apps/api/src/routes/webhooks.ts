@@ -195,21 +195,17 @@ export const webhookRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      const delivery = await withTenant(
-        req,
-        async (tx) => {
-          const [endpoint] = await tx
-            .select({ id: webhookEndpoints.id, enabled: webhookEndpoints.enabled })
-            .from(webhookEndpoints)
-            .where(eq(webhookEndpoints.id, req.params.id))
-            .for('update');
-          if (!endpoint) throw httpError(404, 'not found');
-          if (!endpoint.enabled) throw httpError(409, 'enable the endpoint before testing it');
-          const [delivery] = await queueWebhookEvent(req, tx, 'webhook.test', {}, [endpoint.id]);
-          return delivery!;
-        },
-        (row) => row.id,
-      );
+      const delivery = await withTenant(req, async (tx) => {
+        const [endpoint] = await tx
+          .select({ id: webhookEndpoints.id, enabled: webhookEndpoints.enabled })
+          .from(webhookEndpoints)
+          .where(eq(webhookEndpoints.id, req.params.id))
+          .for('update');
+        if (!endpoint) throw httpError(404, 'not found');
+        if (!endpoint.enabled) throw httpError(409, 'enable the endpoint before testing it');
+        const [delivery] = await queueWebhookEvent(req, tx, 'webhook.test', {}, [endpoint.id]);
+        return delivery!;
+      });
       return reply.code(202).send(delivery);
     },
   );

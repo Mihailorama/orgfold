@@ -70,6 +70,7 @@ type Stack = {
   reported: boolean;
   checkedAt: string;
   components: Component[];
+  staffWorkspaces?: { name: string; userId: string; readableProjects: string[] }[];
 };
 
 const GROUPS: [Group, string][] = [
@@ -182,6 +183,32 @@ function StackBody({ stack }: { stack: Stack }) {
 
       {stack.reported && <SetupChecklist profile={stack.profile} />}
       <ModelBlock />
+      {stack.staffWorkspaces?.length ? (
+        <Section
+          title="Staff workspace access"
+          description="Project reads configured for each seat."
+        >
+          <ul className="space-y-3 text-sm">
+            {stack.staffWorkspaces.map((seat) => (
+              <li key={seat.name} className="grid gap-1">
+                <span className="font-medium">{seat.name}</span>
+                <span className="break-all text-muted-foreground">User {seat.userId}</span>
+                {seat.readableProjects.length ? (
+                  <ul className="list-disc space-y-1 ps-5" aria-label="Readable project IDs">
+                    {seat.readableProjects.map((id) => (
+                      <li key={id} className="break-all">
+                        {id}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="text-muted-foreground">No project grants</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
       {stack.reported && <PlanSection components={stack.components} />}
 
       {stack.reported &&

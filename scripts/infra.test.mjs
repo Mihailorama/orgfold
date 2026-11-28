@@ -115,12 +115,14 @@ test('ORGFOLD-98: changing a connection invalidates approval with identical comp
   assert.match(checkPlan(plan, env.STACK_MODES, changed), /the stack changed/);
 });
 
-test('ORGFOLD-98: a missing approved value uses the catalog default, not a saved override', () => {
+test('ORGFOLD-98: an older approval cannot supply its connection host from the local catalog', () => {
   const a = answers();
   a.components.analytics.POSTHOG_HOST = 'https://us.i.posthog.com';
-  takeEntered(a, {}, { analytics: {} }, ['analytics']);
-  assert.equal(a.components.analytics.POSTHOG_HOST, undefined);
-  assert.equal(render(a, {}, { secrets }).env.POSTHOG_HOST, 'https://eu.i.posthog.com');
+  assert.throws(
+    () => takeEntered(a, {}, { analytics: { POSTHOG_KEY: 'phc_fixture' } }, ['analytics']),
+    /POSTHOG_HOST is missing from the approved plan/,
+  );
+  assert.equal(a.components.analytics.POSTHOG_HOST, 'https://us.i.posthog.com');
 });
 
 test('ORGFOLD-99: preserve manual Linear settings, and restore the prior tracker on disconnect', () => {
@@ -614,13 +616,13 @@ test("values from the Stack page's connect card: secrets stay out of the answers
     crm: { TWENTY_API_URL: 'https://crm.example.com', TWENTY_API_KEY: 'local-dev-key' },
     analytics: { POSTHOG_KEY: 'phc_x' }, // not connected by this plan: ignored
   };
-  takeEntered(a, secrets, entered);
+  takeEntered(a, secrets, entered, ['crm']);
   assert.equal(a.components.crm.TWENTY_API_URL, 'https://crm.example.com');
   assert.equal(a.components.crm.TWENTY_API_KEY, undefined);
   assert.deepEqual(secrets, { TWENTY_API_KEY: 'local-dev-key' });
   assert.deepEqual(validateAnswers(a), []);
   const passed = { TWENTY_API_KEY: 'from-env' };
-  assert.throws(() => takeEntered(a, passed, entered), /differs from the approved value/);
+  assert.throws(() => takeEntered(a, passed, entered, ['crm']), /differs from the approved value/);
   assert.equal(passed.TWENTY_API_KEY, 'from-env');
 });
 

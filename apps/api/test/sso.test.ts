@@ -24,12 +24,16 @@ process.env.SSO_STAFF_AGENT_GATE_SECRET = secret;
 process.env.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = staffRedirect;
 process.env.STAFF_AGENT_SEATS = JSON.stringify({
   orgId: staffOrgId,
-  seats: { [staffIds[0]]: 'first', [staffIds[1]]: 'second' },
+  seats: {
+    [staffIds[0]]: { name: 'first', membershipId: staffIds[0] },
+    [staffIds[1]]: { name: 'second', membershipId: staffIds[1] },
+  },
   projectReads: Object.fromEntries(
     projectTokens.map((value, index) => [
       createHash('sha256').update(value).digest('hex'),
       {
         userId: staffIds[index],
+        membershipId: staffIds[index],
         projectIds: [sharedProjectId, outsideProjectId, ...(index === 0 ? [privateProjectId] : [])],
       },
     ]),
@@ -79,7 +83,7 @@ const authorize = (cookie: string, params: Record<string, string> = {}) =>
 const location = (res: LightMyRequestResponse) =>
   new URL(String(res.headers.location ?? JSON.parse(res.body || '{}').url), env.BETTER_AUTH_URL);
 
-const token = (code: string, client = 'grafana', redirect = redirectUri) =>
+const exchange = (params: Record<string, string>, client: string) =>
   app.inject({
     method: 'POST',
     url: '/api/auth/oauth2/token',
@@ -87,12 +91,14 @@ const token = (code: string, client = 'grafana', redirect = redirectUri) =>
       authorization: `Basic ${Buffer.from(`${client}:${secret}`).toString('base64')}`,
       'content-type': 'application/x-www-form-urlencoded',
     },
-    payload: new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: redirect,
-    }).toString(),
+    payload: new URLSearchParams(params).toString(),
   });
+
+const token = (code: string, client = 'grafana', redirect = redirectUri) =>
+  exchange({ grant_type: 'authorization_code', code, redirect_uri: redirect }, client);
+
+const refresh = (value: string, client = 'grafana') =>
+  exchange({ grant_type: 'refresh_token', refresh_token: value }, client);
 
 const part = (jwt: string, i: number) =>
   JSON.parse(Buffer.from(jwt.split('.')[i]!, 'base64url').toString());
@@ -126,11 +132,23 @@ describe('staff single sign-on', () => {
     expect(jwks.json().keys[0].kty).toBe('RSA');
   });
 
-  it('refuses an operator without two-factor', async () => {
+  it('rejects opaque grants and refreshes after the operator disables two-factor', async () => {
+    const login = await authorize(operator, { scope: 'openid email profile offline_access' });
+    const active = await token(location(login).searchParams.get('code')!);
+    expect(active.statusCode, active.body).toBe(200);
+    const refreshToken = active.json().refresh_token;
+    expect(refreshToken).toBeTruthy();
     await setTwoFactor(false);
-    const t = await token(location(await authorize(operator)).searchParams.get('code')!);
-    expect(t.statusCode, t.body).toBe(403);
-    await setTwoFactor(true);
+    try {
+      const opaque = location(await authorize(operator, { scope: 'profile' }));
+      const t = await token(opaque.searchParams.get('code')!);
+      expect(t.statusCode, t.body).toBe(403);
+      const denied = await refresh(refreshToken);
+      expect(denied.statusCode, denied.body).toBe(403);
+      expect(denied.json().access_token).toBeUndefined();
+    } finally {
+      await setTwoFactor(true);
+    }
   });
 
   it('gives an operator a signed id token and userinfo with the operators group', async () => {
@@ -216,13 +234,19 @@ describe('staff single sign-on', () => {
         createdAt: new Date(),
       });
       const employee = await signUp(app, email);
+      const granted = await authorize(employee.cookie, {
+        client_id: staffGate,
+        redirect_uri: staffRedirect,
+        scope: 'openid email profile groups offline_access',
+      });
       const result = await token(
-        location(await start(employee.cookie)).searchParams.get('code')!,
+        location(granted).searchParams.get('code')!,
         staffGate,
         staffRedirect,
       );
       expect(result.statusCode, result.body).toBe(200);
-      const { id_token, access_token } = result.json();
+      const { id_token, access_token, refresh_token } = result.json();
+      expect(refresh_token).toBeTruthy();
       expect(part(id_token, 1).groups).toEqual([`agent-workspace:${label}`]);
       const userinfo = () =>
         app.inject({
@@ -257,6 +281,18 @@ describe('staff single sign-on', () => {
       expect((await tool(sharedProjectId, projectTokens[index], 'PATCH')).statusCode).toBe(404);
       await db.delete(orgMember).where(eq(orgMember.id, id));
       expect([401, 403]).toContain((await userinfo()).statusCode);
+      expect((await check(label)).statusCode).toBe(403);
+      expect((await tool(sharedProjectId)).statusCode).toBe(404);
+      const denied = await refresh(refresh_token, staffGate);
+      expect(denied.statusCode, denied.body).toBe(403);
+      expect(denied.json().access_token).toBeUndefined();
+      await db.insert(orgMember).values({
+        id: randomUUID(),
+        userId: id,
+        organizationId: staffOrgId,
+        role: 'member',
+        createdAt: new Date(),
+      });
       expect((await check(label)).statusCode).toBe(403);
       expect((await tool(sharedProjectId)).statusCode).toBe(404);
     }

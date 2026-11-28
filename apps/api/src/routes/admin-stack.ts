@@ -8,6 +8,7 @@ import { db } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
 import { s3Reachable } from '../s3.ts';
+import { staffWorkspaceAssignments } from '../staff-sso.ts';
 import { startStackPlan } from '../temporal.ts';
 import { httpError } from '../tenant.ts';
 import { encryptSecret } from '../webhook-secret.ts';
@@ -138,6 +139,9 @@ const Stack = z.object({
   reported: z.boolean(),
   checkedAt: z.string(),
   components: z.array(Component),
+  staffWorkspaces: z.array(
+    z.object({ name: z.string(), userId: z.string(), readableProjects: z.array(z.uuid()) }),
+  ),
 });
 export type StackComponent = z.infer<typeof Component>;
 
@@ -256,6 +260,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         reported: modes.size > 0,
         checkedAt: new Date().toISOString(),
         components,
+        staffWorkspaces: staffWorkspaceAssignments(),
       };
     },
   );

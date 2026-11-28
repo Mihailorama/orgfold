@@ -851,15 +851,14 @@ export const offersText = (offers) =>
  * Values entered in the Stack page's connect cards: secrets join the run's secrets (never the
  * answers file), plain values replace saved answers. Existing approvals cannot be overridden.
  */
-export function takeEntered(a, secrets, entered, components = Object.keys(entered ?? {})) {
+export function takeEntered(a, secrets, entered, components) {
   for (const id of components) {
     const c = byId[id];
     if (!c || a.components[id]?.mode !== 'connect') continue;
     for (const f of fields(c, a.components[id])) {
       const v = entered?.[id]?.[f.key];
       if (v === undefined) {
-        if (!f.secret && f.default !== undefined) delete a.components[id][f.key];
-        continue;
+        die(`${f.key} is missing from the approved plan; create and approve a new plan`);
       }
       if (f.secret) {
         if (secrets[f.key] !== undefined && secrets[f.key] !== v)
