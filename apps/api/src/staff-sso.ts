@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { db } from './db.ts';
 
 export const STAFF_AGENT_CLIENT = 'staff-agent-gate';
+export const STAFF_ACCESS_CONTRACT = 'membership-v1';
 export const STAFF_SEAT = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const staffWorkspaceGroup = (seat: string) => `agent-workspace:${seat}`;
 export const StaffProject = z.object({

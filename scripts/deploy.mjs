@@ -219,6 +219,11 @@ try {
   console.error('cannot read previous staff credential ownership');
   process.exitCode = 1;
 }`;
+const staffApiContract = `const { STAFF_ACCESS_CONTRACT } = await import('./apps/api/src/staff-sso.ts');
+if (STAFF_ACCESS_CONTRACT !== 'membership-v1') process.exitCode = 1;`;
+const staffApiProbe = `const response = await fetch('http://127.0.0.1:3000/internal/staff-agents/installer/check',
+  { signal: AbortSignal.timeout(5000) });
+if (response.headers.get('x-orgfold-staff-access') === 'membership-v1') console.log(response.status);`;
 const staffCredentialCheck = `staff_owners() (
   if grep -qx 'STAFF_RUNTIME_OWNERS_VERSION=1' "$1"; then
     sed -n 's/^STAFF_RUNTIME_KEY_//p' "$1"
@@ -276,13 +281,13 @@ check_staff_rollback() (
 )
 check_staff_api() (
   if ! grep -q '^STAFF_AGENT_SEATS=.' secrets.env; then exit 0; fi
-  reply=$(docker compose exec -T caddy wget -S -T 5 -O /dev/null 'http://api:3000/internal/staff-agents/installer/check' </dev/null 2>&1 || true)
-  printf '%s\\n' "$reply" | grep -qiE '^[[:space:]]*x-orgfold-staff-access: membership-v1[[:space:]]*$' ||
-    { echo "application release does not enforce current staff membership" >&2; exit 1; }
-  if grep -q '^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.' secrets.env; then
-    printf '%s\\n' "$reply" | grep -Eq 'HTTP/[0-9.]+ 401 ' ||
-      { echo "application release does not deny anonymous staff access" >&2; exit 1; }
-  fi
+  reply=$(docker compose exec -T api node --input-type=module -e ${q(staffApiProbe)} </dev/null 2>/dev/null || true)
+  case "$reply" in
+    401) exit 0;;
+    404) if ! grep -q '^STAFF_RUNTIME_NETWORKS=.' secrets.env; then exit 0; fi;;
+  esac
+  echo "application release does not enforce current staff membership" >&2
+  exit 1
 )
 `;
 // Check the activated address, including after restoring an older domain or TLS configuration.
@@ -294,6 +299,7 @@ case "$ip" in ''|0.0.0.0) ip=127.0.0.1;; esac
 url="https://$domain:$port/api/auth/ok"
 if [ "$(configured CADDY_TLS)" = internal ]; then set -- --cacert .caddy-root.crt; else set --; fi
 docker compose up -d --wait --wait-timeout 600 --remove-orphans </dev/null
+check_staff_api
 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null >/dev/null 2>&1 ||
   { echo "caddy reload failed: check the Caddyfile (docker compose logs caddy)" >&2; exit 1; }
 i=0
@@ -308,7 +314,6 @@ until curl -fs -o /dev/null --max-time 5 --resolve "$domain:$port:$ip" "$@" "$ur
   fi
   i=$((i + 1)); [ "$i" -lt 45 ] || { echo "health check failed: $url" >&2; exit 1; }; sleep 2
 done
-check_staff_api
 for net in $(configured STAFF_RUNTIME_NETWORKS); do
   i=0
   until docker compose exec -T caddy wget -q -O /dev/null -T 3 "http://$net-gate:4180/ping" </dev/null; do
@@ -674,6 +679,10 @@ ${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' $
 (umask 077; cat secrets.env.next release.env.next > .env.next)
 ${staff ? 'docker compose -f compose.yaml.next --env-file .env.next config --quiet </dev/null' : ''}
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null
+if grep -q '^STAFF_AGENT_SEATS=.' secrets.env.next; then
+  docker compose -f compose.yaml.next --env-file .env.next run --no-deps --pull never --rm -T --entrypoint node api --input-type=module -e ${q(staffApiContract)} </dev/null >/dev/null 2>&1 ||
+    { echo "candidate API image does not enforce current staff membership" >&2; exit 2; }
+fi
 bind_staff_credentials secrets.env.next
 rm -f release.before.tar release.before.pending
 if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi

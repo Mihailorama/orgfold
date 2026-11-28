@@ -19,6 +19,9 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   executable(
     'docker',
     `case "$1 $2" in
+  'compose -f') case "$*" in
+    *'STAFF_ACCESS_CONTRACT'*) test "$DEPLOY_TEST_MIGRATE" != old-staff-api;;
+  esac;;
   'compose run') case "$*" in
     'compose run --no-deps --pull never --rm -T --entrypoint node api --input-type=module -e '*)
       shift 10
@@ -33,8 +36,7 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   'compose stop') rm -f running-login;;
   'compose exec') case "$*" in
     *'/internal/staff-agents/'*)
-      printf '%s\n' '  HTTP/1.1 401 Unauthorized' '  x-orgfold-staff-access: membership-v1' >&2
-      exit 1;;
+      if grep -q '^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.' secrets.env; then echo 401; else echo 404; fi;;
   esac;;
   'compose up')
     test "$DEPLOY_TEST_MIGRATE" != fail-start
@@ -268,6 +270,15 @@ esac`,
     'STAFF_AGENT_MODEL_KEY_FIRST=fixture-first-model-key',
     '',
   ].join('\n');
+  const oldApi = deploy(
+    'old.example.test',
+    'd',
+    ['--version', 'v8', '--skip-backup'],
+    'old-staff-api',
+  );
+  assert.match(oldApi.stderr, /candidate API image does not enforce current staff membership/);
+  assert.doesNotMatch(read('compose.yaml'), /staff-first-agent:/);
+  assert.equal(read('release.env'), read('running.env'));
   run('old.example.test', 'd', ['--version', 'v8', '--skip-backup']);
   assert.match(read('compose.yaml'), /staff-first-agent:/);
   assert.match(read('sites/staff-workspaces.caddy'), /first\.agents\.example\.test/);

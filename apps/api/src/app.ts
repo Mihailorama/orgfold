@@ -44,6 +44,7 @@ import { redactUrl } from './sentry.ts';
 import { ssoClientIds } from './sso.ts';
 import {
   readStaffProject,
+  STAFF_ACCESS_CONTRACT,
   STAFF_AGENT_CLIENT,
   STAFF_SEAT,
   StaffProject,
@@ -374,7 +375,7 @@ export async function buildApp() {
       schema: { hide: true, params: z.object({ seat: z.string().regex(STAFF_SEAT) }) },
     },
     async (req, reply) => {
-      reply.header('x-orgfold-staff-access', 'membership-v1');
+      reply.header('x-orgfold-staff-access', STAFF_ACCESS_CONTRACT);
       if (!ssoClientIds.has(STAFF_AGENT_CLIENT)) return reply.code(404).send();
       reply.header('cache-control', 'no-store');
       const token = bearerToken(req);
