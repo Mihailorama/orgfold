@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { env } from '../env.ts';
 import { putJson } from '../s3.ts';
-import { startCrmSync } from '../temporal.ts';
+import { crmEventSeen, startCrmSync } from '../temporal.ts';
 import { header, hmacHex, hookResponses, keepRawJson, sameString } from './support.ts';
 
 /**
@@ -116,13 +116,16 @@ export const crmHookRoutes: FastifyPluginAsyncZod = async (app) => {
       )
         return { action: 'ignored' as const };
       const hash = createHash('sha256').update(`${e.property!.id}:${e.chatId}`).digest('hex');
+      const eventId = `tawk:${hash}`;
+      // Older workers removed the payload after sync, without leaving a receipt in S3.
+      if (await crmEventSeen(eventId)) return { action: 'duplicate' as const };
       const day = new Date(eventTime).toISOString().slice(0, 10);
       const supportKey = `${SUPPORT_PREFIX}${day}/${hash}.json`;
       // The worker replaces the address with a marker. A redelivery cannot put the email back.
       await putJson(supportKey, { email: email.data }, { once: true });
       const started = await startCrmSync({
         kind: 'tawk.chat',
-        eventId: `tawk:${hash}`,
+        eventId,
         supportKey,
       });
       return { action: started ? ('started' as const) : ('duplicate' as const) };

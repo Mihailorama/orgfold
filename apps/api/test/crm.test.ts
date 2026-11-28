@@ -6,7 +6,7 @@ import { auth } from '../src/auth.ts';
 import { pool } from '../src/db.ts';
 import { allowedOrigins, env } from '../src/env.ts';
 import { ensureBucket, getJson, putJson } from '../src/s3.ts';
-import { closeTemporal, crmWorkflowId, temporal } from '../src/temporal.ts';
+import { closeTemporal, crmWorkflowId, startCrmSync, temporal } from '../src/temporal.ts';
 import { historyText } from './history.ts';
 import { signUp } from './sign-in.ts';
 
@@ -169,7 +169,19 @@ describe('tawk.to visitor chat -> CRM', () => {
     });
     await putJson(input.supportKey, {}); // the worker's marker after the CRM note is durable
     expect((await send(event, 'different-unsigned-id')).json()).toEqual({ action: 'duplicate' });
+    await putJson(input.supportKey, { email: 'visitor@example.com' }, { once: true });
     expect(await getJson(env.S3_BUCKET, input.supportKey)).toEqual({});
+
+    const legacy = { ...event, chatId: randomUUID() };
+    const legacyHash = createHash('sha256')
+      .update(`fixtureProperty:${legacy.chatId}`)
+      .digest('hex');
+    const legacyId = `tawk:${legacyHash}`;
+    const legacyKey = `crm-support/${legacy.time.slice(0, 10)}/${legacyHash}.json`;
+    await startCrmSync({ eventId: legacyId, kind: 'tawk.chat', supportKey: legacyKey });
+    await started(legacyId); // old deliveries could close without a receipt in S3
+    expect((await send(legacy)).json()).toEqual({ action: 'duplicate' });
+    expect(await getJson(env.S3_BUCKET, legacyKey)).toBeNull();
   });
 });
 

@@ -8,6 +8,11 @@ import { db } from './db.ts';
 export const STAFF_AGENT_CLIENT = 'staff-agent-gate';
 export const STAFF_SEAT = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const staffWorkspaceGroup = (seat: string) => `agent-workspace:${seat}`;
+export const StaffProject = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+});
 
 const config = z.object({
   orgId: z.string().min(1),
@@ -101,18 +106,27 @@ async function activeStaffMembership(tx: typeof db | Tx, orgId: string, userId: 
     return access.id;
 }
 
-export async function readStaffProject(token: string, projectId: string) {
+function staffProjectGrant(token: string) {
   if (!staff || !/^[a-f0-9]{64}$/.test(token)) return null;
   const digest = createHash('sha256').update(token).digest('hex');
   const grant = staff.projectReads[digest];
-  if (
-    !grant?.projectIds.includes(projectId) ||
-    staff.seats[grant.userId]?.membershipId !== grant.membershipId
-  )
-    return null;
+  if (!grant || staff.seats[grant.userId]?.membershipId !== grant.membershipId) return null;
+  return { ...grant, orgId: staff.orgId };
+}
 
-  return withOrg(db, staff.orgId, async (tx) => {
-    if ((await activeStaffMembership(tx, staff.orgId, grant.userId)) !== grant.membershipId) {
+export async function verifyStaffProjectKey(token: string) {
+  const grant = staffProjectGrant(token);
+  if (!grant || (await activeStaffMembership(db, grant.orgId, grant.userId)) !== grant.membershipId)
+    return null;
+  return { orgId: grant.orgId, userId: grant.userId };
+}
+
+export async function readStaffProject(token: string, projectId: string) {
+  const grant = staffProjectGrant(token);
+  if (!grant?.projectIds.includes(projectId)) return null;
+
+  return withOrg(db, grant.orgId, async (tx) => {
+    if ((await activeStaffMembership(tx, grant.orgId, grant.userId)) !== grant.membershipId) {
       return null;
     }
     const [project] = await tx
@@ -121,7 +135,7 @@ export async function readStaffProject(token: string, projectId: string) {
       .where(eq(projects.id, projectId));
     if (!project) return null;
     await tx.insert(auditLog).values({
-      orgId: staff.orgId,
+      orgId: grant.orgId,
       actorId: grant.userId,
       action: 'staff_agent.project.read',
       target: project.id,

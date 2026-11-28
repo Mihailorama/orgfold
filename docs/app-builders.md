@@ -128,9 +128,10 @@ in that seat's runtime secret store, and add its SHA-256 digest as a key in `pro
 `{"userId":"<staff-user-id>","membershipId":"<membership-id>","projectIds":["<project-uuid>"]}`.
 Hash the exact 64-character hex key without a trailing newline. After applying the updated
 configuration, use the key as `Authorization: Bearer <key>` on
-`GET /api/staff-agents/projects/<project-uuid>` from the tool. Keep the key out of model input and
-tool output. Assign the same project ID to multiple seats to share that project brief. The owner
-can see the configured project reads under **Stack → Staff workspace access**.
+`GET /api/staff-agents/projects/<project-uuid>` from the tool. With `mcp-server` enabled, connect
+the seat's MCP client to `/mcp` with the same bearer header and use `get_company_project`.
+Keep the key out of model input and tool output. Assign the same project ID to multiple seats to
+share that project brief. The owner can see the configured reads under **Stack → Staff workspace access**.
 
 The product API checks the grant, staff membership and required two-factor enrollment on every call,
 including scheduled calls. It checks the target against the staff organization using RLS and

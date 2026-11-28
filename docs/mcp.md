@@ -94,6 +94,14 @@ comes back as a tool result with `isError: true` and the route's error text.
 
 Recipe in AGENTS.md, "Recipe: expose a tool over MCP".
 
+### Staff workspaces
+
+With `mcp-server` enabled, a [staff workspace key](app-builders.md#staff-workspace-sign-in-for-a-pilot)
+also connects to `/mcp` using the bearer header. The one tool it lists, `get_company_project`,
+takes a project `id` and returns the brief if the workspace has a read grant. Each call
+checks the staff membership and grant again and records the successful read in the audit log.
+See [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
+
 ## Calling external tools
 
 An AI purpose can let the model call tools on remote MCP servers that an organization connects.

@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { Client, Connection, WorkflowExecutionAlreadyStartedError } from '@temporalio/client';
+import {
+  Client,
+  Connection,
+  WorkflowExecutionAlreadyStartedError,
+  WorkflowNotFoundError,
+} from '@temporalio/client';
 import { OpenTelemetryWorkflowClientInterceptor } from '@temporalio/interceptors-opentelemetry/lib/client';
 import type { BillingEvent } from './billing/provider.ts';
 import type { EmailKind } from './email.ts';
@@ -129,6 +134,15 @@ export type CrmEvent = {
   supportKey?: string;
 };
 export const crmWorkflowId = (eventId: string) => `crm-${eventId}`;
+export async function crmEventSeen(eventId: string) {
+  try {
+    await (await temporal()).workflow.getHandle(crmWorkflowId(eventId)).describe();
+    return true;
+  } catch (err) {
+    if (err instanceof WorkflowNotFoundError) return false;
+    throw err;
+  }
+}
 /** The worker writes to the CRM, or only logs without TWENTY_API_URL/KEY (dry run). */
 export const startCrmSync = (e: CrmEvent) =>
   startOnce('CrmSyncWorkflow', crmWorkflowId(e.eventId), e);

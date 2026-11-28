@@ -46,6 +46,7 @@ import {
   readStaffProject,
   STAFF_AGENT_CLIENT,
   STAFF_SEAT,
+  StaffProject,
   staffWorkspaceGroup,
 } from './staff-sso.ts';
 import { bearerToken } from './tenant.ts';
@@ -394,13 +395,23 @@ export async function buildApp() {
   );
   app.get(
     '/api/staff-agents/projects/:projectId',
-    { schema: { hide: true, params: z.object({ projectId: z.uuid() }) } },
+    {
+      schema: {
+        hide: true,
+        params: z.object({ projectId: z.uuid() }),
+        response: {
+          200: StaffProject,
+          401: z.object({ error: z.string() }),
+          404: z.object({ error: z.string() }),
+        },
+      },
+    },
     async (req, reply) => {
       reply.header('cache-control', 'no-store');
       const token = bearerToken(req);
-      if (!token) return reply.code(401).send();
+      if (!token) return reply.code(401).send({ error: 'unauthorized' });
       const project = await readStaffProject(token, req.params.projectId);
-      return project ? reply.send(project) : reply.code(404).send();
+      return project ? reply.send(project) : reply.code(404).send({ error: 'not found' });
     },
   );
   await app.register(referralRoutes, { prefix: '/api/referrals' });

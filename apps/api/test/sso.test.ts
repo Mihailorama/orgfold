@@ -1,6 +1,7 @@
 // Staff single sign-on (docs/sso.md): the app as the tools' OpenID Connect provider. The whole
 // authorization code flow as a tool runs it, operator-only tokens, closed client management.
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -109,6 +110,31 @@ const refresh = (value: string, client = 'grafana') =>
 
 const part = (jwt: string, i: number) =>
   JSON.parse(Buffer.from(jwt.split('.')[i]!, 'base64url').toString());
+
+async function staffTools(key: string) {
+  const client = new Client({ name: 'staff-fixture', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL('/mcp', origin), {
+    requestInit: { headers: { authorization: `Bearer ${key}` } },
+    fetch: async (url, init) => {
+      const res = await app.inject({
+        method: (init?.method ?? 'GET') as 'POST',
+        url: new URL(url).pathname,
+        headers: Object.fromEntries(new Headers(init?.headers)),
+        ...(init?.body && { payload: init.body as string }),
+      });
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (value !== undefined) headers.set(name, String(value));
+      }
+      return new Response(res.rawPayload.length ? new Uint8Array(res.rawPayload) : null, {
+        status: res.statusCode,
+        headers,
+      });
+    },
+  });
+  await client.connect(transport);
+  return client;
+}
 
 let operator = '';
 let operatorId = '';
@@ -245,6 +271,7 @@ describe('staff single sign-on', () => {
       headers: { authorization: `Bearer ${legacyToken}` },
     });
     expect(legacy.statusCode).toBe(404);
+    env.FLAGS_ON.push('mcp-server');
     const start = (cookie: string) =>
       authorize(cookie, { client_id: staffGate, redirect_uri: staffRedirect });
     for (const [index, label] of ['first', 'second'].entries()) {
@@ -292,22 +319,28 @@ describe('staff single sign-on', () => {
           url: `/api/staff-agents/projects/${id}`,
           headers: { authorization: `Bearer ${access}` },
         });
-      const shared = await tool(sharedProjectId);
-      expect(shared.statusCode, shared.body).toBe(200);
-      expect(shared.headers['cache-control']).toBe('no-store');
-      expect(shared.json()).toEqual({
+      const agent = await staffTools(projectTokens[index]!);
+      expect((await agent.listTools()).tools.map(({ name }) => name)).toEqual([
+        'get_company_project',
+      ]);
+      const project = (id: string) =>
+        agent.callTool({ name: 'get_company_project', arguments: { id } });
+      expect((await project(sharedProjectId)).structuredContent).toEqual({
         id: sharedProjectId,
         name: 'Shared product brief',
         description: null,
       });
       expect((await tool(privateProjectId)).statusCode).toBe(index === 0 ? 200 : 404);
       expect((await tool(outsideProjectId)).statusCode).toBe(404);
+      expect((await project(outsideProjectId)).isError).toBe(true);
       expect((await tool(sharedProjectId, access_token)).statusCode).toBe(404);
       expect((await tool(sharedProjectId, projectTokens[index], 'PATCH')).statusCode).toBe(404);
       await db.delete(orgMember).where(eq(orgMember.id, id));
       expect([401, 403]).toContain((await userinfo()).statusCode);
       expect((await check(label)).statusCode).toBe(403);
       expect((await tool(sharedProjectId)).statusCode).toBe(404);
+      await expect(project(sharedProjectId)).rejects.toThrow('invalid API key');
+      await agent.close();
       const denied = await refresh(refresh_token, staffGate);
       expect(denied.statusCode, denied.body).toBe(403);
       expect(denied.json().access_token).toBeUndefined();

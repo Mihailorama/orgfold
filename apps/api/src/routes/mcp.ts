@@ -5,11 +5,14 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { env } from '../env.ts';
 import { isEnabled } from '../flags.ts';
+import { StaffProject, verifyStaffProjectKey } from '../staff-sso.ts';
 import { bearerToken, type Scope, verifiedKey } from '../tenant.ts';
 import { Id, Project, ProjectInput } from './projects.ts';
 
+type ToolScope = Scope | 'staff-project:read';
+
 /**
- * MCP server for organization API keys (docs/mcp.md, ADR 0027): Streamable HTTP at /mcp,
+ * MCP server for organization API keys and scoped staff tools (docs/mcp.md): Streamable HTTP at /mcp,
  * stateless (spec 2026-07-28, plus the SDK's stateless fallback for 2025-era clients), so any
  * replica serves any request. Each tool calls the REST route it mirrors in-process with the
  * caller's key: the same scope check, entitlements, withTenant (RLS), audit row and webhook event.
@@ -47,9 +50,21 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
   };
 
   // Tools a key's scopes do not cover are not listed; the REST route enforces the scope anyway.
-  const server = (req: FastifyRequest, scopes: Set<Scope>) => {
+  const server = (req: FastifyRequest, scopes: Set<ToolScope>) => {
     const mcp = new McpServer({ name: env.APP_NAME, version: '1.0.0' });
     const read = { readOnlyHint: true, openWorldHint: false };
+    if (scopes.has('staff-project:read')) {
+      mcp.registerTool(
+        'get_company_project',
+        {
+          description: 'Read the brief of a company project shared with this workspace by ID.',
+          inputSchema: Id,
+          outputSchema: StaffProject,
+          annotations: read,
+        },
+        ({ id }) => rest(req, 'get_company_project', 'GET', `/api/staff-agents/projects/${id}`),
+      );
+    }
     if (scopes.has('projects:read')) {
       mcp.registerTool(
         'list_projects',
@@ -92,7 +107,7 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
   };
 
   const handler = createMcpHandler(({ authInfo }) => {
-    const { req, scopes } = authInfo!.extra as { req: FastifyRequest; scopes: Set<Scope> };
+    const { req, scopes } = authInfo!.extra as { req: FastifyRequest; scopes: Set<ToolScope> };
     return server(req, scopes);
   });
   app.addHook('onClose', () => handler.close());
@@ -113,18 +128,19 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     handler: async (req, reply) => {
-      // API keys only: no session cookies (docs/mcp.md).
-      const key = await verifiedKey(req, reply);
-      if (!key) return reply;
-      if (
-        !(await isEnabled('mcp-server', { userId: `apikey:${key.id}`, orgId: key.referenceId }))
-      ) {
+      const staff = await verifyStaffProjectKey(bearerToken(req) ?? '');
+      const key = staff ? null : await verifiedKey(req, reply);
+      if (!staff && !key) return reply;
+      const identity = staff ?? { userId: `apikey:${key!.id}`, orgId: key!.referenceId };
+      if (!(await isEnabled('mcp-server', identity))) {
         return reply.code(404).send({ error: 'not found' });
       }
-      const scopes = new Set(
-        Object.entries(key.permissions ?? {}).flatMap(([r, actions]) =>
-          actions.map((a) => `${r}:${a}` as Scope),
-        ),
+      const scopes = new Set<ToolScope>(
+        staff
+          ? ['staff-project:read']
+          : Object.entries(key?.permissions ?? {}).flatMap(([r, actions]) =>
+              actions.map((a) => `${r}:${a}` as Scope),
+            ),
       );
       const headers = fromNodeHeaders(req.headers);
       headers.delete('content-length');
@@ -132,7 +148,12 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
         new Request(new URL(req.url, env.BETTER_AUTH_URL), { method: req.method, headers }),
         {
           parsedBody: req.body,
-          authInfo: { token: '', clientId: key.id, scopes: [...scopes], extra: { req, scopes } },
+          authInfo: {
+            token: '',
+            clientId: key?.id ?? identity.userId,
+            scopes: [...scopes],
+            extra: { req, scopes },
+          },
         },
       );
       // SSE responses must not be buffered by nginx (apps/web/nginx.conf.template).
