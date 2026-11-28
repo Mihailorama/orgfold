@@ -95,7 +95,7 @@ sops updatekeys deploy/env/production.enc.env   # after adding/removing a recipi
 
 ```sh
 pnpm run deploy -- production --version v1.4.0   # `pnpm deploy` is a pnpm built-in: keep `run`
-pnpm run deploy -- production --rollback          # previous release's digests, one command
+pnpm run deploy -- production --rollback          # restore the previous verified release
 pnpm run deploy -- production --status
 ```
 
@@ -112,8 +112,9 @@ What `deploy` does:
 3. **Pre-migration backup**: the backup sidecar on the server takes a differential pgBackRest
    backup (what `pnpm run backup:now` does locally). No sidecar or a failed backup stops the
    deploy before anything changes; `--skip-backup` deploys without one and logs it (section 6).
-4. **Apply**: makes the last release that passed its health check (`release.good.env`) the
-   rollback target `release.prev.env`, so a failed deploy never becomes one; swaps the files in
+4. **Apply**: makes the last verified release and its runtime configuration the rollback target
+   before replacing any live files. Staging, backup and activation hold a host lock in the
+   installation directory (ORGFOLD-98). The deploy swaps the files in
    place; runs the migration as a one-off container (`docker compose run --rm migrate`). Only if it
    exits 0 does `docker compose up -d --wait` recreate `api`/`worker`/`web` (whose `depends_on`
    also waits for `migrate`). A failing migration stops the deploy before anything restarts, the
@@ -126,16 +127,21 @@ What `deploy` does:
    Auth) for up to 90 s, records the release as `release.good.env`, prints `docker compose ps`
    and appends a line to `deploy.log`.
 
-If step 4 or 5 fails it prints the rollback command; it does not roll back on its own.
+If startup or verification fails after migration, use the rollback command. A migration failure
+restores the verified configuration before returning, without restarting the running containers.
 
-`--rollback` swaps `release.env` and `release.prev.env` on the server, runs the same `up` and
-health check (a second `--rollback` undoes the first). It rolls back image digests only: compose and Caddy files stay at the last
-deployed version. To roll those back too, check out the old tag and deploy it with
-`--version <old tag>`. The database is never rolled back; expand/contract (section 5) keeps the
-previous release working on the newer schema.
+`--rollback` restores the image manifest, Compose files, Caddy files and server environment
+from one verified snapshot, then runs the same startup and health check on the restored address.
+A second rollback returns to the former release if that release was verified. An unverified
+candidate never becomes the return target. An older installation needs a complete snapshot
+before this command can restore it. The first deployment with this installer captures the
+last known good configuration if it is still active. Database migrations follow the
+expand/contract rule (section 5).
 
 Server layout (`DEPLOY_PATH`): `compose.yaml`, `Caddyfile`, `sites/`, `db-init.sh`, `temporal-*.{sh,yaml}`, `secrets.env`,
 `release.env`, `release.prev.env`, `release.good.env`, `.env` (= secrets + release, read by compose), `deploy.log`.
+The mode-0600 `release.good.tar` and `release.prev.tar` snapshots contain credentials just like
+`secrets.env`. Keep them in the protected deploy directory.
 Day-to-day commands work there directly: `cd /opt/app && docker compose logs -f api`.
 
 Profiles in `COMPOSE_PROFILES`: `db` (Postgres on the box), `s3` (SeaweedFS on the box; Caddy

@@ -71,11 +71,6 @@ const cfg = (key, fallback) => {
 const host = cfg('DEPLOY_HOST');
 const project = cfg('COMPOSE_PROJECT_NAME');
 const dir = cfg('DEPLOY_PATH', `/opt/${project}`);
-const domain = cfg('APP_DOMAIN');
-const internalCa = cfg('CADDY_TLS') === 'internal';
-const port = cfg('HTTPS_PORT', '443');
-const ip = [undefined, '', '0.0.0.0'].includes(env.PUBLISH_IP) ? '127.0.0.1' : env.PUBLISH_IP;
-
 // --- the release: one digest per app image ---
 // Upstream images until a fork has its own `v*` release (docs/setup.md).
 const UPSTREAM_REPO = 'ghcr.io/mihailorama/orgfold';
@@ -134,25 +129,66 @@ const FILES = {
     releaseFiles('infra/backup/bin').map((f) => [`infra/backup/bin/${f}`, `infra/backup/bin/${f}`]),
   ),
 };
-const url = `https://${domain}:${port}/api/auth/ok`;
 const head = `set -eu
 mkdir -p ${q(dir)} && cd ${q(dir)}
 `;
-// Up, reload Caddy (picks up an edited Caddyfile without dropping connections), then probe the
-// public URL through Caddy -> web -> api from the host itself.
-const up = `docker compose up -d --wait --wait-timeout 600 --remove-orphans
-docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
+const locked = `${head}umask 077
+exec 9>.deploy.lock
+flock -n 9 || { echo "another operation is changing this installation" >&2; exit 1; }
+`;
+// ORGFOLD-98: keep a private snapshot of the manifest and matching runtime configuration.
+// Preserve the live file and directory inodes for Compose bind mounts.
+const snapshots = `save_config() (
+  umask 077
+  archive=$1
+  set -- compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh sites
+  for f in compose.backup.yaml infra/backup; do
+    if [ -e "$f" ]; then set -- "$@" "$f"; fi
+  done
+  tar -cf "$archive.next" secrets.env release.env "$@"
+  mv "$archive.next" "$archive"
+)
+restore_config() (
+  umask 077
+  from=$(mktemp -d .restore.XXXXXXXX)
+  trap 'rm -rf "$from"' EXIT
+  tar -xf "$1" -C "$from"
+  for f in secrets.env release.env compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh; do
+    cat "$from/$f" > "$f"
+  done
+  if [ -f "$from/compose.backup.yaml" ]; then
+    cat "$from/compose.backup.yaml" > compose.backup.yaml
+    mkdir -p infra/backup
+    cp -R "$from/infra/backup/." infra/backup/
+  fi
+  rm -f sites/*.caddy
+  cp -R "$from/sites/." sites/
+  cat secrets.env release.env > .env
+)
+`;
+// Check the activated address, including after restoring an older domain or TLS configuration.
+const up = `configured() { sed -n "s/^$1=//p" secrets.env; }
+domain=$(configured APP_DOMAIN)
+port=$(configured HTTPS_PORT); port=\${port:-443}
+ip=$(configured PUBLISH_IP)
+case "$ip" in ''|0.0.0.0) ip=127.0.0.1;; esac
+url="https://$domain:$port/api/auth/ok"
+if [ "$(configured CADDY_TLS)" = internal ]; then set -- --cacert .caddy-root.crt; else set --; fi
+docker compose up -d --wait --wait-timeout 600 --remove-orphans </dev/null
+docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null >/dev/null 2>&1 ||
   { echo "caddy reload failed: check the Caddyfile (docker compose logs caddy)" >&2; exit 1; }
 i=0
-until curl -fs -o /dev/null --max-time 5 --resolve ${q(`${domain}:${port}:${ip}`)} \\
-  ${internalCa ? '--cacert .caddy-root.crt' : ''} ${q(url)}; do
-  ${internalCa ? 'docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > .caddy-root.crt 2>/dev/null || true' : ':'}
-  i=$((i + 1)); [ "$i" -lt 45 ] || { echo "health check failed: ${url}" >&2; exit 1; }; sleep 2
+until curl -fs -o /dev/null --max-time 5 --resolve "$domain:$port:$ip" "$@" "$url"; do
+  if [ "$#" -gt 0 ]; then
+    docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt </dev/null > .caddy-root.crt 2>/dev/null || true
+  fi
+  i=$((i + 1)); [ "$i" -lt 45 ] || { echo "health check failed: $url" >&2; exit 1; }; sleep 2
 done
-echo "healthy: ${url}"
-docker compose ps --format 'table {{.Service}}\\t{{.Image}}\\t{{.Status}}'
+echo "healthy: $url"
+docker compose ps --format 'table {{.Service}}\\t{{.Image}}\\t{{.Status}}' </dev/null
 `;
-const promote = 'cp release.env release.good.env.next && mv release.good.env.next release.good.env';
+const promote = `save_config release.good.tar
+cp release.env release.good.env.next && mv release.good.env.next release.good.env`;
 const log = (action) =>
   `printf '%s %s %s\\n' "$(date -u +%FT%TZ)" ${q(action)} "$(tr '\\n' ' ' < release.env)" >> deploy.log\n`;
 
@@ -236,7 +272,7 @@ if (mode === 'status') {
 }
 if (mode === 'accept') {
   process.exit(
-    run(`${head}
+    run(`${locked}${snapshots}
 [ -f release.pending ] && [ "$(cat release.pending)" = ${q(accept)} ] || {
   echo "deployment changed before verification completed" >&2; exit 1;
 }
@@ -250,13 +286,22 @@ rm release.pending
 
 if (mode === 'rollback') {
   console.log(`rolling back ${envName} on ${host}`);
-  const ok =
-    run(`${head}[ -f release.prev.env ] || { echo "no previous release in ${dir}" >&2; exit 1; }
-rm -f release.pending
-mv release.env release.tmp && mv release.prev.env release.env && mv release.tmp release.prev.env
-(umask 077; cat secrets.env release.env > .env)
+  const ok = run(`${locked}${snapshots}
+[ -f release.prev.tar ] || { echo "no complete previous release in ${dir}" >&2; exit 1; }
+# Only a verified active configuration may become the return target after rollback.
+rm -f release.return.tar
+if [ ! -f release.pending ] && [ -f release.good.tar ] && tar -df release.good.tar >/dev/null 2>&1; then
+  cp release.good.tar release.return.tar
+fi
+printf 'rollback\\n' > release.pending
+restore_config release.prev.tar
 cat release.env
 ${up}${promote}
+if [ -f release.return.tar ]; then
+  mv release.return.tar release.prev.tar
+  tar -xOf release.prev.tar release.env > release.prev.env
+fi
+rm release.pending
 ${log('rollback')}`);
   process.exit(ok ? 0 : 1);
 }
@@ -296,7 +341,7 @@ console.log(`deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n$
 
 // Phase 1: stage the new files as *.next and pull the images. Nothing running changes, so a
 // failure here needs no rollback.
-const staged = `${head}umask 022
+const staged = `${locked}umask 022
 mkdir -p infra/backup/bin
 ${Object.entries(FILES)
   .map(([to, from]) => put(`${to}.next`, releaseFile(from)))
@@ -306,60 +351,58 @@ ${sites.map((p) => put(`sites.next/${p}.caddy`, releaseFile(`deploy/sites/${p}.c
 ${put('release.env.next', release)}
 (umask 077; ${put('secrets.env.next', secrets)})
 (umask 077; cat secrets.env.next release.env.next > .env.next)
-docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing
+docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null || exit 2
 `;
-if (!run(staged)) die('staging failed; nothing was changed on the target');
-
-// Pre-migration backup: a differential pgBackRest backup (WAL archiving already gives
-// point-in-time recovery; this pins a restore point right before the migration), taken by the
-// backup sidecar on the target, same as `pnpm run backup:now` locally. No sidecar or a failed
-// backup stops the deploy before anything changes. The very first deploy has nothing to back up.
-// --skip-backup is the explicit way past it (e.g. a managed database with provider snapshots);
-// it is written to deploy.log on the target.
-if (args.includes('--skip-backup')) {
-  console.warn('WARNING: --skip-backup: deploying WITHOUT a pre-migration backup');
-  run(
-    `${head}printf '%s backup skipped (--skip-backup) %s\\n' "$(date -u +%FT%TZ)" ${q(version ?? 'pinned')} >> deploy.log`,
-  );
-} else {
-  const backup =
-    run(`${head}if [ ! -f release.good.env ]; then echo "first deploy: no data to back up yet"; exit 0; fi
-if [ -z "$(docker compose ps -q --status running backup)" ]; then
-  echo "no running backup sidecar: set COMPOSE_FILE=compose.yaml:compose.backup.yaml (docs/deploy.md section 6)" >&2
-  exit 1
+const backup = args.includes('--skip-backup')
+  ? `printf '%s backup skipped (--skip-backup) %s\\n' "$(date -u +%FT%TZ)" ${q(version ?? 'pinned')} >> deploy.log\n`
+  : `if [ -f release.good.env ]; then
+  if [ -z "$(docker compose ps -q --status running backup </dev/null)" ]; then
+    echo "no running backup sidecar: see docs/deploy.md section 6" >&2
+    exit 4
+  fi
+  docker compose exec -T backup /backup/bin/backup.sh diff </dev/null || exit 4
+else
+  echo "first deploy: no data to back up yet"
 fi
-docker compose exec -T backup /backup/bin/backup.sh diff`);
-  if (!backup) {
-    die(
-      'pre-migration backup failed; nothing was changed on the target.\n' +
-        `Fix it, or deploy without a backup (logged): pnpm run deploy -- ${envName} --version <tag> --skip-backup`,
-    );
-  }
-}
+`;
 
-// Phase 2: swap the files in place (same inode, so the mounted Caddyfile updates) and make the
-// last release that passed its health check the rollback target (never a failed one). Then the
-// migration runs as a one-off container BEFORE `up`: `up` recreates api/worker/web (removing the
-// old containers) before it waits for the migrate service, so a failing migration inside `up`
-// would take the running release down. If it fails, the release state goes back (exit 3).
+// Serialize staging, backup and activation on the same target, including direct deploys.
 const code = run(
-  `${head}rm -f release.pending
-[ ! -f release.good.env ] || cp release.good.env release.prev.env
+  `${staged}${backup}
+${snapshots}
+# Seed the first full snapshot on a legacy target only when its recorded good release is live.
+if [ ! -f release.good.tar ] && [ ! -f release.pending ] &&
+   [ -f release.good.env ] && cmp -s release.good.env release.env; then
+  save_config release.good.tar
+fi
+if [ -f release.good.tar ]; then
+  cp release.good.tar release.prev.tar.next && mv release.prev.tar.next release.prev.tar
+  tar -xOf release.prev.tar release.env > release.prev.env.next && mv release.prev.env.next release.prev.env
+fi
+printf '%s\\n' ${q(pending ?? 'unverified')} > release.pending
 for f in ${Object.keys(FILES).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
-# same directory inode (bind-mounted into caddy), new contents
 rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" sites/; done; rmdir sites.next
 umask 077
 cat secrets.env.next > secrets.env; rm secrets.env.next .env.next
 cat secrets.env release.env > .env; chmod 600 secrets.env .env
-if ! docker compose run --rm -T migrate; then
-  [ ! -f release.good.env ] || { cp release.good.env release.env; cat secrets.env release.env > .env; }
+if ! docker compose run --rm -T migrate </dev/null; then
+  if [ -f release.good.tar ]; then
+    restore_config release.good.tar
+    rm -f release.pending
+  fi
   ${log(`migration failed ${version ?? 'pinned'}`).trim()}
   exit 3
 fi
-${up}${pending ? `printf '%s\\n' ${q(pending)} > release.pending` : promote}
+${up}${pending ? ':' : `${promote}\nrm release.pending`}
 ${log(`deploy ${version ?? 'pinned'}`)}`,
   { status: true },
 );
+if (code === 2 || code === 4)
+  die(
+    code === 2
+      ? 'staging failed; the running release is unchanged'
+      : 'pre-migration backup failed; the running release is unchanged',
+  );
 if (code === 3) {
   die(
     'migration failed: nothing was restarted and the previous release stays current. The database\n' +

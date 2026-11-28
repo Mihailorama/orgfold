@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy inputs together', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'orgfold-deploy-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = join(root, 'target');
+  mkdirSync(target);
+  const input = join(root, 'input.env');
+  const executable = (name, body) =>
+    writeFileSync(join(root, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o700 });
+  executable('sops', 'for arg do input=$arg; done; cat "$input"');
+  executable(
+    'docker',
+    'if [ "$1 $2" = "compose run" ]; then test "$DEPLOY_TEST_MIGRATE" != fail; fi',
+  );
+  executable('curl', 'echo "$*" >> "$DEPLOY_TEST_CURL"');
+  const deploy = (domain, id, args, migrate = 'pass', holdLock = false) => {
+    const image = `sha256:${id.repeat(64)}`;
+    writeFileSync(
+      input,
+      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=${domain === 'new.example.test' ? 'crm' : ''}\n`,
+    );
+    const nodeArgs = ['scripts/deploy.mjs', 'fixture', ...args];
+    const command = holdLock
+      ? ['flock', [join(target, '.deploy.lock'), process.execPath, ...nodeArgs]]
+      : [process.execPath, nodeArgs];
+    return spawnSync(command[0], command[1], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${root}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: input,
+        DEPLOY_TEST_MIGRATE: migrate,
+        DEPLOY_TEST_CURL: join(root, 'curl.log'),
+        IMAGE_API: image,
+        IMAGE_WORKER: image,
+        IMAGE_WEB: image,
+      },
+    });
+  };
+  const run = (...args) => {
+    const result = deploy(...args);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const read = (name) => readFileSync(join(target, name), 'utf8');
+  run('old.example.test', 'a', ['--version', 'v1', '--skip-backup']);
+  assert.equal(statSync(join(target, 'release.good.tar')).mode & 0o077, 0);
+  const contested = deploy(
+    'new.example.test',
+    'b',
+    ['--version', 'v2', '--skip-backup'],
+    'pass',
+    true,
+  );
+  assert.equal(contested.status, 1);
+  assert.match(contested.stderr, /another operation is changing this installation/);
+  assert.match(read('release.env'), /RELEASE_VERSION=v1/);
+  const id = 'b8013176-c78b-4094-aa56-c30ac3d274ee';
+  run('new.example.test', 'b', ['--version', 'v2', '--skip-backup', '--pending', id]);
+  assert.match(read('release.good.env'), /RELEASE_VERSION=v1/);
+  assert.match(read('.env'), /COMPOSE_PROFILES=crm/);
+  assert.ok(read('sites/crm.caddy'));
+  assert.equal(
+    deploy('new.example.test', 'b', ['--accept', '99ad32e6-6754-4224-bce8-be21cefb3688']).status,
+    1,
+  );
+  run('new.example.test', 'b', ['--rollback']);
+  assert.match(read('.env'), /APP_DOMAIN=old.example.test/);
+  assert.match(read('.env'), new RegExp(`IMAGE_API=sha256:${'a'.repeat(64)}`));
+  assert.doesNotMatch(read('.env'), /COMPOSE_PROFILES=crm/);
+  assert.throws(() => read('sites/crm.caddy'), { code: 'ENOENT' });
+  assert.match(
+    readFileSync(join(root, 'curl.log'), 'utf8').trim().split('\n').at(-1),
+    /old\.example\.test/,
+  );
+
+  const failure = deploy('new.example.test', 'b', ['--version', 'v3', '--skip-backup'], 'fail');
+  assert.equal(failure.status, 1);
+  assert.match(failure.stderr, /migration failed/);
+  assert.match(read('.env'), /APP_DOMAIN=old.example.test/);
+  assert.match(read('release.env'), /RELEASE_VERSION=v1/);
+});
