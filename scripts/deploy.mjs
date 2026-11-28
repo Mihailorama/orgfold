@@ -616,9 +616,10 @@ const runtime = Object.assign(
   env.STAFF_AGENT_SEATS ? { STAFF_RUNTIME_OWNERS_VERSION: '1' } : {},
   Object.fromEntries(staffKeys.map(([hash, owner]) => [`STAFF_RUNTIME_KEY_${hash}`, owner])),
 );
+const replacedMailKeys = new Set([...solidtimeMailKeys, ...Object.keys(companyMail)]);
 const withoutOldMail = revisionSecrets
   .split('\n')
-  .filter((line) => !solidtimeMailKeys.includes(line.split('=', 1)[0]))
+  .filter((line) => !replacedMailKeys.has(line.split('=', 1)[0]))
   .join('\n');
 const baseSecrets = staff
   ? withoutOldMail.replace(/^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.*\n?/gm, '')

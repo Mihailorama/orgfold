@@ -5,14 +5,28 @@ export const solidtimeMailKeys = [
   'SOLIDTIME_MAIL_FROM_NAME',
 ];
 
+// The encrypted dotenv may use a quoted value. Normalize without expanding variables.
+function mailSetting(raw) {
+  const value = raw.trim();
+  const double = /^"((?:[^"\\]|\\.)*)"(?:[ \t]+#.*)?$/.exec(value);
+  if (double) {
+    const escapes = { n: '\n', r: '\r', t: '\t' };
+    return double[1].replace(/\\([\\"$nrt])/g, (_escape, char) => escapes[char] ?? char);
+  }
+  const single = /^'((?:\\'|[^'])*)'(?:[ \t]+#.*)?$/.exec(value);
+  return single ? single[1].replaceAll("\\'", "'") : value;
+}
+
 // ORGFOLD-98: adapt the company SMTP profile to the on-box Solidtime mailer.
 export function solidtimeMail(env) {
   if (!env.COMPOSE_PROFILES?.split(',').includes('solidtime') || !env.SMTP_URL || !env.MAIL_FROM) {
     return {};
   }
-  const url = URL.parse(env.SMTP_URL);
+  const smtp = mailSetting(env.SMTP_URL);
+  const url = URL.parse(smtp);
   if (
     !url?.hostname ||
+    /[\r\n\0]/.test(smtp) ||
     !['smtp:', 'smtps:'].includes(url.protocol) ||
     !['', '/'].includes(url.pathname)
   ) {
@@ -24,7 +38,7 @@ export function solidtimeMail(env) {
   if (plain && (url.username || url.password)) {
     throw new Error('SMTP_URL');
   }
-  const sender = env.MAIL_FROM.trim();
+  const sender = mailSetting(env.MAIL_FROM);
   const mailbox = /^([^<>]*)<([^<>]+)>$/.exec(sender);
   const address = (mailbox?.[2] ?? sender).trim();
   const name = mailbox?.[1].trim().replace(/^"(.*)"$/, '$1') || env.APP_NAME || 'Workspace';
@@ -38,6 +52,8 @@ export function solidtimeMail(env) {
   url.hash = '';
   url.search = plain ? 'auto_tls=false' : implicit ? 'scheme=smtps' : 'require_tls=true';
   return {
+    SMTP_URL: smtp,
+    MAIL_FROM: sender,
     SOLIDTIME_MAILER: 'smtp',
     SOLIDTIME_MAIL_URL: url.href.replaceAll('$', '%24'),
     SOLIDTIME_MAIL_FROM_ADDRESS: address,

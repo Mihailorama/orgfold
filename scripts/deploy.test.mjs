@@ -431,9 +431,39 @@ esac`,
   );
   assert.match(interpolated, /^SOLIDTIME_MAIL_FROM_ADDRESS='help@example\.test$/m);
   assert.match(interpolated, /^SOLIDTIME_MAIL_FROM_NAME=Support \$TEAM$/m);
+  assert.match(interpolated, /^MAIL_FROM=Support \$TEAM <'help@example\.test>$/m);
+  staffConfig = staffConfig.replace(/^MAIL_FROM=.*$/m, `MAIL_FROM="'help@example.test"`);
+  run('old.example.test', 'e', ['--version', 'v4', '--skip-backup']);
+  const staged = execFileSync(
+    'docker',
+    [
+      'compose',
+      '--env-file',
+      join(target, '.env'),
+      '-f',
+      join(target, 'compose.yaml'),
+      '--profile',
+      'db',
+      '--profile',
+      'gate',
+      '--profile',
+      'solidtime',
+      'config',
+      '--format',
+      'json',
+    ],
+    { encoding: 'utf8' },
+  );
+  const services = JSON.parse(staged).services;
+  for (const name of ['api', 'worker']) {
+    assert.equal(services[name].environment.MAIL_FROM, "'help@example.test");
+  }
+  for (const name of ['solidtime', 'solidtime-queue', 'solidtime-scheduler']) {
+    assert.equal(services[name].environment.MAIL_FROM_ADDRESS, "'help@example.test");
+  }
   staffConfig =
     installedMail +
     'SOLIDTIME_MAILER=smtp\nSOLIDTIME_MAIL_URL=smtp://stale-copy@smtp.example.test\n';
-  run('old.example.test', 'c', ['--version', 'v4', '--skip-backup']);
+  run('old.example.test', 'c', ['--version', 'v5', '--skip-backup']);
   assert.doesNotMatch(read('secrets.env'), /^SOLIDTIME_MAIL/m);
 });
