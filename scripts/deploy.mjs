@@ -211,15 +211,18 @@ mv release.good.env.next release.good.env`;
 // can contain refreshed credentials, so an ordinary re-deploy leaves their files alone.
 const loginFiles = `save_login_baseline() (
   umask 077
-  if [ ! -f release.before-login.env ]; then
-    { if [ -f secrets.env ]; then cat secrets.env; fi; } > release.before-login.env.next
-    mv release.before-login.env.next release.before-login.env
+  if [ -f release.before-login.env ]; then
+    chmod 600 release.before-login.env
+  else
+    tmp=$(mktemp .login-baseline.XXXXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    { if [ -f secrets.env ]; then cat secrets.env; fi; } > "$tmp"
+    mv "$tmp" release.before-login.env
   fi
 )
 apply_logins() (
   set -eu
   old=$1
-  operation=$2
   value() { [ ! -f "$2" ] || sed -n "s/^$1=//p" "$2"; }
   image=$(value IMAGE_LLM_CLI secrets.env)
   [ -n "$image" ] || exit 0
@@ -257,7 +260,6 @@ apply_logins() (
     next=$(value "$key" secrets.env)
     receipt="$receipt_dir/$name"
     pending="$receipt.pending"
-    checkpoint="$receipt.console"
     expected=$(digest "$next")
     last=$(if [ -f "$receipt" ]; then cat "$receipt"; else printf '%s' "$empty"; fi)
     if [ ! -f "$pending" ] && [ "$last" = "$expected" ] &&
@@ -270,7 +272,7 @@ apply_logins() (
       :
     else
       # Keep the intent until the file and its receipt both agree.
-      if [ -n "$next" ] && [ "$last" = "$empty" ] && [ ! -d "$checkpoint" ] &&
+      if [ -n "$next" ] && [ "$last" = "$empty" ] && [ ! -f "$pending" ] &&
         { [ "$previous_location" != "$location" ] || [ -z "$previous" ]; }; then
         docker run --rm --user 0 --entrypoint sh -v "$location:/s:ro" -v "$PWD/$receipt_dir:/r" "$image" -c '
           set -eu
@@ -279,6 +281,7 @@ apply_logins() (
           cleanup() { rm -rf "$tmp"; }
           trap cleanup EXIT
           if [ -f "/s/$1" ]; then cp -p "/s/$1" "$tmp/login"; fi
+          rm -rf "/r/$1.console"
           mv "$tmp" "/r/$1.console"
         ' sh "$name" </dev/null
       fi
@@ -286,13 +289,13 @@ apply_logins() (
       if [ -z "$next" ]; then
         docker run --rm --user 0 --entrypoint sh -v "$location:/s" -v "$PWD/$receipt_dir:/r:ro" "$image" -c '
           set -eu
-          if [ "$2" = rollback ] && [ -f "/r/$1.console/login" ]; then
+          if [ -f "/r/$1.console/login" ]; then
             cp -p "/r/$1.console/login" "/s/.$1.next"
             mv "/s/.$1.next" "/s/$1"
           else
             rm -f "/s/$1"
           fi
-        ' sh "$name" "$operation" </dev/null
+        ' sh "$name" </dev/null
       else
         [ "$key" != LLM_CLI_CODEX_AUTH ] || printf '%s' "$next" | base64 -d >/dev/null
         {
@@ -311,9 +314,6 @@ apply_logins() (
     printf '%s\\n' "$expected" > "$receipt.next"
     mv "$receipt.next" "$receipt"
     rm -f "$pending"
-    if [ -z "$next" ] && [ -d "$checkpoint" ]; then
-      docker run --rm --user 0 --entrypoint sh -v "$PWD/$receipt_dir:/r" "$image" -c 'rm -rf "/r/$1.console"' sh "$name" </dev/null
-    fi
   done
 )
 `;
@@ -424,7 +424,7 @@ fi
 printf 'rollback\\n' > release.pending
 save_login_baseline
 restore_config release.prev.tar
-apply_logins release.before-login.env rollback
+apply_logins release.before-login.env
 rm -f release.before-login.env
 cat release.env
 ${up}${promote}
@@ -533,7 +533,7 @@ if ! docker compose run --rm -T migrate </dev/null; then
   trap - EXIT
   exit 3
 fi
-apply_logins release.before-login.env deploy
+apply_logins release.before-login.env
 rm -f release.before-login.env
 ${up}${pending ? `printf '%s\\n' ${q(pending)} > release.pending` : `${promote}\nrm release.pending`}
 rm -f release.before.tar release.before.pending

@@ -27,18 +27,15 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
         *:/r|*:/r:ro) recovery=$(printf '%s' "$arg" | sed 's|:/r.*$||');;
         claude-1.token|codex-1.auth.json) name="$arg";;
         *'mktemp -d /r/'*) snapshot=1;;
-        *'rm -rf "/r/'*) cleanup=1;;
         *'rm -f'*) remove=1;;
-        rollback) rollback=1;;
       esac
     done
     if [ "\${snapshot:-}" = 1 ]; then
+      rm -rf "$recovery/$name.console"
       mkdir "$recovery/$name.console"
       if [ -f "$location/$name" ]; then cp -p "$location/$name" "$recovery/$name.console/login"; fi
-    elif [ "\${cleanup:-}" = 1 ]; then
-      rm -rf "$recovery/$name.console"
     elif [ "\${remove:-}" = 1 ]; then
-      if [ "\${rollback:-}" = 1 ] && [ -f "$recovery/$name.console/login" ]; then
+      if [ -f "$recovery/$name.console/login" ]; then
         cp -p "$recovery/$name.console/login" "$location/$name"
       else
         rm -f "$location/$name"
@@ -207,6 +204,13 @@ esac`,
     'fail-login',
   );
   assert.match(abandoned.stderr, /deploy failed during activation/);
+  const cleared = deploy(
+    'console.example.test',
+    'c',
+    ['--version', 'v7', '--skip-backup'],
+    'fail-start',
+  );
+  assert.match(cleared.stderr, /deploy failed during activation/);
   run('console.example.test', 'a', ['--rollback']);
   assert.equal(read(login), 'owned-by-console');
 });
