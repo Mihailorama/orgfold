@@ -9,6 +9,8 @@ import {
   StaffDraftInput,
   StaffDraftReceipt,
   StaffProject,
+  StaffSourceQuery,
+  StaffSourceSearch,
   StaffTable,
   verifyStaffProjectKey,
 } from '../staff-sso.ts';
@@ -60,6 +62,18 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
     const mcp = new McpServer({ name: env.APP_NAME, version: '1.0.0' });
     const read = { readOnlyHint: true, openWorldHint: false };
     if (scopes.has('staff-project:read')) {
+      mcp.registerTool(
+        'find_company_sources',
+        {
+          description:
+            'Find shared company projects by all or part of their name and list the shared tables in them. Use the returned IDs to read a brief or table.',
+          inputSchema: StaffSourceQuery,
+          outputSchema: StaffSourceSearch,
+          annotations: read,
+        },
+        (input) =>
+          rest(req, 'find_company_sources', 'POST', '/api/staff-agents/sources/search', input),
+      );
       mcp.registerTool(
         'get_company_project',
         {

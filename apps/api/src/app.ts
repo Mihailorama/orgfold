@@ -44,6 +44,7 @@ import { webhookRoutes } from './routes/webhooks.ts';
 import { redactUrl } from './sentry.ts';
 import { ssoClientIds } from './sso.ts';
 import {
+  findStaffSources,
   proposeStaffProjectDraft,
   readStaffProject,
   readStaffTable,
@@ -53,6 +54,8 @@ import {
   StaffDraftInput,
   StaffDraftReceipt,
   StaffProject,
+  StaffSourceQuery,
+  StaffSourceSearch,
   StaffTable,
   StaffWorkspace,
   staffWorkspaceAssignments,
@@ -419,6 +422,39 @@ export async function buildApp() {
     async (req, reply) => {
       reply.header('cache-control', 'no-store');
       return staffWorkspaceAssignments(req.tenant.orgId);
+    },
+  );
+  app.post(
+    '/api/staff-agents/sources/search',
+    {
+      config: {
+        rateLimit: {
+          max: env.API_KEY_RATE_LIMIT_PER_MINUTE,
+          timeWindow: '1 minute',
+          keyGenerator: (req) => {
+            const token = bearerToken(req);
+            return token
+              ? `staff-sources:${createHash('sha256').update(token).digest('hex')}`
+              : req.ip;
+          },
+        },
+      },
+      schema: {
+        hide: true,
+        body: StaffSourceQuery,
+        response: {
+          200: StaffSourceSearch,
+          401: z.object({ error: z.string() }),
+          404: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send({ error: 'unauthorized' });
+      const sources = await findStaffSources(token, req.body.query);
+      return sources ? reply.send(sources) : reply.code(404).send({ error: 'not found' });
     },
   );
   app.get(

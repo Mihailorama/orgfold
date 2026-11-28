@@ -11,7 +11,7 @@ import {
   withOrg,
 } from '@app/db';
 import { APIError } from 'better-auth/api';
-import { and, eq, getTableColumns, inArray, isNull, or } from 'drizzle-orm';
+import { and, between, eq, getTableColumns, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { isStaffTable, MAX_STAFF_TABLE_BYTES } from '../../../config/staff-table.ts';
 import { db } from './db.ts';
@@ -33,6 +33,23 @@ export const StaffDraftInput = z.object({
 });
 export const StaffDraftReceipt = z.object({ id: z.uuid() });
 export const StaffTable = z.object({ id: z.uuid(), filename: z.string(), content: z.string() });
+export const StaffSourceQuery = z.object({
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine((query) => !query.includes('\0')),
+});
+export const StaffSourceSearch = z.object({
+  projects: z.array(
+    StaffProject.pick({ id: true, name: true }).extend({
+      tables: z.array(StaffTable.pick({ id: true, filename: true })),
+      moreTables: z.boolean(),
+    }),
+  ),
+  moreProjects: z.boolean(),
+});
 export const StaffWorkspace = z.object({
   name: z.string(),
   userId: z.string(),
@@ -192,6 +209,71 @@ export async function verifyStaffProjectKey(token: string) {
     mayDraft: grant.draftProjectIds.length > 0,
     mayReadTables: grant.tableIds.length > 0,
   };
+}
+
+// ORGFOLD-142: project and attachment names are visible only within the same grant as their reads.
+export async function findStaffSources(token: string, query: string) {
+  const grant = staffProjectGrant(token);
+  if (!grant) return null;
+  const limit = 10;
+  return withOrg(db, grant.orgId, async (tx) => {
+    if (!(await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId, true)))
+      return null;
+
+    const matched = await tx
+      .select({ id: projects.id, name: projects.name })
+      .from(projects)
+      .where(
+        and(
+          inArray(projects.id, grant.projectIds),
+          sql`strpos(lower(${projects.name}), lower(${query})) > 0`,
+        ),
+      )
+      .orderBy(projects.name, projects.id)
+      .limit(limit + 1);
+    const selected = matched.slice(0, limit);
+    const files =
+      selected.length && grant.tableIds.length
+        ? await tx
+            .select({
+              id: attachments.id,
+              projectId: attachments.projectId,
+              filename: attachments.filename,
+              type: attachments.contentType,
+            })
+            .from(attachments)
+            .where(
+              and(
+                inArray(
+                  attachments.projectId,
+                  selected.map(({ id }) => id),
+                ),
+                inArray(attachments.id, grant.tableIds),
+                between(attachments.size, 1, MAX_STAFF_TABLE_BYTES),
+              ),
+            )
+            .orderBy(attachments.filename, attachments.id)
+        : [];
+    await tx.insert(auditLog).values({
+      orgId: grant.orgId,
+      actorId: grant.userId,
+      action: 'staff_agent.sources.search',
+      target: grant.orgId,
+    });
+    return {
+      moreProjects: matched.length > limit,
+      projects: selected.map((project) => {
+        const tables = files.filter(
+          (file) => file.projectId === project.id && isStaffTable(file.filename, file.type),
+        );
+        return {
+          ...project,
+          tables: tables.slice(0, limit).map(({ id, filename }) => ({ id, filename })),
+          moreTables: tables.length > limit,
+        };
+      }),
+    };
+  });
 }
 
 export async function readStaffProject(token: string, projectId: string) {

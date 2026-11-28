@@ -196,6 +196,8 @@ Keep the project in `projectIds`. Apply the encrypted deployment settings again.
 organization owner can see configured project and table grants under **Members → Staff workspace
 access**. Operators see the same inventory in Stack. `read_company_table` accepts the project and
 table IDs, reads the file from private S3-compatible storage and returns bounded text to Hermes.
+An employee can ask Hermes to find the project by name using `find_company_sources`; access
+to a project does not list any table unless the seat also has that table's grant.
 Every read checks current membership and records the table ID in the audit log. The table contents
 reach the seat's configured model when it uses the tool. Use the existing owner-reviewed draft
 to publish a result based on the project brief and the table.

@@ -97,7 +97,10 @@ Recipe in AGENTS.md, "Recipe: expose a tool over MCP".
 ### Staff workspaces
 
 With `mcp-server` enabled, a [staff workspace key](app-builders.md#staff-workspace-identity-and-access)
-also connects to `/mcp` using the bearer header. `get_company_project` takes a project `id`
+also connects to `/mcp` using the bearer header. `find_company_sources` searches shared project
+names by a case-insensitive substring and returns the IDs and names of granted sources.
+It returns up to ten projects and ten table entries per project. A `moreProjects` or `moreTables`
+flag indicates additional matches. `get_company_project` takes a project `id`
 and returns the brief if the workspace has a read grant. With a table grant, `read_company_table`
 takes the project `id` and `tableId` and returns the shared CSV or TSV as text.
 With an explicit draft grant,

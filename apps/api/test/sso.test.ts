@@ -353,7 +353,7 @@ describe('staff single sign-on', () => {
         id,
         orgId,
         projectId,
-        filename: isTsv ? 'review.tsv' : 'review.csv',
+        filename: id === binaryTableId ? 'binary.csv' : isTsv ? 'review.tsv' : 'review.csv',
         contentType: isTsv ? 'application/octet-stream' : 'text/csv',
         size: typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength,
       };
@@ -426,6 +426,7 @@ describe('staff single sign-on', () => {
         });
       const agent = await staffTools(projectTokens[index]!);
       expect((await agent.listTools()).tools.map(({ name }) => name)).toEqual([
+        'find_company_sources',
         'get_company_project',
         'read_company_table',
         ...(index === 0 ? ['propose_company_project_update'] : []),
@@ -434,6 +435,30 @@ describe('staff single sign-on', () => {
         agent.callTool({ name: 'get_company_project', arguments: { id } });
       const readTable = (id: string, tableId: string) =>
         agent.callTool({ name: 'read_company_table', arguments: { id, tableId } });
+      const findSources = (query: string) =>
+        agent.callTool({ name: 'find_company_sources', arguments: { query } });
+      expect((await findSources('PRODUCT BRIEF')).structuredContent).toEqual({
+        projects: [
+          {
+            id: sharedProjectId,
+            name: 'Shared product brief',
+            tables: [
+              ...(index === 0 ? [{ id: binaryTableId, filename: 'binary.csv' }] : []),
+              { id: sharedTableId, filename: 'review.csv' },
+              ...(index === 0 ? [{ id: firstTableId, filename: 'review.tsv' }] : []),
+            ],
+            moreTables: false,
+          },
+        ],
+        moreProjects: false,
+      });
+      expect((await findSources('unshared')).structuredContent?.projects).toEqual(
+        index === 0
+          ? [{ id: privateProjectId, name: 'Unshared draft', tables: [], moreTables: false }]
+          : [],
+      );
+      expect((await findSources('customer')).structuredContent?.projects).toEqual([]);
+      expect((await findSources('%')).structuredContent?.projects).toEqual([]);
       const downloadTable = (id: string, tableId: string, method: 'GET' | 'PATCH' = 'GET') =>
         app.inject({
           method,
@@ -562,6 +587,7 @@ describe('staff single sign-on', () => {
       expect((await downloadTable(sharedProjectId, sharedTableId)).statusCode).toBe(404);
       await expect(project(sharedProjectId)).rejects.toThrow('invalid API key');
       await expect(readTable(sharedProjectId, sharedTableId)).rejects.toThrow('invalid API key');
+      await expect(findSources('product')).rejects.toThrow('invalid API key');
       await agent.close();
       const denied = await refresh(refresh_token, staffGate);
       expect(denied.statusCode, denied.body).toBe(403);
