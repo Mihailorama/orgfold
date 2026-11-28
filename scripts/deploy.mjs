@@ -284,7 +284,8 @@ check_staff_api() (
   reply=$(docker compose exec -T api node --input-type=module -e ${q(staffApiProbe)} </dev/null 2>/dev/null || true)
   case "$reply" in
     401) exit 0;;
-    404) if ! grep -q '^STAFF_RUNTIME_NETWORKS=.' secrets.env; then exit 0; fi;;
+    404)
+      if ! grep -Eq '^(STAFF_RUNTIME_NETWORKS|SSO_STAFF_AGENT_GATE_REDIRECT_URIS)=.' secrets.env; then exit 0; fi;;
   esac
   echo "application release does not enforce current staff membership" >&2
   exit 1
@@ -578,6 +579,13 @@ const profiles = cfg('COMPOSE_PROFILES', '').split(',');
 let staff;
 let staffKeys;
 try {
+  if (
+    env.STAFF_AGENT_SEATS &&
+    env.SSO_STAFF_AGENT_GATE_REDIRECT_URIS &&
+    !env.SSO_STAFF_AGENT_GATE_SECRET
+  ) {
+    throw new Error('set SSO_STAFF_AGENT_GATE_SECRET for the configured staff callbacks');
+  }
   staff = staffDeployment(
     env,
     env.STAFF_AGENT_DOMAIN ? releaseFile('compose.prod.yaml').toString('utf8') : '',

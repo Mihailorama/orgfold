@@ -396,4 +396,8 @@ esac`,
   run('new.example.test', 'c', ['--version', 'v1', '--skip-backup']);
   assert.match(read('secrets.env'), /^STAFF_RUNTIME_OWNERS_VERSION=1$/m);
   assert.doesNotMatch(read('secrets.env'), /^STAFF_RUNTIME_KEY_/m);
+  staffConfig += 'SSO_STAFF_AGENT_GATE_REDIRECT_URIS=https://manual.example.test/oauth2/callback\n';
+  const missingSecret = deploy('new.example.test', 'd', ['--version', 'v2', '--skip-backup']);
+  assert.match(missingSecret.stderr, /set SSO_STAFF_AGENT_GATE_SECRET/);
+  assert.match(read('release.env'), /RELEASE_VERSION=v1/);
 });
