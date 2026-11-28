@@ -145,15 +145,18 @@ export function SignInPage() {
 
   async function verify(otp: string, account = email) {
     if (!account) return;
-    if (setup) clearOwnerSetup();
+    if (setup) {
+      clearOwnerSetup();
+      setSetup(undefined);
+    }
     setPending(true);
-    const { data, error } = await authClient.signIn.emailOtp({
-      email: account,
-      otp,
-      referralCode: ref,
-    });
-    setPending(false);
-    if (setup) setSetup(undefined);
+    const result = await authClient.signIn
+      .emailOtp({ email: account, otp, referralCode: ref })
+      .catch(() => null)
+      .finally(() => setPending(false));
+    if (!result)
+      return toast.error('Could not reach the server. Check the connection and try again.');
+    const { data, error } = result;
     if (error) {
       setCode('');
       if (setup)
@@ -209,7 +212,7 @@ export function SignInPage() {
             verify(code);
           }}
         >
-          <div className="space-y-2">
+          <div className="ph-no-capture ph-no-record space-y-2">
             <Label htmlFor="code">Code</Label>
             <InputOTP
               id="code"

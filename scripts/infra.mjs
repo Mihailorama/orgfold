@@ -628,7 +628,7 @@ function verify(a, env, { org, mail }) {
   for (const [id, cmd] of checks) {
     const r = at(cmd);
     const last = `${r.stdout}${r.stderr}`.trim().split('\n').at(-1)?.slice(0, 160) ?? '';
-    const state = r.status === 0 ? 'ok' : r.status === 3 ? 'skipped' : 'FAILED';
+    const state = r.status === 0 ? 'ok' : r.status === 3 && id !== 'smtp' ? 'skipped' : 'FAILED';
     if (state === 'FAILED') failed++;
     console.log(
       `  ${state.padEnd(7)} ${id.padEnd(10)} ${state === 'ok' && id !== 'health' ? '' : last}`,
@@ -938,7 +938,8 @@ async function main() {
       ? execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' }).trim()
       : undefined;
   const out = render(a, current, { rotate, secrets, previous: saved, source });
-  if (current.APP_DOMAIN && current.APP_DOMAIN !== out.env.APP_DOMAIN && !current.SMTP_URL)
+  const domainChanged = current.APP_DOMAIN && current.APP_DOMAIN !== out.env.APP_DOMAIN;
+  if (domainChanged && (!current.SMTP_URL || !out.env.SMTP_URL))
     die('connect and verify email on the current domain before changing the app address');
   const mailChanged = ['SMTP_URL', 'MAIL_FROM'].some((k) => current[k] !== out.env[k]);
   if (planId && mailChanged)
@@ -961,6 +962,13 @@ async function main() {
   if (out.missing.length)
     die(`missing secrets: ${out.missing.map((k) => `INFRA_${k}`).join(', ')}`);
   if (confirm && !(await confirm())) process.exit(1);
+  if (domainChanged) {
+    const smtp = ssh(current.DEPLOY_HOST, `cd ${q(current.DEPLOY_PATH)} && ${byId.smtp.verify}`, {
+      capture: true,
+    });
+    if (smtp.status !== 0)
+      die('mail verification on the current domain failed; fix it before changing the app address');
+  }
 
   const attempt = planId ? randomUUID() : undefined;
   if (attempt) {
@@ -1008,7 +1016,10 @@ async function main() {
     // The deployment and post-deploy commands returned success. The read-only verification
     // can fail without leaving a remote mutation running.
     safeToRelease = true;
-    verify(a, out.env, { org: opt('--org'), mail: mailChanged || argv.includes('--mail') });
+    verify(a, out.env, {
+      org: opt('--org'),
+      mail: mailChanged || only === 'smtp' || cmd === 'setup' || argv.includes('--mail'),
+    });
     safeToRelease = false;
     // ORGFOLD-98: keep approval and connection values for recovery until verification succeeds.
     if (attempt && runDeploy(['--accept', attempt]) !== 0)
