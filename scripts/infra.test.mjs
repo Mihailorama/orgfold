@@ -115,6 +115,31 @@ test('ORGFOLD-98: changing a connection invalidates approval with identical comp
   assert.match(checkPlan(plan, env.STACK_MODES, changed), /the stack changed/);
 });
 
+test('ORGFOLD-99: preserve manual Linear settings, and restore the prior tracker on disconnect', () => {
+  const a = answers();
+  const configured = {
+    TRACKER: 'linear',
+    LINEAR_TEAM_ID: 'b8013176-c78b-4094-aa56-c30ac3d274ee',
+    LINEAR_API_KEY: 'local-dev-linear-key',
+  };
+  for (const [key, value] of Object.entries(configured)) {
+    assert.equal(render(a, configured, { secrets }).env[key], value);
+  }
+  a.components.linear = { mode: 'connect', LINEAR_TEAM_ID: configured.LINEAR_TEAM_ID };
+  const enabled = render(
+    a,
+    { TRACKER: 'github' },
+    {
+      secrets: { ...secrets, LINEAR_API_KEY: configured.LINEAR_API_KEY },
+    },
+  ).env;
+  assert.equal(enabled.TRACKER, 'linear');
+  assert.equal(enabled.LINEAR_PREVIOUS_TRACKER, 'github');
+  const disabled = render(answers(), enabled, { secrets, previous: a }).env;
+  assert.equal(disabled.TRACKER, 'github');
+  assert.equal(disabled.LINEAR_API_KEY, undefined);
+});
+
 test('apply builds the committed product on the target and completes only after verification', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-apply-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

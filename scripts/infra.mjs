@@ -318,9 +318,17 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   }
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
-  if (modeOf(a, byId.linear) === 'connect') env.TRACKER = 'linear';
-  else if (env.TRACKER === 'linear' && previous?.components?.linear?.mode === 'connect')
-    delete env.TRACKER;
+  if (modeOf(a, byId.linear) === 'connect') {
+    env.LINEAR_PREVIOUS_TRACKER =
+      (current.TRACKER === 'linear' ? current.LINEAR_PREVIOUS_TRACKER : current.TRACKER) || 'plane';
+    env.TRACKER = 'linear';
+  } else if (current.TRACKER === 'linear') {
+    if (current.LINEAR_PREVIOUS_TRACKER || previous?.components?.linear?.mode === 'connect') {
+      env.TRACKER = current.LINEAR_PREVIOUS_TRACKER || 'plane';
+    } else {
+      for (const { key } of byId.linear.connect) if (key in current) env[key] = current[key];
+    }
+  }
   if (env.HERMES_LLM_API_KEY && env.HERMES_LLM_API_KEY === current.LLM_CLI_TOKEN) {
     delete env.HERMES_LLM_API_KEY;
   }

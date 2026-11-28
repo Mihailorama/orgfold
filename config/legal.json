@@ -251,6 +251,15 @@
       "data": "The request's text with personal data redacted, a link back to the conversation."
     },
     {
+      "id": "linear",
+      "component": "linear",
+      "name": "Linear (product tracker)",
+      "category": "service",
+      "modes": ["connect"],
+      "purpose": "Files support requests, feedback and alerts in the configured Linear team.",
+      "data": "Support summaries, feedback, product alerts and links back to support conversations."
+    },
+    {
       "id": "twenty",
       "component": "crm",
       "name": "Twenty (customer records)",

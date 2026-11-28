@@ -419,6 +419,7 @@
       "group": "product",
       "description": "File new support requests and product alerts in a Linear team",
       "modes": ["connect", "skip"],
+      "keys": ["LINEAR_PREVIOUS_TRACKER"],
       "connect": [
         {
           "key": "LINEAR_TEAM_ID",

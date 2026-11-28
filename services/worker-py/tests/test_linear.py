@@ -67,8 +67,16 @@ async def test_linear_tracker_is_team_scoped_and_keeps_comments_on_read() -> Non
                 ],
             )
         if "TrackerLabels" in query:
-            assert variables["filters"]["name"]["in"] == ["from-users"]
-            return page("issueLabels", [{"id": "label-1"}])
+            assert variables["filters"]["name"]["in"] == ["from-users", "support", "bug"]
+            parent = {"id": "group", "groupType": "singleSelect"}
+            return page(
+                "issueLabels",
+                [
+                    {"id": "group", "isGroup": True, "name": "support"},
+                    {"id": "label-2", "isGroup": False, "name": "bug", "parent": parent},
+                    {"id": "label-1", "isGroup": False, "name": "from-users", "parent": parent},
+                ],
+            )
         if "TrackerComments" in query:
             assert variables["filters"]["issue"]["team"] == {"id": {"eq": team}}
             if variables["after"] is None:
@@ -102,7 +110,7 @@ async def test_linear_tracker_is_team_scoped_and_keeps_comments_on_read() -> Non
             await tracker.comment("outside", "No")
         status = await tracker.read("APP-7")
         assert status is not None and status.texts == ["Original report", "First", "Second"]
-        await tracker.create("from-users", "New item", "Details")
+        await tracker.create("support-bug", "New item", "Details")
         await tracker.comment(found.ref, "Comment")
     assert writes == [
         {"teamId": team, "title": "New item", "description": "Details", "labelIds": ["label-1"]},

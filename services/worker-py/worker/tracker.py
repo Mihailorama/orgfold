@@ -423,9 +423,13 @@ class Linear:
         while True:
             data = await self._call(query, filters=filters, after=cursor)
             page = obj(data.get(connection))
-            nodes.extend(obj(node) for node in page["nodes"])
             info = obj(page.get("pageInfo"))
-            if not info.get("hasNextPage"):
+            items = page.get("nodes")
+            more = info.get("hasNextPage")
+            if not isinstance(items, list) or not isinstance(more, bool):
+                raise TrackerError("Linear API: invalid connection")
+            nodes.extend(obj(node) for node in cast(list[object], items))
+            if not more:
                 return nodes
             next_cursor = info.get("endCursor")
             if not isinstance(next_cursor, str) or not next_cursor or next_cursor in cursors:
@@ -475,13 +479,31 @@ class Linear:
             await self._pages(
                 "query TrackerLabels($filters: IssueLabelFilter, $after: String) {"
                 " issueLabels(first: 50, after: $after, filter: $filters) {"
-                " nodes { id } pageInfo { hasNextPage endCursor } } }",
+                " nodes { id name isGroup parent { id groupType } }"
+                " pageInfo { hasNextPage endCursor } } }",
                 "issueLabels",
-                {"name": {"in": names}, "or": [{"team": {"null": True}}, self._scope()]},
+                {
+                    "name": {"in": names},
+                    "isGroup": {"eq": False},
+                    "or": [{"team": {"null": True}}, self._scope()],
+                },
             )
             if names
             else []
         )
+        label_ids: list[str] = []
+        used_groups: set[str] = set()
+        assignable = [
+            label for label in labels if not label.get("isGroup") and label.get("name") in names
+        ]
+        for label in sorted(assignable, key=lambda label: names.index(label["name"])):
+            parent = obj(label.get("parent"))
+            group = str(parent["id"]) if parent and parent.get("groupType") != "multiSelect" else ""
+            if group in used_groups:
+                continue
+            if group:
+                used_groups.add(group)
+            label_ids.append(str(label["id"]))
         data = await self._call(
             "mutation TrackerCreate($input: IssueCreateInput!) {"
             " issueCreate(input: $input) { success issue { id url } } }",
@@ -489,7 +511,7 @@ class Linear:
                 "teamId": self.team,
                 "title": title,
                 "description": body,
-                "labelIds": [label["id"] for label in labels],
+                "labelIds": label_ids,
             },
         )
         payload = obj(data.get("issueCreate"))
@@ -589,6 +611,7 @@ async def connect(http: httpx2.AsyncClient) -> Tracker:
     elif s.TRACKER == "linear":
         if s.LINEAR_TEAM_ID and s.LINEAR_API_KEY:
             return Linear(s.LINEAR_TEAM_ID, s.LINEAR_API_KEY, http)
+        raise ValueError("TRACKER=linear requires LINEAR_TEAM_ID and LINEAR_API_KEY")
     else:
         raise ValueError("TRACKER must be plane, github, or linear")
     return DryRunTracker()
