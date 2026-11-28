@@ -1,6 +1,8 @@
 import { createHash, createHmac } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { db } from '../db.ts';
 import { env } from '../env.ts';
 import { putJson } from '../s3.ts';
 import { crmEventSeen, startCrmSync } from '../temporal.ts';
@@ -117,18 +119,16 @@ export const crmHookRoutes: FastifyPluginAsyncZod = async (app) => {
         return { action: 'ignored' as const };
       const hash = createHash('sha256').update(`${e.property!.id}:${e.chatId}`).digest('hex');
       const eventId = `tawk:${hash}`;
-      // Older workers removed the payload after sync, without leaving a receipt in S3.
-      if (await crmEventSeen(eventId)) return { action: 'duplicate' as const };
       const day = new Date(eventTime).toISOString().slice(0, 10);
       const supportKey = `${SUPPORT_PREFIX}${day}/${hash}.json`;
-      // The worker replaces the address with a marker. A redelivery cannot put the email back.
-      await putJson(supportKey, { email: email.data }, { once: true });
-      const started = await startCrmSync({
-        kind: 'tawk.chat',
-        eventId,
-        supportKey,
+      return db.transaction(async (tx) => {
+        // Old workers deleted the payload. Serialize duplicate staging across API replicas.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${eventId}, 0))`);
+        if (await crmEventSeen(eventId)) return { action: 'duplicate' as const };
+        await putJson(supportKey, { email: email.data }, { once: true });
+        const started = await startCrmSync({ kind: 'tawk.chat', eventId, supportKey });
+        return { action: started ? ('started' as const) : ('duplicate' as const) };
       });
-      return { action: started ? ('started' as const) : ('duplicate' as const) };
     },
   );
 };

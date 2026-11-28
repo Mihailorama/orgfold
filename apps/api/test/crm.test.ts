@@ -154,7 +154,8 @@ describe('tawk.to visitor chat -> CRM', () => {
       { ...event, time: '2020-01-01T00:00:00.000Z' },
     ])
       expect((await send(value)).json()).toEqual({ action: 'ignored' });
-    expect((await send(event)).json()).toEqual({ action: 'started' });
+    const deliveries = await Promise.all([send(event), send(event, 'concurrent-unsigned-id')]);
+    expect(deliveries.map((res) => res.json().action).sort()).toEqual(['duplicate', 'started']);
     const hash = createHash('sha256').update(`fixtureProperty:${event.chatId}`).digest('hex');
     const run = await started(`tawk:${hash}`);
     expect(run.type).toBe('CrmSyncWorkflow');
