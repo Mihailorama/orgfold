@@ -207,9 +207,13 @@ export function validateAnswers(a) {
   return errors;
 }
 
-function sameSolidtimeInstance(mode, url, current) {
+function sameSolidtimeInstance(mode, url, current, rendered) {
   if (mode !== modesOf(current.STACK_MODES).solidtime) return false;
-  if (mode === 'install') return true;
+  if (mode === 'install') {
+    return ['DEPLOY_HOST', 'DEPLOY_PATH', 'SOLIDTIME_URL'].every(
+      (key) => current[key] === rendered[key],
+    );
+  }
   const origin = URL.parse(url ?? '')?.origin;
   return Boolean(origin && origin === URL.parse(current.SOLIDTIME_URL ?? '')?.origin);
 }
@@ -237,10 +241,6 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     const mode = modeOf(a, c);
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
-    const settings =
-      c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current)
-        ? {}
-        : current;
     for (const f of fields(c, ca)) owned.add(f.key);
     if (mode === 'install' && c.install) {
       if (c.install.profile) profiles.push(c.install.profile);
@@ -254,6 +254,10 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
         }
       }
     }
+    const settings =
+      c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)
+        ? {}
+        : current;
     // Settings of the component set by hand (`keys`, e.g. VAULT_ADMIN_TOKEN) stay while it is on.
     if (mode !== 'skip') for (const k of c.keys ?? []) if (k in settings) env[k] = settings[k];
     if (mode !== 'connect') continue;

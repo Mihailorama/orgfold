@@ -92,6 +92,11 @@ restore check within a minute, then the schedule below. Watch it with
   `BACKUP_APP_BUCKETS` if attachments matter. Bookings: Cal.diy from the `booking` profile keeps
   them in its `caldiy` database on this Postgres server (covered, above); a connected Cal.diy only
   if its database is here too, Cal.com Cloud under its own backups (docs/crm.md).
+- **Solidtime files and keys** ([ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)):
+  pgBackRest covers the `solidtime` database on the shared server. Back up `solidtime_storage`
+  separately in encrypted storage. Restore that volume alongside the database before starting
+  Solidtime. It holds local files, the application key and the Passport signing keys. The
+  installer refuses to generate replacement keys when it finds an existing schema.
 - **Vaultwarden's `/data` volume** (`vault` profile): its JWT signing key (`rsa_key.pem`; a new
   one only logs every client out once) and the icon cache. Every vault item, organization and
   user is in its `vaultwarden` database on this Postgres server (covered, above); attachments and

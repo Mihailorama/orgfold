@@ -44,6 +44,9 @@ x-solidtime: &solidtime-service
     APP_DEBUG: "false"
     APP_URL: ${SOLIDTIME_URL:-}
     APP_FORCE_HTTPS: "true"
+    TRUSTED_HOSTS: solidtime
+    SCHEDULING_TASK_SELF_HOSTING_TELEMETRY: "false"
+    SCHEDULING_TASK_SELF_HOSTING_CHECK_FOR_UPDATE: "false"
     LOG_CHANNEL: stderr_daily
     LOG_LEVEL: warning
     DB_CONNECTION: pgsql

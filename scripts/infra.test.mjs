@@ -134,6 +134,13 @@ test('ORGFOLD-99: Solidtime credentials stay with the instance that issued them'
   assert.equal(moved.env.SOLIDTIME_API_TOKEN, 'new-token');
   assert.equal(moved.env.SOLIDTIME_REPORT_ORG_ID, undefined);
   assert.equal(render(installed, external, { secrets }).env.SOLIDTIME_API_TOKEN, undefined);
+
+  const movedInstall = answers();
+  movedInstall.components.solidtime = { mode: 'install' };
+  movedInstall.server.host = 'another.example.test';
+  const fresh = render(movedInstall, current, { secrets, previous: installed }).env;
+  assert.equal(fresh.SOLIDTIME_API_TOKEN, undefined);
+  assert.equal(fresh.SOLIDTIME_REPORT_ORG_ID, undefined);
 });
 
 test('ORGFOLD-142: Hermes uses a separate model credential that survives a repeated setup', () => {

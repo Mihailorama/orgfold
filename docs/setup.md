@@ -183,10 +183,20 @@ or connect to an existing Solidtime instance and GLPI portal.
   `time.<app-domain>` host from Stack. The perimeter uses Orgfold operator sign-in, and Solidtime
   keeps its own account and session. The upstream native OIDC extension is in its
   [On-Premise Business plan](https://github.com/solidtime-io/solidtime/releases/tag/v0.23.0).
-  Keep the `solidtime_storage` volume with your database backups. It contains the application
-  key, Passport signing keys and local files. The operator can create a personal-access client
-  once from the Solidtime container, then put their token and organization UUID in the encrypted
-  deployment environment. [Solidtime Docker guide](https://docs.solidtime.io/self-hosting/guides/docker)
+  Run these commands from the deployment directory on the server. The first prompts for a
+  password and marks the account verified without SMTP. Run the second once before issuing the
+  first API token.
+
+  ```sh
+  docker compose exec solidtime sh -ec 'export APP_KEY="$(cat storage/.orgfold-app-key)"; php artisan admin:user:create "$1" "$2" --ask-for-password --verify-email' user 'Your Name' you@example.com
+  docker compose exec solidtime sh -ec 'export APP_KEY="$(cat storage/.orgfold-app-key)"; php artisan passport:client --personal --name="Solidtime API" --no-interaction'
+  ```
+
+  Sign in to Solidtime, create a personal token from your profile, then put it in
+  `SOLIDTIME_API_TOKEN` and set the organization UUID in the encrypted environment as above.
+  Automatic Solidtime telemetry and update checks are disabled. Keep the `solidtime_storage`
+  volume with your database backups as described in [Backups](backups.md).
+  [Solidtime Docker guide](https://docs.solidtime.io/self-hosting/guides/docker)
 - **GLPI:** choose **Internal IT service desk (GLPI)** or run `pnpm run infra -- add glpi`.
   Enter the existing portal's HTTPS URL. Verification checks whether the portal responds.
   Staff open it from Stack and sign in with their GLPI accounts. [GLPI ticketing](https://www.glpi-project.org/en/ticketing-tool/)
