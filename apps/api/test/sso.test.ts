@@ -167,6 +167,12 @@ describe('staff single sign-on', () => {
     expect(jwks.json().keys[0].kty).toBe('RSA');
   });
 
+  it('identifies the live membership gate before a staff session is authorized', async () => {
+    const res = await app.inject({ url: '/internal/staff-agents/first/check' });
+    expect(res.statusCode).toBe(401);
+    expect(res.headers['x-orgfold-staff-access']).toBe('membership-v1');
+  });
+
   it('rejects opaque grants and refreshes after the operator disables two-factor', async () => {
     const login = await authorize(operator, { scope: 'openid email profile offline_access' });
     const active = await token(location(login).searchParams.get('code')!);

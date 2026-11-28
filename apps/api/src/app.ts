@@ -374,6 +374,7 @@ export async function buildApp() {
       schema: { hide: true, params: z.object({ seat: z.string().regex(STAFF_SEAT) }) },
     },
     async (req, reply) => {
+      reply.header('x-orgfold-staff-access', 'membership-v1');
       if (!ssoClientIds.has(STAFF_AGENT_CLIENT)) return reply.code(404).send();
       reply.header('cache-control', 'no-store');
       const token = bearerToken(req);

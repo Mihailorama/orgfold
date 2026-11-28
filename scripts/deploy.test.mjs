@@ -9,7 +9,7 @@ import { test } from 'node:test';
 test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy inputs together', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'orgfold-deploy-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const target = join(root, 'target');
+  let target = join(root, 'target');
   mkdirSync(target);
   let staffConfig = '';
   const input = join(root, 'input.env');
@@ -22,6 +22,7 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   'compose run') case "$*" in
     'compose run --no-deps --pull never --rm -T --entrypoint node api --input-type=module -e '*)
       shift 10
+      test -f compose.yaml
       input=$(mktemp)
       trap 'rm -f "$input"' EXIT
       cat > "$input"
@@ -31,7 +32,9 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   esac;;
   'compose stop') rm -f running-login;;
   'compose exec') case "$*" in
-    *'/internal/staff-agents/'*) printf '%s\n' '  HTTP/1.1 401 Unauthorized' >&2; exit 1;;
+    *'/internal/staff-agents/'*)
+      printf '%s\n' '  HTTP/1.1 401 Unauthorized' '  x-orgfold-staff-access: membership-v1' >&2
+      exit 1;;
   esac;;
   'compose up')
     test "$DEPLOY_TEST_MIGRATE" != fail-start
@@ -272,7 +275,7 @@ esac`,
   assert.doesNotMatch(read('compose.yaml'), /fixture-first-model-key/);
   assert.doesNotMatch(read('release.env'), /STAFF_/);
   // Simulate a verified release from before credential ownership was stored.
-  const legacy = read('secrets.env').replace(/^STAFF_RUNTIME_(?:KEY_.*|ACCESS=.*)\n/gm, '');
+  const legacy = read('secrets.env').replace(/^STAFF_RUNTIME_(?:KEY_.*|OWNERS_VERSION=.*)\n/gm, '');
   const oldSnapshot = mkdtempSync(join(root, 'old-staff-snapshot-'));
   const good = join(target, 'release.good.tar');
   execFileSync('tar', ['-xf', good, '-C', oldSnapshot]);
@@ -365,4 +368,21 @@ esac`,
     /rollback would restore different staff access/,
   );
   assert.match(read('release.env'), /RELEASE_VERSION=v13/);
+  legacyArchive(
+    join(target, 'release.prev.tar'),
+    read('secrets.env').replace(/^STAFF_RUNTIME_OWNERS_VERSION=.*\n/m, ''),
+  );
+  assert.match(
+    deploy('new.example.test', 'b', ['--rollback']).stderr,
+    /rollback cannot verify legacy staff access/,
+  );
+  assert.match(read('release.env'), /RELEASE_VERSION=v13/);
+
+  target = join(root, 'manual-first');
+  mkdirSync(target);
+  staffConfig =
+    'STAFF_AGENT_SEATS={"orgId":"org","seats":{"user":{"name":"first","membershipId":"member"}}}\n';
+  run('new.example.test', 'c', ['--version', 'v1', '--skip-backup']);
+  assert.match(read('secrets.env'), /^STAFF_RUNTIME_OWNERS_VERSION=1$/m);
+  assert.doesNotMatch(read('secrets.env'), /^STAFF_RUNTIME_KEY_/m);
 });

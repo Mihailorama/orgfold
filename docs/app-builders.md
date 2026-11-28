@@ -135,6 +135,7 @@ each credential fingerprint with its membership and purpose in the server's priv
 available for deliberate recovery. A new member gets a different volume even when you reuse a
 seat name. A rollback can remove staff access or preserve it. If it would restore different
 assignments, grants or keys, deploy the recovery release with the current staff settings.
+Use that recovery procedure for older releases that have no verified membership contract.
 
 ### Staff workspace identity and access
 

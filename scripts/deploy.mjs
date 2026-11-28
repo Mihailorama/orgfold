@@ -220,7 +220,7 @@ try {
   process.exitCode = 1;
 }`;
 const staffCredentialCheck = `staff_owners() (
-  if grep -q '^STAFF_RUNTIME_KEY_' "$1"; then
+  if grep -qx 'STAFF_RUNTIME_OWNERS_VERSION=1' "$1"; then
     sed -n 's/^STAFF_RUNTIME_KEY_//p' "$1"
   elif grep -q '^STAFF_AGENT_SEATS=.' "$1"; then
     sed -n -E '/^STAFF_AGENT_(DOMAIN|SEATS|MODEL_KEY_[A-Z0-9_]+)=/p' "$1" |
@@ -262,6 +262,10 @@ check_staff_rollback() (
   trap 'rm -rf "$tmp"' EXIT
   tar -xOf "$1" secrets.env > "$tmp/previous"
   if ! grep -q '^STAFF_AGENT_SEATS=.' "$tmp/previous"; then exit 0; fi
+  if ! grep -qx 'STAFF_RUNTIME_OWNERS_VERSION=1' "$tmp/previous"; then
+    echo "rollback cannot verify legacy staff access; deploy the recovery release with the current assignments" >&2
+    exit 1
+  fi
   effective() {
     sed -n -E '/^(STAFF_AGENT_[A-Z0-9_]+|STAFF_RUNTIME_(COOKIE_|DASHBOARD_)[A-Z0-9_]+|SSO_STAFF_AGENT_GATE_[A-Z0-9_]+|FLAGS_(ON|OFF)|POSTHOG_(HOST|KEY|SECRET_KEY)|BETTER_AUTH_(SECRET|URL)|APP_DOMAIN|HTTPS_PORT|CADDY_TLS)=/p' "$1" | LC_ALL=C sort
   }
@@ -269,6 +273,16 @@ check_staff_rollback() (
   effective secrets.env > "$tmp/current-staff"
   cmp -s "$tmp/previous-staff" "$tmp/current-staff" ||
     { echo "rollback would restore different staff access; deploy the recovery release with the current assignments" >&2; exit 1; }
+)
+check_staff_api() (
+  if ! grep -q '^STAFF_AGENT_SEATS=.' secrets.env; then exit 0; fi
+  reply=$(docker compose exec -T caddy wget -S -T 5 -O /dev/null 'http://api:3000/internal/staff-agents/installer/check' </dev/null 2>&1 || true)
+  printf '%s\\n' "$reply" | grep -qiE '^[[:space:]]*x-orgfold-staff-access: membership-v1[[:space:]]*$' ||
+    { echo "application release does not enforce current staff membership" >&2; exit 1; }
+  if grep -q '^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.' secrets.env; then
+    printf '%s\\n' "$reply" | grep -Eq 'HTTP/[0-9.]+ 401 ' ||
+      { echo "application release does not deny anonymous staff access" >&2; exit 1; }
+  fi
 )
 `;
 // Check the activated address, including after restoring an older domain or TLS configuration.
@@ -294,15 +308,13 @@ until curl -fs -o /dev/null --max-time 5 --resolve "$domain:$port:$ip" "$@" "$ur
   fi
   i=$((i + 1)); [ "$i" -lt 45 ] || { echo "health check failed: $url" >&2; exit 1; }; sleep 2
 done
+check_staff_api
 for net in $(configured STAFF_RUNTIME_NETWORKS); do
   i=0
   until docker compose exec -T caddy wget -q -O /dev/null -T 3 "http://$net-gate:4180/ping" </dev/null; do
     i=$((i + 1)); [ "$i" -lt 30 ] || { echo "staff gate health check failed: $net" >&2; exit 1; }
     sleep 2
   done
-  reply=$(docker compose exec -T caddy wget -S -T 5 -O /dev/null "http://api:3000/internal/staff-agents/\${net#staff-}/check" </dev/null 2>&1 || true)
-  printf '%s\\n' "$reply" | grep -Eq 'HTTP/[0-9.]+ 401 ' ||
-    { echo "application release does not enforce staff access: $net" >&2; exit 1; }
 done
 echo "healthy: $url"
 docker compose ps --format 'table {{.Service}}\\t{{.Image}}\\t{{.Status}}' </dev/null
@@ -522,6 +534,7 @@ if (mode === 'accept') {
   echo "deployment changed before verification completed" >&2; exit 1;
 }
 bind_staff_credentials secrets.env
+check_staff_api
 ${promote}
 rm release.pending
 `)
@@ -573,6 +586,7 @@ try {
 const runtime = Object.assign(
   {},
   staff?.secrets,
+  env.STAFF_AGENT_SEATS ? { STAFF_RUNTIME_OWNERS_VERSION: '1' } : {},
   Object.fromEntries(staffKeys.map(([hash, owner]) => [`STAFF_RUNTIME_KEY_${hash}`, owner])),
 );
 const baseSecrets = staff
