@@ -503,9 +503,9 @@ class CrmActivities:
             ) from None
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise ApplicationError("The CRM snapshot is invalid", non_retryable=True) from None
-        if not isinstance(decoded, dict):
-            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
         doc = obj(decoded)
+        if not doc or ("delivered" in doc and doc["delivered"] is not True):
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
         stored_company = _solidtime_id(doc.get("companyId"))
         company_id = _solidtime_id(e.solidtimeCompanyId) if e.solidtimeCompanyId else stored_company
         if stored_company != company_id:
