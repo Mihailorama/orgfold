@@ -6,7 +6,7 @@ export const solidtimeMailKeys = [
 ];
 
 // The encrypted dotenv may use a quoted value. Normalize without expanding variables.
-function mailSetting(raw) {
+export function mailSetting(raw) {
   const value = raw.trim();
   const double = /^"((?:[^"\\]|\\.)*)"(?:[ \t]+#.*)?$/.exec(value);
   if (double) {
@@ -14,7 +14,7 @@ function mailSetting(raw) {
     return double[1].replace(/\\([\\"$nrt])/g, (_escape, char) => escapes[char] ?? char);
   }
   const single = /^'((?:\\'|[^'])*)'(?:[ \t]+#.*)?$/.exec(value);
-  return single ? single[1].replaceAll("\\'", "'") : value;
+  return single ? single[1].replaceAll("\\'", "'") : value.replace(/[ \t]+#.*$/, '').trimEnd();
 }
 
 // ORGFOLD-98: adapt the company SMTP profile to the on-box Solidtime mailer.

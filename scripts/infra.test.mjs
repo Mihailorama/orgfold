@@ -127,6 +127,15 @@ test('ORGFOLD-98: installed Solidtime reuses the company mail profile without we
     solidtimeMail(implicit.env).SOLIDTIME_MAIL_URL,
     'smtp://fixture:credential@smtp.example.test:465?scheme=smtps',
   );
+  const quotedSmtp = '"smtp://fixture:credential@smtp.example.test:587"';
+  const kept = render(
+    a,
+    { ...out.env, SMTP_URL: quotedSmtp },
+    { secrets: { ...input, SMTP_URL: undefined } },
+  );
+  assert.deepEqual(kept.invalid, []);
+  assert.equal(kept.env.SMTP_URL, quotedSmtp);
+  assert.equal(solidtimeMail(kept.env).SMTP_URL, 'smtp://fixture:credential@smtp.example.test:587');
   const development = render(a, out.env, {
     secrets: { ...input, SMTP_URL: 'smtp://mailpit:1025?tls=none' },
   });

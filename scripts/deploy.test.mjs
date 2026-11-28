@@ -461,9 +461,16 @@ esac`,
   for (const name of ['solidtime', 'solidtime-queue', 'solidtime-scheduler']) {
     assert.equal(services[name].environment.MAIL_FROM_ADDRESS, "'help@example.test");
   }
+  staffConfig = staffConfig.replace(
+    /^MAIL_FROM=.*$/m,
+    'MAIL_FROM=Help#Desk <help#desk@example.test> # verified sender',
+  );
+  run('old.example.test', 'f', ['--version', 'v5', '--skip-backup']);
+  assert.match(read('secrets.env'), /^MAIL_FROM="Help#Desk <help#desk@example\.test>"$/m);
+  assert.match(read('secrets.env'), /^SOLIDTIME_MAIL_FROM_ADDRESS="help#desk@example\.test"$/m);
   staffConfig =
     installedMail +
     'SOLIDTIME_MAILER=smtp\nSOLIDTIME_MAIL_URL=smtp://stale-copy@smtp.example.test\n';
-  run('old.example.test', 'c', ['--version', 'v5', '--skip-backup']);
+  run('old.example.test', 'c', ['--version', 'v6', '--skip-backup']);
   assert.doesNotMatch(read('secrets.env'), /^SOLIDTIME_MAIL/m);
 });

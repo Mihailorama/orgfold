@@ -29,7 +29,7 @@ import { companyLogoUrl } from '../config/company-logo.ts';
 // deploy/env/<env>.enc.env (DEPLOY_ENV_FILE), piped into sops on stdin. Nothing prints a value:
 // plans show key names. SSH: your ssh config and agent (DEPLOY_SSH_CONFIG: another config file).
 import { latestRelease } from './registry.mjs';
-import { solidtimeMail, solidtimeMailKeys } from './solidtime-mail.mjs';
+import { mailSetting, solidtimeMail, solidtimeMailKeys } from './solidtime-mail.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -284,7 +284,11 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
         v = parsed ? parsed.origin : '';
       }
       if (v === undefined) missing.push(f.key);
-      else if (f.validate && !new RegExp(f.validate).test(v)) invalid.push(f.key);
+      else if (
+        f.validate &&
+        !new RegExp(f.validate).test(f.key === 'SMTP_URL' ? mailSetting(v) : v)
+      )
+        invalid.push(f.key);
       else env[f.key] = v;
     }
   }
