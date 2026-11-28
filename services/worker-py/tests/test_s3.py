@@ -1,5 +1,6 @@
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from uuid import uuid4
 
 from worker.s3 import S3
 
@@ -29,7 +30,7 @@ async def test_s3_signs_and_sends_requests_under_the_endpoint_path() -> None:
             endpoint=f"http://127.0.0.1:{server.server_port}/storage/v1/s3",
             region="us-east-1",
             access_key="fixture",
-            secret_key="test-secret",  # noqa: S106
+            secret_key=uuid4().hex,
             bucket="attachments",
         )
         try:
@@ -46,3 +47,13 @@ async def test_s3_signs_and_sends_requests_under_the_endpoint_path() -> None:
     assert all(
         auth.startswith("AWS4-HMAC-SHA256 Credential=fixture/") for _, _, auth, _ in requests
     )
+
+
+async def test_s3_round_trips_a_multipart_object(s3: S3) -> None:
+    key = f"selfcheck/{uuid4()}"
+    body = bytes(9 * 1024 * 1024)
+    await s3.put(key, body, "application/octet-stream")
+    try:
+        assert await s3.get(key) == body
+    finally:
+        await s3.delete(key)

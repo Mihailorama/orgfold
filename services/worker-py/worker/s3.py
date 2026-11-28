@@ -1,6 +1,7 @@
 """S3 storage for AI content and privacy exports. Run synchronous SDK calls off the event loop."""
 
 import asyncio
+import io
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -47,11 +48,11 @@ class S3:
 
     async def put(self, key: str, body: bytes, content_type: str = "application/json") -> None:
         await asyncio.to_thread(
-            self._client.put_object,
-            Bucket=self.bucket,
-            Key=key,
-            Body=body,
-            ContentType=content_type,
+            self._client.upload_fileobj,
+            io.BytesIO(body),
+            self.bucket,
+            key,
+            ExtraArgs={"ContentType": content_type},
         )
 
     async def get(self, key: str) -> bytes:
