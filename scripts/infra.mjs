@@ -927,6 +927,8 @@ async function main() {
       ? execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' }).trim()
       : undefined;
   const out = render(a, current, { rotate, secrets, previous: saved, source });
+  if (current.APP_DOMAIN && current.APP_DOMAIN !== out.env.APP_DOMAIN && !current.SMTP_URL)
+    die('connect and verify email on the current domain before changing the app address');
   const mailChanged = ['SMTP_URL', 'MAIL_FROM'].some((k) => current[k] !== out.env[k]);
   if (planId && mailChanged)
     die('mail changed outside this plan: configure it through infra first');
@@ -1020,7 +1022,9 @@ async function main() {
       );
       if (result.status === 0)
         console.log(`\nFirst sign-in link (expires in 5 minutes):\n${result.stdout.trim()}`);
-      else console.log('Connect SMTP to sign in again after the initial operator has been set up.');
+      else if (result.status === 3)
+        console.log('The initial operator already exists. Connect SMTP to recover access.');
+      else die('could not issue the first sign-in link; check bootstrap-owner on the target');
     }
   }
   console.log(`\nDone: https://${a.domain}. Commit ${file} and ${envFile} (values are encrypted).`);

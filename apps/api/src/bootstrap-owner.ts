@@ -12,11 +12,15 @@ try {
     throw new Error('Configure one setup operator and defer SMTP first.');
   await assertAllowedEmail(email);
   const [owner] = await db.select({ id: user.id }).from(user).where(eq(user.email, email)).limit(1);
-  if (owner) throw new Error('The setup operator already exists. Connect SMTP to recover access.');
-  const otp = await issueSetupOtp(email);
-  const url = new URL('/sign-in', env.BETTER_AUTH_URL);
-  url.hash = new URLSearchParams({ setupEmail: email, setupToken: otp }).toString();
-  process.stdout.write(`${url}\n`);
+  if (owner) {
+    process.stderr.write('The setup operator already exists. Connect SMTP to recover access.\n');
+    process.exitCode = 3;
+  } else {
+    const otp = await issueSetupOtp(email);
+    const url = new URL('/sign-in', env.BETTER_AUTH_URL);
+    url.hash = new URLSearchParams({ setupEmail: email, setupToken: otp }).toString();
+    process.stdout.write(`${url}\n`);
+  }
 } catch (err) {
   process.stderr.write(
     `${err instanceof Error ? err.message : 'Could not create the setup link.'}\n`,

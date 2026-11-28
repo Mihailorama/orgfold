@@ -218,7 +218,8 @@ function SetupChecklist({ profile }: { profile: Stack['profile'] }) {
   const remaining = [
     new URL(profile.address).hostname.endsWith('.sslip.io') && {
       title: 'Use your own domain',
-      detail: 'Point your domain at this server and rerun pnpm run infra.',
+      detail:
+        'Verify email sign-in before changing domains. Existing passkeys only work on their original domain.',
     },
     !profile.mailFrom && {
       title: 'Connect email',

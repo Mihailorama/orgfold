@@ -1,5 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { schema } from '@app/db';
 import { oauthProvider } from '@better-auth/oauth-provider';
 import { passkey } from '@better-auth/passkey';
@@ -8,7 +7,7 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { admin, emailOTP, genericOAuth, jwt, organization, twoFactor } from 'better-auth/plugins';
-import { eq } from 'drizzle-orm';
+import { and, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import { apiKeys, operatorAccess, orgAccess } from './access.ts';
 import { entitlements } from './billing/entitlements.ts';
@@ -100,14 +99,22 @@ const checkMetadata = async ({ organization }: { organization: { metadata?: unkn
 // has a password, so enrolment and changes ask for a recent sign-in instead (mfa.ts).
 const totp = twoFactor({ issuer: env.APP_NAME, allowPasswordless: true });
 export const mailDeferred = (env.STACK_MODES ?? '').split(',').includes('smtp:skip');
-const setupOtp = new AsyncLocalStorage<string>();
+const setupId = (email: string) => `orgfold-owner-setup:${email}`;
+const hashSetup = (token: string) => createHash('sha256').update(token).digest('hex');
+const createNativeSigninOtp = (email: string): Promise<string> =>
+  auth.api.createVerificationOTP({ body: { email, type: 'sign-in' } });
 
-// ORGFOLD-130: the SSH-only installer invokes Better Auth's server-only OTP issuer.
-// Redemption uses the ordinary sign-in endpoint and its atomic consumption and TOTP hooks.
-export function issueSetupOtp(email: string) {
-  return setupOtp.run(email, () =>
-    auth.api.createVerificationOTP({ body: { email, type: 'sign-in' } }),
-  );
+// ORGFOLD-130: setup tokens use their own record so email resend never consumes or mails them.
+export async function issueSetupOtp(email: string) {
+  const id = setupId(email);
+  const token = randomBytes(32).toString('hex');
+  const value = hashSetup(token);
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+  await db
+    .insert(schema.verification)
+    .values({ id, identifier: id, value, expiresAt })
+    .onConflictDoUpdate({ target: schema.verification.id, set: { value, expiresAt } });
+  return token;
 }
 
 export const auth = betterAuth({
@@ -174,10 +181,6 @@ export const auth = betterAuth({
     // encrypted, expire after 5 minutes and allow 3 tries; the resend cooldown is in app.ts.
     emailOTP({
       otpLength: 6,
-      generateOTP: ({ email, type }) =>
-        type === 'sign-in' && setupOtp.getStore() === email
-          ? randomBytes(32).toString('hex')
-          : undefined,
       expiresIn: 5 * 60,
       allowedAttempts: 3,
       storeOTP: 'encrypted',
@@ -258,19 +261,35 @@ export const auth = betterAuth({
             }),
           },
           {
-            matcher: (c) =>
-              c.path === '/sign-in/email-otp' &&
-              typeof c.body?.otp === 'string' &&
-              /^[a-f0-9]{64}$/.test(c.body.otp),
+            matcher: (c) => c.path === '/sign-in/email-otp',
             handler: createAuthMiddleware(async (ctx) => {
+              const token = typeof ctx.body?.otp === 'string' ? ctx.body.otp : '';
+              const isSetup = /^[a-f0-9]{64}$/.test(token);
+              if (!mailDeferred && !isSetup) return;
               const email = typeof ctx.body?.email === 'string' ? ctx.body.email.toLowerCase() : '';
-              if (mailDeferred && email && email === env.OPERATOR_EMAILS[0]) {
+              if (mailDeferred && isSetup && email && email === env.OPERATOR_EMAILS[0]) {
                 const [owner] = await db
                   .select({ id: schema.user.id })
                   .from(schema.user)
                   .where(eq(schema.user.email, email))
                   .limit(1);
-                if (!owner) return;
+                if (!owner) {
+                  const [used] = await db
+                    .delete(schema.verification)
+                    .where(
+                      and(
+                        eq(schema.verification.id, setupId(email)),
+                        eq(schema.verification.value, hashSetup(token)),
+                        gt(schema.verification.expiresAt, new Date()),
+                      ),
+                    )
+                    .returning({ id: schema.verification.id });
+                  if (used) {
+                    // Complete the native OTP sign-in. Its cookie, account hooks and 2FA still apply.
+                    const otp = await createNativeSigninOtp(email);
+                    return { context: { body: { ...ctx.body, otp } } };
+                  }
+                }
               }
               throw new APIError('BAD_REQUEST', { message: 'This setup link is no longer valid.' });
             }),

@@ -14,7 +14,7 @@ import { privacyChoicesLabel, showPrivacyChoices, track } from '@/lib/analytics'
 import { authClient } from '@/lib/auth';
 import { useAuthConfig } from '@/lib/brand';
 import { legalUrl } from '@/lib/legal';
-import { ownerSetup } from '@/lib/owner-setup';
+import { clearOwnerSetup, readOwnerSetup } from '@/lib/owner-setup';
 
 /** Centered card used by the sign-in, two-factor and invitation pages. */
 export function AuthLayout(props: { title: string; description: string; children: ReactNode }) {
@@ -94,6 +94,7 @@ export function SignInPage() {
   const navigate = useNavigate();
   const { redirect } = useSearch({ from: '/sign-in' });
   const [email, setEmail] = useState<string | null>(null);
+  const [setup, setSetup] = useState(readOwnerSetup);
   const [code, setCode] = useState('');
   const [error, setError] = useState<string>();
   const [wait, setWait] = useState(0);
@@ -144,6 +145,7 @@ export function SignInPage() {
 
   async function verify(otp: string, account = email) {
     if (!account) return;
+    if (setup) clearOwnerSetup();
     setPending(true);
     const { data, error } = await authClient.signIn.emailOtp({
       email: account,
@@ -151,13 +153,14 @@ export function SignInPage() {
       referralCode: ref,
     });
     setPending(false);
+    if (setup) setSetup(undefined);
     if (error) {
       setCode('');
-      return setError(
-        ownerSetup
-          ? 'Request a fresh setup link in the installer and try again.'
-          : codeError(error),
-      );
+      if (setup)
+        return toast.error(
+          'Setup link expired or was already used. Try a passkey or request a fresh setup link.',
+        );
+      return setError(codeError(error));
     }
     // Account with 2FA: the code was right, the authenticator step is next (no session yet).
     if ('twoFactorRedirect' in data && data.twoFactorRedirect) {
@@ -170,7 +173,6 @@ export function SignInPage() {
     goTo(navigate, redirect ?? '/');
   }
 
-  const setup = ownerSetup;
   if (setup) {
     return (
       <AuthLayout title="Sign in to finish setup" description={setup.email}>
@@ -181,6 +183,16 @@ export function SignInPage() {
         )}
         <Button disabled={pending} onClick={() => verify(setup.otp, setup.email)}>
           Sign in
+        </Button>
+        <Button
+          disabled={pending}
+          variant="link"
+          onClick={() => {
+            clearOwnerSetup();
+            setSetup(undefined);
+          }}
+        >
+          Use another sign-in method
         </Button>
       </AuthLayout>
     );
