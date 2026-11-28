@@ -11,6 +11,7 @@ import { getJson, putJson, s3Reachable } from '../s3.ts';
 import {
   hasSolidtimeReport,
   installedSolidtimeReady,
+  SolidtimeId,
   SolidtimeReport,
   solidtimeCrmCompanies,
   solidtimeCrmNote,
@@ -314,7 +315,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       schema: {
         hide: true,
         body: z.object({
-          clientId: z.uuid(),
+          clientId: SolidtimeId,
           revision: z.hex().length(64),
           periodEnd: z.iso.date(),
         }),
@@ -352,8 +353,10 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         if (!locked)
           throw httpError(409, 'This report is already being queued. Try again in a moment.');
         const existing = await crmDeliveryStatus(eventId);
-        if (existing) {
-          const stored = SolidtimeDestination.safeParse(await getJson(env.S3_BUCKET, solidtimeKey));
+        const retained = await getJson(env.S3_BUCKET, solidtimeKey);
+        let snapshot: ReturnType<typeof solidtimeCrmNote>['note'] | undefined;
+        if (existing || retained !== null) {
+          const stored = SolidtimeDestination.safeParse(retained);
           if (
             !stored.success ||
             stored.data.clientId !== clientId ||
@@ -361,21 +364,23 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           ) {
             throw httpError(409, 'The approved report expired or its CRM destination changed.');
           }
-          if (existing !== 'failed') return reply.code(202).send({ status: existing });
+          if (existing === 'queued' || existing === 'delivered')
+            return reply.code(202).send({ status: existing });
         } else {
           const report = await loadSolidtimeReport();
           const client = report.clients.find((row) => row.id === clientId);
           if (!client || report.end.slice(0, 10) !== periodEnd)
             throw httpError(409, 'The time report changed. Reload it before publishing.');
-          const snapshot = solidtimeCrmNote(report, client, companyId);
-          if (snapshot.revision !== revision)
+          const preview = solidtimeCrmNote(report, client, companyId);
+          if (preview.revision !== revision)
             throw httpError(409, 'The time report changed. Reload it before publishing.');
-          await putJson(solidtimeKey, { clientId, ...snapshot.note });
+          snapshot = preview.note;
         }
         // Keep the session lock while committing the approval, then dispatch the external write.
         await drizzle({ client: connection, schema }).transaction((tx) =>
           auditPlatform(tx, req, 'solidtime.crm.approved', revision),
         );
+        if (snapshot) await putJson(solidtimeKey, { clientId, ...snapshot });
         const started = await startCrmSync({
           kind: 'solidtime.report',
           eventId,

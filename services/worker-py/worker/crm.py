@@ -484,7 +484,7 @@ class CrmActivities:
             doc = json.loads(await self.files.get(e.solidtimeKey))
         except NotFound:
             doc = None
-        company_id = e.solidtimeCompanyId.lower()
+        company_id = (e.solidtimeCompanyId or (doc or {}).get("companyId", "")).lower()
         if not doc or doc.get("delivered") is True:
             if await crm.has_company_note(e.eventId, company_id):
                 return "note"
@@ -495,6 +495,6 @@ class CrmActivities:
             raise ApplicationError("The mapped CRM company does not exist", non_retryable=True)
         await crm.note(e.eventId, doc["title"], doc["body"], None, company_id)
         # Keep only a marker so a concurrent request cannot recreate the snapshot after delivery.
-        marker = {"clientId": doc["clientId"], "companyId": company_id, "delivered": True}
+        marker = {"clientId": doc.get("clientId"), "companyId": company_id, "delivered": True}
         await self.files.put(e.solidtimeKey, json.dumps(marker).encode())
         return "note"

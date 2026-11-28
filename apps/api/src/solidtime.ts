@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 
-const named = z.object({ id: z.uuid(), name: z.string() });
-const group = z.object({ key: z.uuid().nullable(), seconds: z.int().nonnegative() });
+export const SolidtimeId = z.uuid().transform((id) => id.toLowerCase());
+const named = z.object({ id: SolidtimeId, name: z.string() });
+const group = z.object({ key: SolidtimeId.nullable(), seconds: z.int().nonnegative() });
 const aggregate = z.object({
   data: z.object({
     seconds: z.int().nonnegative(),

@@ -44,9 +44,8 @@ const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
 const { allowedOrigins, env } = await import('../src/env.ts');
 const { ensureBucket, getJson } = await import('../src/s3.ts');
-const { closeTemporal, crmDeliveryStatus, crmEventSeen, crmWorkflowId, temporal } = await import(
-  '../src/temporal.ts'
-);
+const temporalApi = await import('../src/temporal.ts');
+const { closeTemporal, crmDeliveryStatus, crmEventSeen, crmWorkflowId, temporal } = temporalApi;
 const { syncOperators } = await import('../src/operator-guard.ts');
 const { signUp: codeSignUp } = await import('./sign-in.ts');
 
@@ -273,7 +272,10 @@ describe('stack (docs/admin.md "Stack")', () => {
     vi.stubEnv('SOLIDTIME_API_TOKEN', 'fixture.api.token');
     vi.stubEnv('SOLIDTIME_REPORT_ORG_ID', randomUUID());
     vi.stubEnv('SOLIDTIME_CRM_ENABLED', 'true');
-    vi.stubEnv('SOLIDTIME_CRM_COMPANIES', JSON.stringify({ [clientId]: companyId }));
+    vi.stubEnv(
+      'SOLIDTIME_CRM_COMPANIES',
+      JSON.stringify({ [clientId.toUpperCase()]: companyId.toUpperCase() }),
+    );
     const originalFetch = globalThis.fetch;
     let seconds = 54;
     vi.stubGlobal('fetch', (url: URL | string | Request, init?: RequestInit) => {
@@ -285,7 +287,11 @@ describe('stack (docs/admin.md "Stack")', () => {
             data: {
               seconds: seconds + 36000,
               grouped_data: [
-                { key: clientId, seconds, grouped_data: [{ key: projectId, seconds }] },
+                {
+                  key: clientId.toUpperCase(),
+                  seconds,
+                  grouped_data: [{ key: projectId.toUpperCase(), seconds }],
+                },
                 { key: otherClient, seconds: 36000, grouped_data: null },
               ],
             },
@@ -304,7 +310,7 @@ describe('stack (docs/admin.md "Stack")', () => {
       const path = `${report}/crm`;
       const { clients, end } = (await get(op, report)).json();
       const { revision } = clients[0].crm;
-      const approval = { clientId, revision, periodEnd: end.slice(0, 10) };
+      const approval = { clientId: clientId.toUpperCase(), revision, periodEnd: end.slice(0, 10) };
       expect(clients[0].crm.companyId).toBe(companyId);
       expect(clients[0]).toMatchObject({ hours: 0.02, projects: [{ hours: 0.02 }] });
       expect(clients[1].crm).toBeUndefined();
@@ -334,7 +340,12 @@ describe('stack (docs/admin.md "Stack")', () => {
         tx
           .select()
           .from(auditLog)
-          .where(and(eq(auditLog.action, 'solidtime.crm.approved'), eq(auditLog.target, revision))),
+          .where(
+            and(
+              eq(auditLog.action, 'operator.solidtime.crm.approved'),
+              eq(auditLog.target, revision),
+            ),
+          ),
       );
       expect(approvals).toHaveLength(1);
       expect((await post(op, path, approval)).json()).toEqual({
@@ -355,6 +366,20 @@ describe('stack (docs/admin.md "Stack")', () => {
       );
       expect(note).toMatchObject({ companyId, body: expect.stringContaining('Launch: 0.02 h') });
       expect(JSON.stringify(note)).not.toContain('Hidden');
+
+      const next = (await get(op, report)).json().clients[0].crm.revision;
+      const dispatch = vi
+        .spyOn(temporalApi, 'startCrmSync')
+        .mockRejectedValueOnce(new Error('fixture dispatch failed'));
+      const recovered = { ...approval, revision: next };
+      try {
+        expect((await post(op, path, recovered)).statusCode).toBe(500);
+      } finally {
+        dispatch.mockRestore();
+      }
+      expect(await crmDeliveryStatus(`solidtime:${next}`)).toBeNull();
+      seconds = 21600;
+      expect((await post(op, path, recovered)).json()).toEqual({ status: 'queued' });
     } finally {
       env.STACK_MODES = prevModes;
       vi.unstubAllGlobals();
