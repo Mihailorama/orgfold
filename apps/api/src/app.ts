@@ -42,7 +42,12 @@ import { supportHookRoutes, supportRoutes } from './routes/support.ts';
 import { webhookRoutes } from './routes/webhooks.ts';
 import { redactUrl } from './sentry.ts';
 import { ssoClientIds } from './sso.ts';
-import { STAFF_AGENT_CLIENT, STAFF_SEAT, staffWorkspaceGroup } from './staff-sso.ts';
+import {
+  readStaffProject,
+  STAFF_AGENT_CLIENT,
+  STAFF_SEAT,
+  staffWorkspaceGroup,
+} from './staff-sso.ts';
 import { bearerToken } from './tenant.ts';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -385,6 +390,17 @@ export async function buildApp() {
             : 403,
         )
         .send();
+    },
+  );
+  app.get(
+    '/api/staff-agents/projects/:projectId',
+    { schema: { hide: true, params: z.object({ projectId: z.uuid() }) } },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send();
+      const project = await readStaffProject(token, req.params.projectId);
+      return project ? reply.send(project) : reply.code(404).send();
     },
   );
   await app.register(referralRoutes, { prefix: '/api/referrals' });

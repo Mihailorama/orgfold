@@ -117,8 +117,24 @@ host-only cookies and no published admin port. The proxy uses Orgfold's OIDC iss
 using `import staff_workspace <seat> <gate:4180> <agent:9119> <dashboard-token>`.
 Only Caddy should join all seat networks. Give each agent its own volume and model credential.
 
-The sign-in gate covers browser requests. Tool access to shared company data and revocation
-for background agent jobs are still tracked in [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
+For a first company-data tool, a seat can read the name and description of selected Orgfold
+projects. Generate a separate 32-byte key per seat with `openssl rand -hex 32`, put the original
+in that seat's runtime secret store, and add its SHA-256 digest as a key in `projectReads` inside
+`STAFF_AGENT_SEATS`. For each digest set `{"userId":"<staff-user-id>","projectIds":["<project-uuid>"]}`.
+Hash the exact 64-character hex key without a trailing newline. After applying the updated
+configuration, use the key as `Authorization: Bearer <key>` on
+`GET /api/staff-agents/projects/<project-uuid>` from the tool. Keep the key out of model input and
+tool output. Assign the same project ID to multiple seats to share that project brief.
+
+The product API checks the grant, staff membership and required two-factor on every call,
+including scheduled calls. It checks the target against the staff organization using RLS and
+records each successful read in `audit_log`. Remove a staff member to revoke the next access
+immediately, or remove the key digest and apply the deployment config to revoke only the tool.
+Set up the seat's model provider separately. The tool sends project data to the seat runtime,
+and a configured cloud model may receive that data.
+
+Seat provisioning, write approvals and collaboration across an external shared document or
+channel remain tracked in [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
 
 ## Not in the catalog yet
 

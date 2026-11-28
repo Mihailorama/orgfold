@@ -1,6 +1,6 @@
 // Staff single sign-on (docs/sso.md): the app as the tools' OpenID Connect provider. The whole
 // authorization code flow as a tool runs it, operator-only tokens, closed client management.
-import { createPublicKey, randomUUID, verify } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto';
 import type { LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -15,15 +15,36 @@ const staffGate = 'staff-agent-gate';
 const staffRedirect = 'http://workspace.localhost/oauth2/callback';
 const staffOrgId = randomUUID();
 const staffIds = [randomUUID(), randomUUID()] as const;
+const projectTokens = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
+const sharedProjectId = randomUUID();
+const privateProjectId = randomUUID();
+const otherOrgId = randomUUID();
+const outsideProjectId = randomUUID();
 process.env.SSO_STAFF_AGENT_GATE_SECRET = secret;
 process.env.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = staffRedirect;
 process.env.STAFF_AGENT_SEATS = JSON.stringify({
   orgId: staffOrgId,
   seats: { [staffIds[0]]: 'first', [staffIds[1]]: 'second' },
+  projectReads: Object.fromEntries(
+    projectTokens.map((value, index) => [
+      createHash('sha256').update(value).digest('hex'),
+      {
+        userId: staffIds[index],
+        projectIds: [sharedProjectId, outsideProjectId, ...(index === 0 ? [privateProjectId] : [])],
+      },
+    ]),
+  ),
 });
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
-const { user, member: orgMember, organization } = await import('@app/db');
+const {
+  auditLog,
+  user,
+  member: orgMember,
+  organization,
+  projects,
+  withOrg,
+} = await import('@app/db');
 const { eq } = await import('drizzle-orm');
 const { allowedOrigins, env } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
@@ -164,6 +185,23 @@ describe('staff single sign-on', () => {
       slug: `staff-${staffOrgId}`,
       createdAt: new Date(),
     });
+    await db.insert(organization).values({
+      id: otherOrgId,
+      name: 'Customer',
+      slug: `customer-${otherOrgId}`,
+      createdAt: new Date(),
+    });
+    await withOrg(db, staffOrgId, async (tx) => {
+      await tx.insert(projects).values([
+        { id: sharedProjectId, orgId: staffOrgId, name: 'Shared product brief' },
+        { id: privateProjectId, orgId: staffOrgId, name: 'Unshared draft' },
+      ]);
+    });
+    await withOrg(db, otherOrgId, async (tx) => {
+      await tx
+        .insert(projects)
+        .values({ id: outsideProjectId, orgId: otherOrgId, name: 'Customer data' });
+    });
     const start = (cookie: string) =>
       authorize(cookie, { client_id: staffGate, redirect_uri: staffRedirect });
     for (const [index, label] of ['first', 'second'].entries()) {
@@ -199,10 +237,36 @@ describe('staff single sign-on', () => {
         });
       expect((await check(label)).statusCode).toBe(204);
       expect((await check(label === 'first' ? 'second' : 'first')).statusCode).toBe(403);
+      const tool = (id: string, access = projectTokens[index], method: 'GET' | 'PATCH' = 'GET') =>
+        app.inject({
+          method,
+          url: `/api/staff-agents/projects/${id}`,
+          headers: { authorization: `Bearer ${access}` },
+        });
+      const shared = await tool(sharedProjectId);
+      expect(shared.statusCode, shared.body).toBe(200);
+      expect(shared.headers['cache-control']).toBe('no-store');
+      expect(shared.json()).toEqual({
+        id: sharedProjectId,
+        name: 'Shared product brief',
+        description: null,
+      });
+      expect((await tool(privateProjectId)).statusCode).toBe(index === 0 ? 200 : 404);
+      expect((await tool(outsideProjectId)).statusCode).toBe(404);
+      expect((await tool(sharedProjectId, access_token)).statusCode).toBe(404);
+      expect((await tool(sharedProjectId, projectTokens[index], 'PATCH')).statusCode).toBe(404);
       await db.delete(orgMember).where(eq(orgMember.id, id));
       expect([401, 403]).toContain((await userinfo()).statusCode);
       expect((await check(label)).statusCode).toBe(403);
+      expect((await tool(sharedProjectId)).statusCode).toBe(404);
     }
+    const reads = await withOrg(db, staffOrgId, (tx) =>
+      tx
+        .select({ actorId: auditLog.actorId })
+        .from(auditLog)
+        .where(eq(auditLog.target, sharedProjectId)),
+    );
+    expect(reads.map(({ actorId }) => actorId).sort()).toEqual([...staffIds].sort());
     const outsider = await token(
       location(await start(member)).searchParams.get('code')!,
       staffGate,
