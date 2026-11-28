@@ -99,6 +99,43 @@ test('ORGFOLD-99: Solidtime install requires the private Postgres and operator g
   }
 });
 
+test('ORGFOLD-99: Solidtime credentials stay with the instance that issued them', () => {
+  const installed = answers();
+  installed.components.solidtime = { mode: 'install' };
+  const current = {
+    ...render(installed, {}, { secrets }).env,
+    SOLIDTIME_REPORT_ORG_ID: 'old-org',
+    SOLIDTIME_API_TOKEN: 'old-token',
+  };
+  const connected = answers();
+  connected.components.solidtime = {
+    mode: 'connect',
+    SOLIDTIME_URL: 'https://time.example.test/',
+  };
+  const changed = render(connected, current, { secrets, previous: installed });
+  assert.deepEqual(changed.missing, ['SOLIDTIME_API_TOKEN']);
+  assert.equal(changed.env.SOLIDTIME_API_TOKEN, undefined);
+  assert.equal(changed.env.SOLIDTIME_REPORT_ORG_ID, undefined);
+
+  const external = {
+    ...current,
+    STACK_MODES: changed.env.STACK_MODES,
+    SOLIDTIME_URL: 'https://time.example.test',
+  };
+  const same = render(connected, external, { secrets });
+  assert.deepEqual(same.missing, []);
+  assert.equal(same.env.SOLIDTIME_API_TOKEN, 'old-token');
+  assert.equal(same.env.SOLIDTIME_REPORT_ORG_ID, 'old-org');
+
+  connected.components.solidtime.SOLIDTIME_URL = 'https://other.example.test';
+  const moved = render(connected, external, {
+    secrets: { ...secrets, SOLIDTIME_API_TOKEN: 'new-token' },
+  });
+  assert.equal(moved.env.SOLIDTIME_API_TOKEN, 'new-token');
+  assert.equal(moved.env.SOLIDTIME_REPORT_ORG_ID, undefined);
+  assert.equal(render(installed, external, { secrets }).env.SOLIDTIME_API_TOKEN, undefined);
+});
+
 test('ORGFOLD-142: Hermes uses a separate model credential that survives a repeated setup', () => {
   const a = answers();
   const { env } = render(a, {}, { secrets });
@@ -336,6 +373,7 @@ test('the catalog covers every prod profile and example.env key', () => {
     'reportportal',
     'openseo',
     'docmost',
+    'solidtime',
   ];
   const ok = checkComponents(catalog, profiles, ['DATABASE_URL']);
   assert.deepEqual(ok, []);

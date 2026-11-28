@@ -822,7 +822,8 @@ services:
         if [ ! -s storage/oauth-private.key ] && [ ! -s storage/oauth-public.key ]; then
           php artisan passport:keys --no-interaction
         fi
-        test -s storage/oauth-private.key && test -s storage/oauth-public.key
+        test -s storage/oauth-private.key
+        test -s storage/oauth-public.key
         php artisan migrate --force --no-interaction
     depends_on:
       solidtime-db: { condition: service_completed_successfully }

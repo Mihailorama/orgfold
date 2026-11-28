@@ -207,6 +207,13 @@ export function validateAnswers(a) {
   return errors;
 }
 
+function sameSolidtimeInstance(mode, url, current) {
+  if (mode !== modesOf(current.STACK_MODES).solidtime) return false;
+  if (mode === 'install') return true;
+  const origin = URL.parse(url ?? '')?.origin;
+  return Boolean(origin && origin === URL.parse(current.SOLIDTIME_URL ?? '')?.origin);
+}
+
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
 export function render(a, current = {}, { rotate = [], secrets = {}, previous, source } = {}) {
   const vars = {
@@ -230,6 +237,10 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     const mode = modeOf(a, c);
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
+    const settings =
+      c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current)
+        ? {}
+        : current;
     for (const f of fields(c, ca)) owned.add(f.key);
     if (mode === 'install' && c.install) {
       if (c.install.profile) profiles.push(c.install.profile);
@@ -244,12 +255,12 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
       }
     }
     // Settings of the component set by hand (`keys`, e.g. VAULT_ADMIN_TOKEN) stay while it is on.
-    if (mode !== 'skip') for (const k of c.keys ?? []) if (k in current) env[k] = current[k];
+    if (mode !== 'skip') for (const k of c.keys ?? []) if (k in settings) env[k] = settings[k];
     if (mode !== 'connect') continue;
     for (const f of fields(c, ca)) {
       if (f.answerOnly) continue;
       let v = f.secret
-        ? (secrets[f.key] ?? current[f.key])
+        ? (secrets[f.key] ?? settings[f.key])
         : (ca[f.key] ?? (f.default === undefined ? undefined : expand(f.default)));
       if (c.id === 's3' && f.key === 'S3_PUBLIC_ORIGIN') {
         // A managed S3 endpoint can include a path. CSP needs its origin, while the signer
@@ -726,7 +737,9 @@ async function ask(a, current, secrets, only, approvedPlan) {
           : await text(f.prompt, initial, f.validate);
       } else if (
         secrets[f.key] === undefined &&
-        (!current[f.key] || !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))
+        (!current[f.key] ||
+          (c.id === 'solidtime' && !sameSolidtimeInstance(ca.mode, ca.SOLIDTIME_URL, current)) ||
+          !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))
       ) {
         secrets[f.key] =
           (f.login && login(f.login)) ??
