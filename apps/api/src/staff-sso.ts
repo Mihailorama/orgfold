@@ -39,6 +39,11 @@ export const StaffDraftInput = z.object({
 });
 export const StaffDraftReceipt = z.object({ id: z.uuid() });
 export const StaffTable = z.object({ id: z.uuid(), filename: z.string(), content: z.string() });
+export const StaffTableFilename = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine((filename) => !filename.includes('\0'));
 export const StaffSourceQuery = z.object({
   query: z
     .string()
@@ -217,6 +222,18 @@ export async function verifyStaffProjectKey(token: string) {
   };
 }
 
+const eligibleStaffTable = () =>
+  and(
+    between(attachments.size, 1, MAX_STAFF_TABLE_BYTES),
+    or(
+      inArray(attachments.contentType, STAFF_TABLE_MIME_TYPES),
+      and(
+        inArray(attachments.contentType, STAFF_TABLE_GENERIC_MIME_TYPES),
+        sql`${attachments.filename} ~* ${STAFF_TABLE_EXTENSION}`,
+      ),
+    ),
+  );
+
 // ORGFOLD-142: project and attachment names are visible only within the same grant as their reads.
 export async function findStaffSources(token: string, query: string) {
   const grant = staffProjectGrant(token);
@@ -255,14 +272,7 @@ export async function findStaffSources(token: string, query: string) {
             selected.map(({ id }) => id),
           ),
           inArray(attachments.id, grant.tableIds),
-          between(attachments.size, 1, MAX_STAFF_TABLE_BYTES),
-          or(
-            inArray(attachments.contentType, STAFF_TABLE_MIME_TYPES),
-            and(
-              inArray(attachments.contentType, STAFF_TABLE_GENERIC_MIME_TYPES),
-              sql`${attachments.filename} ~* ${STAFF_TABLE_EXTENSION}`,
-            ),
-          ),
+          eligibleStaffTable(),
         ),
       )
       .as('eligible_staff_tables');
@@ -315,18 +325,37 @@ export async function readStaffProject(token: string, projectId: string) {
 }
 
 // ORGFOLD-142: share a specific table, without handing the agent a reusable S3 URL.
-export async function readStaffTable(token: string, projectId: string, tableId: string) {
+export async function readStaffTable(
+  token: string,
+  projectId: string,
+  selector: { tableId: string } | { filename: string },
+) {
   const grant = staffProjectGrant(token);
-  if (!grant?.projectIds.includes(projectId) || !grant.tableIds.includes(tableId)) return null;
+  if (!grant?.projectIds.includes(projectId) || !grant.tableIds.length) return null;
+  if ('tableId' in selector && !grant.tableIds.includes(selector.tableId)) return null;
   return withOrg(db, grant.orgId, async (tx) => {
     if (!(await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId, true)))
       return null;
-    const [table] = await tx
+    const tables = await tx
       .select(getTableColumns(attachments))
       .from(attachments)
       .innerJoin(projects, eq(attachments.projectId, projects.id))
-      .where(and(eq(attachments.id, tableId), eq(attachments.projectId, projectId)));
+      .where(
+        and(
+          eq(attachments.projectId, projectId),
+          eligibleStaffTable(),
+          'tableId' in selector
+            ? eq(attachments.id, selector.tableId)
+            : and(
+                inArray(attachments.id, grant.tableIds),
+                eq(attachments.filename, selector.filename),
+              ),
+        ),
+      )
+      .limit(2);
+    const [table] = tables;
     if (
+      tables.length !== 1 ||
       !table ||
       !isStaffTable(table.filename, table.contentType) ||
       table.size < 1 ||

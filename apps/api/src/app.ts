@@ -57,6 +57,7 @@ import {
   StaffSourceQuery,
   StaffSourceSearch,
   StaffTable,
+  StaffTableFilename,
   StaffWorkspace,
   staffWorkspaceAssignments,
   staffWorkspaceGroup,
@@ -482,7 +483,7 @@ export async function buildApp() {
     },
   );
   app.get(
-    '/api/staff-agents/projects/:projectId/tables/:tableId',
+    '/api/staff-agents/projects/:projectId/tables/:tableId?',
     {
       config: {
         rateLimit: {
@@ -498,9 +499,11 @@ export async function buildApp() {
       },
       schema: {
         hide: true,
-        params: z.object({ projectId: z.uuid(), tableId: z.uuid() }),
+        params: z.object({ projectId: z.uuid(), tableId: z.uuid().optional() }),
+        querystring: z.object({ filename: StaffTableFilename.optional() }),
         response: {
           200: StaffTable,
+          400: z.object({ error: z.string() }),
           401: z.object({ error: z.string() }),
           404: z.object({ error: z.string() }),
         },
@@ -511,7 +514,14 @@ export async function buildApp() {
       const token = bearerToken(req);
       if (!token) return reply.code(401).send({ error: 'unauthorized' });
       const { projectId, tableId } = req.params;
-      const table = await readStaffTable(token, projectId, tableId);
+      const { filename } = req.query;
+      const selector =
+        tableId && !filename ? { tableId } : filename && !tableId ? { filename } : null;
+      if (!selector)
+        return reply.code(400).send({ error: 'Provide exactly one of tableId or filename' });
+      const table = await readStaffTable(token, projectId, selector).catch(() => {
+        throw httpError(503, 'Could not read company table');
+      });
       return table ? reply.send(table) : reply.code(404).send({ error: 'not found' });
     },
   );

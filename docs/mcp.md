@@ -102,7 +102,8 @@ names by a case-insensitive substring and returns the IDs and names of granted s
 It returns up to ten projects and ten table entries per project. A `moreProjects` or `moreTables`
 flag indicates additional matches. `get_company_project` takes a project `id`
 and returns the brief if the workspace has a read grant. With a table grant, `read_company_table`
-takes the project `id` and `tableId` and returns the shared CSV or TSV as text.
+takes the project `id` and either the exact `filename` or `tableId`. It returns the shared CSV or
+TSV as text. Use `tableId` if several eligible tables shared with the workspace have the same name.
 With an explicit draft grant,
 `propose_company_project_update` takes a project `id`, a `description` and the `revision`
 returned by the project read. It returns a draft ID if the description still has that revision.

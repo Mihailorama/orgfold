@@ -519,6 +519,44 @@ describe('staff single sign-on', () => {
         filename: 'review.csv',
         content: tableCsv,
       });
+      const readByName = (id: string, filename: string) =>
+        agent.callTool({ name: 'read_company_table', arguments: { id, filename } });
+      expect((await readByName(sharedProjectId, 'review.csv')).structuredContent).toEqual({
+        id: sharedTableId,
+        filename: 'review.csv',
+        content: tableCsv,
+      });
+      expect(Boolean((await readByName(sharedProjectId, 'review.tsv')).isError)).toBe(index !== 0);
+      expect((await readByName(outsideProjectId, 'review.csv')).isError).toBe(true);
+      expect((await readByName(sharedProjectId, 'missing.csv')).isError).toBe(true);
+      const rename = (filename: string) =>
+        withOrg(db, staffOrgId, (tx) =>
+          tx.update(attachments).set({ filename }).where(eq(attachments.id, firstTableId)),
+        );
+      await rename('review.csv');
+      try {
+        const matched = await readByName(sharedProjectId, 'review.csv');
+        if (index === 0) {
+          expect(matched.isError).toBe(true);
+          expect((await readTable(sharedProjectId, sharedTableId)).structuredContent).toMatchObject(
+            {
+              id: sharedTableId,
+            },
+          );
+        } else {
+          expect(matched.structuredContent).toMatchObject({ id: sharedTableId });
+        }
+      } finally {
+        await rename('review.tsv');
+      }
+      expect(
+        (
+          await agent.callTool({
+            name: 'read_company_table',
+            arguments: { id: sharedProjectId, tableId: sharedTableId, filename: 'review.csv' },
+          })
+        ).isError,
+      ).toBe(true);
       const tsv = await downloadTable(sharedProjectId, firstTableId);
       expect(tsv.statusCode).toBe(index === 0 ? 200 : 404);
       if (index === 0) expect(tsv.json().content).toBe(tableCsv.replaceAll(',', '\t'));
@@ -636,6 +674,7 @@ describe('staff single sign-on', () => {
       expect((await downloadTable(sharedProjectId, sharedTableId)).statusCode).toBe(404);
       await expect(project(sharedProjectId)).rejects.toThrow('invalid API key');
       await expect(readTable(sharedProjectId, sharedTableId)).rejects.toThrow('invalid API key');
+      await expect(readByName(sharedProjectId, 'review.csv')).rejects.toThrow('invalid API key');
       await expect(findSources('product')).rejects.toThrow('invalid API key');
       await agent.close();
       const denied = await refresh(refresh_token, staffGate);
@@ -665,8 +704,10 @@ describe('staff single sign-on', () => {
         .from(auditLog)
         .where(eq(auditLog.target, sharedTableId)),
     );
-    expect(tableReads).toHaveLength(2);
-    expect(tableReads.map(({ actorId }) => actorId).sort()).toEqual([...staffIds].sort());
+    expect(tableReads).toHaveLength(6);
+    for (const actorId of staffIds) {
+      expect(tableReads.filter((row) => row.actorId === actorId)).toHaveLength(3);
+    }
     expect(tableReads.every(({ action }) => action === 'staff_agent.table.read')).toBe(true);
     const outsider = await token(
       location(await start(member)).searchParams.get('code')!,

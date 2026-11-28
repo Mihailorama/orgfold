@@ -12,6 +12,7 @@ import {
   StaffSourceQuery,
   StaffSourceSearch,
   StaffTable,
+  StaffTableFilename,
   verifyStaffProjectKey,
 } from '../staff-sso.ts';
 import { bearerToken, type Scope, verifiedKey } from '../tenant.ts';
@@ -89,18 +90,28 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       mcp.registerTool(
         'read_company_table',
         {
-          description: 'Read one shared company CSV or TSV table as UTF-8 text.',
-          inputSchema: Id.extend({ tableId: z.uuid() }),
+          description:
+            'Read one shared company CSV or TSV table as UTF-8 text. Pass the project ID and either the exact filename, such as "metrics.csv", or the table ID.',
+          inputSchema: Id.extend({
+            tableId: z.uuid().optional(),
+            filename: StaffTableFilename.optional(),
+          }).refine(({ tableId, filename }) => Boolean(tableId) !== Boolean(filename), {
+            message: 'Provide exactly one of tableId or filename',
+          }),
           outputSchema: StaffTable,
           annotations: read,
         },
-        ({ id, tableId }) =>
-          rest(
+        ({ id, tableId, filename }) => {
+          const selector = tableId
+            ? `/${tableId}`
+            : `?${new URLSearchParams({ filename: filename! })}`;
+          return rest(
             req,
             'read_company_table',
             'GET',
-            `/api/staff-agents/projects/${id}/tables/${tableId}`,
-          ),
+            `/api/staff-agents/projects/${id}/tables${selector}`,
+          );
+        },
       );
     }
     if (scopes.has('staff-project:propose')) {
