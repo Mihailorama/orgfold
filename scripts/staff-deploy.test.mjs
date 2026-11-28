@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { staffDeployment } from './staff-deploy.mjs';
+import { staffCredentialOwners, staffDeployment } from './staff-deploy.mjs';
 
 const compose = readFileSync(new URL('../compose.prod.yaml', import.meta.url), 'utf8');
 const staff = {
@@ -95,6 +95,27 @@ test('manual installations stay valid and invalid managed input fails before dep
       ),
     /SSO_STAFF_AGENT_GATE_REDIRECT_URIS/,
   );
+});
+
+test('manual legacy grants with unknown membership stay retired and parser errors keep input private', () => {
+  const key = 'a'.repeat(64);
+  const hash = (value) => createHash('sha256').update(value).digest('hex');
+  assert.deepEqual(
+    staffCredentialOwners(
+      {
+        STAFF_AGENT_SEATS: JSON.stringify({
+          orgId: 'org',
+          seats: { user: 'seat' },
+          projectReads: { [key]: { userId: 'user', projectIds: ['project'] } },
+        }),
+      },
+      hash,
+    ),
+    [[key, 'retired']],
+  );
+  assert.throws(() => staffCredentialOwners({ STAFF_AGENT_SEATS: 'pasted-fixture-secret' }, hash), {
+    message: 'invalid STAFF_AGENT_SEATS',
+  });
 });
 
 test('a project key goes only to its assigned runtime and needs a matching grant and feature flag', () => {

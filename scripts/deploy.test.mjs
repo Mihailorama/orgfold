@@ -19,11 +19,19 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   executable(
     'docker',
     `case "$1 $2" in
-  'compose run') test "$DEPLOY_TEST_MIGRATE" != fail;;
+  'compose run') case "$*" in
+    'compose run --no-deps --pull never --rm -T --entrypoint node api --input-type=module -e '*)
+      shift 10
+      input=$(mktemp)
+      trap 'rm -f "$input"' EXIT
+      cat > "$input"
+      if grep -q '^BETTER_AUTH_SECRET=' "$input"; then exit 9; fi
+      node "$@" < "$input";;
+    *) test "$DEPLOY_TEST_MIGRATE" != fail;;
+  esac;;
   'compose stop') rm -f running-login;;
   'compose exec') case "$*" in
     *'/internal/staff-agents/'*) printf '%s\n' '  HTTP/1.1 401 Unauthorized' >&2; exit 1;;
-    'compose exec -T api node --input-type=module -e '*) shift 4; exec "$@";;
   esac;;
   'compose up')
     test "$DEPLOY_TEST_MIGRATE" != fail-start
@@ -268,26 +276,38 @@ esac`,
   const oldSnapshot = mkdtempSync(join(root, 'old-staff-snapshot-'));
   const good = join(target, 'release.good.tar');
   execFileSync('tar', ['-xf', good, '-C', oldSnapshot]);
-  writeFileSync(join(oldSnapshot, 'secrets.env'), legacy);
-  execFileSync('tar', [
-    '-cf',
-    good,
-    '-C',
-    oldSnapshot,
-    'secrets.env',
-    'release.env',
-    'compose.yaml',
-    'Caddyfile',
-    'temporal-setup.sh',
-    'temporal-dynamicconfig.yaml',
-    'db-init.sh',
-    'sites',
-    'compose.backup.yaml',
-    'infra/backup',
-  ]);
-  writeFileSync(join(target, 'secrets.env'), legacy);
+  const legacyArchive = (archive, secrets) => {
+    writeFileSync(join(oldSnapshot, 'secrets.env'), secrets);
+    execFileSync('tar', [
+      '-cf',
+      archive,
+      '-C',
+      oldSnapshot,
+      'secrets.env',
+      'release.env',
+      'compose.yaml',
+      'Caddyfile',
+      'temporal-setup.sh',
+      'temporal-dynamicconfig.yaml',
+      'db-init.sh',
+      'sites',
+      'compose.backup.yaml',
+      'infra/backup',
+    ]);
+  };
+  legacyArchive(good, legacy);
+  legacyArchive(
+    join(target, 'release.before.tar'),
+    legacy.replace('fixture-first-model-key', 'fixture-before-model-key'),
+  );
   rmSync(join(target, 'staff-credential-bindings'));
-  writeFileSync(join(target, 'release.pending'), 'pending-legacy');
+  writeFileSync(join(target, 'secrets.env'), legacy.replaceAll('member"', 'pending-member"'));
+  writeFileSync(join(target, 'release.pending'), id);
+  const acceptedWrongOwner = deploy('old.example.test', 'a', ['--accept', id]);
+  assert.notEqual(acceptedWrongOwner.status, 0);
+  assert.match(acceptedWrongOwner.stderr, /staff credential was previously assigned/);
+  assert.equal(read('release.pending'), id);
+  writeFileSync(join(target, 'secrets.env'), legacy);
   run('old.example.test', 'a', ['--rollback']);
   assert.doesNotMatch(read('compose.yaml'), /staff-first-agent:/);
   assert.doesNotMatch(read('secrets.env'), /STAFF_RUNTIME_/);
@@ -310,7 +330,10 @@ esac`,
   assert.notEqual(reused.status, 0);
   assert.match(reused.stderr, /staff credential was previously assigned/);
   assert.doesNotMatch(read('compose.yaml'), /staff-first-agent:/);
-  staffConfig = staffConfig.replace('fixture-first-model-key', 'fixture-new-model-key');
+  staffConfig = staffConfig.replace('fixture-first-model-key', 'fixture-before-model-key');
+  const earlyRecoveryKey = deploy('old.example.test', 'e', ['--version', 'v9', '--skip-backup']);
+  assert.match(earlyRecoveryKey.stderr, /staff credential was previously assigned/);
+  staffConfig = staffConfig.replace('fixture-before-model-key', 'fixture-new-model-key');
   run('old.example.test', 'e', ['--version', 'v9', '--skip-backup']);
   staffConfig = staffConfig
     .replace('"membershipId":"replacement"', '"membershipId":"next"')
@@ -336,4 +359,10 @@ esac`,
     /rollback would restore different staff access/,
   );
   assert.match(read('release.env'), /RELEASE_VERSION=v12/);
+  run('new.example.test', 'c', ['--version', 'v13', '--skip-backup']);
+  assert.match(
+    deploy('new.example.test', 'b', ['--rollback']).stderr,
+    /rollback would restore different staff access/,
+  );
+  assert.match(read('release.env'), /RELEASE_VERSION=v13/);
 });

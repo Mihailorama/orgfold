@@ -17,16 +17,26 @@ const keyPattern = /^[A-Za-z0-9._~+/=-]+$/;
 export function staffCredentialOwners(env, hash) {
   const bindings = [];
   if (!env.STAFF_AGENT_SEATS) return bindings;
-  const staff = JSON.parse(env.STAFF_AGENT_SEATS);
+  let staff;
+  try {
+    staff = JSON.parse(env.STAFF_AGENT_SEATS);
+    if (!staff || typeof staff.orgId !== 'string') throw new Error();
+  } catch {
+    throw new Error('invalid STAFF_AGENT_SEATS');
+  }
   const owner = (user, membership) => hash(JSON.stringify([staff.orgId, user, membership]));
   for (const [key, grant] of Object.entries(staff.projectReads ?? {})) {
-    if (/^[a-f0-9]{64}$/.test(key) && grant.membershipId) {
-      bindings.push([key, `project:${owner(grant.userId, grant.membershipId)}`]);
-    }
+    if (!/^[a-f0-9]{64}$/.test(key)) continue;
+    const membershipId = grant?.membershipId;
+    const assignment =
+      typeof grant?.userId === 'string' && typeof membershipId === 'string' && membershipId
+        ? `project:${owner(grant.userId, membershipId)}`
+        : 'retired';
+    bindings.push([key, assignment]);
   }
   if (!env.STAFF_AGENT_DOMAIN) return bindings;
   for (const [user, seat] of Object.entries(staff.seats ?? {})) {
-    if (!seat.membershipId || typeof seat.name !== 'string') continue;
+    if (!seat?.membershipId || typeof seat.name !== 'string') continue;
     const suffix = seat.name.toUpperCase().replaceAll('-', '_');
     const key = env[`STAFF_AGENT_MODEL_KEY_${suffix}`];
     if (key) bindings.push([hash(key), `model:${owner(user, seat.membershipId)}`]);

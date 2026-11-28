@@ -219,27 +219,31 @@ try {
   console.error('cannot read previous staff credential ownership');
   process.exitCode = 1;
 }`;
-const staffCredentialCheck = `bind_staff_credentials() (
+const staffCredentialCheck = `staff_owners() (
+  if grep -q '^STAFF_RUNTIME_KEY_' "$1"; then
+    sed -n 's/^STAFF_RUNTIME_KEY_//p' "$1"
+  elif grep -q '^STAFF_AGENT_SEATS=.' "$1"; then
+    sed -n -E '/^STAFF_AGENT_(DOMAIN|SEATS|MODEL_KEY_[A-Z0-9_]+)=/p' "$1" |
+      docker compose run --no-deps --pull never --rm -T --entrypoint node api --input-type=module -e ${q(legacyStaffOwners)} ||
+      { echo "cannot verify previously installed staff credentials using the installed API image" >&2; exit 2; }
+  fi
+)
+bind_staff_credentials() (
   umask 077
   tmp=$(mktemp -d .staff-credentials.XXXXXXXX)
   trap 'rm -rf "$tmp"' EXIT
   : > "$tmp/owners"
   if [ -f staff-credential-bindings ]; then cat staff-credential-bindings >> "$tmp/owners"; fi
-  for snapshot in secrets.env release.good.tar release.prev.tar; do
+  for snapshot in secrets.env release.good.tar release.prev.tar release.before.tar release.return.tar; do
+    [ "$snapshot" != "$1" ] || continue
     [ -f "$snapshot" ] || continue
     case "$snapshot" in
       *.tar) tar -xOf "$snapshot" secrets.env > "$tmp/previous";;
       *) cp "$snapshot" "$tmp/previous";;
     esac
-    if grep -q '^STAFF_RUNTIME_KEY_' "$tmp/previous"; then
-      sed -n 's/^STAFF_RUNTIME_KEY_//p' "$tmp/previous" >> "$tmp/owners"
-    elif grep -q '^STAFF_AGENT_SEATS=.' "$tmp/previous"; then
-      docker compose exec -T api node --input-type=module -e ${q(legacyStaffOwners)} \
-        < "$tmp/previous" >> "$tmp/owners" ||
-        { echo "cannot verify previously installed staff credentials; recover the current API before changing staff settings" >&2; exit 2; }
-    fi
+    staff_owners "$tmp/previous" >> "$tmp/owners"
   done
-  sed -n 's/^STAFF_RUNTIME_KEY_//p' "$1" > "$tmp/incoming"
+  staff_owners "$1" > "$tmp/incoming"
   [ -s "$tmp/owners" ] || [ -s "$tmp/incoming" ] || exit 0
   awk -F= '
     FILENAME == ARGV[1] {
@@ -259,7 +263,7 @@ check_staff_rollback() (
   tar -xOf "$1" secrets.env > "$tmp/previous"
   if ! grep -q '^STAFF_AGENT_SEATS=.' "$tmp/previous"; then exit 0; fi
   effective() {
-    sed -n -E '/^(STAFF_AGENT_[A-Z0-9_]+|STAFF_RUNTIME_(COOKIE_|DASHBOARD_)[A-Z0-9_]+|SSO_STAFF_AGENT_GATE_[A-Z0-9_]+|FLAGS_(ON|OFF)|BETTER_AUTH_SECRET)=/p' "$1" | LC_ALL=C sort
+    sed -n -E '/^(STAFF_AGENT_[A-Z0-9_]+|STAFF_RUNTIME_(COOKIE_|DASHBOARD_)[A-Z0-9_]+|SSO_STAFF_AGENT_GATE_[A-Z0-9_]+|FLAGS_(ON|OFF)|POSTHOG_(HOST|KEY|SECRET_KEY)|BETTER_AUTH_(SECRET|URL)|APP_DOMAIN|HTTPS_PORT|CADDY_TLS)=/p' "$1" | LC_ALL=C sort
   }
   effective "$tmp/previous" > "$tmp/previous-staff"
   effective secrets.env > "$tmp/current-staff"
@@ -513,10 +517,11 @@ if (mode === 'status') {
 }
 if (mode === 'accept') {
   process.exit(
-    run(`${locked}${snapshots}
+    run(`${locked}${snapshots}${staffCredentialCheck}
 [ -f release.pending ] && [ "$(cat release.pending)" = ${q(accept)} ] || {
   echo "deployment changed before verification completed" >&2; exit 1;
 }
+bind_staff_credentials secrets.env
 ${promote}
 rm release.pending
 `)
@@ -634,9 +639,6 @@ ${
     : ''
 }
 trap 'exit 2' EXIT
-rm -f release.before.tar release.before.pending
-if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi
-if [ -f release.pending ]; then cp release.pending release.before.pending; fi
 umask 022
 mkdir -p infra/backup/bin
 ${Object.entries(FILES)
@@ -659,6 +661,9 @@ ${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' $
 ${staff ? 'docker compose -f compose.yaml.next --env-file .env.next config --quiet </dev/null' : ''}
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null
 bind_staff_credentials secrets.env.next
+rm -f release.before.tar release.before.pending
+if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi
+if [ -f release.pending ]; then cp release.pending release.before.pending; fi
 trap - EXIT
 `;
 const backup = args.includes('--skip-backup')
