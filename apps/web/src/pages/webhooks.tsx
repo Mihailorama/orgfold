@@ -54,10 +54,12 @@ const STATUS_VARIANT = {
 
 function NewEndpointDialog({
   open,
+  n8n,
   onOpenChange,
   onCreated,
 }: {
   open: boolean;
+  n8n: boolean;
   onOpenChange: (o: boolean) => void;
   onCreated: (secret: string) => void;
 }) {
@@ -95,10 +97,11 @@ function NewEndpointDialog({
       <DialogContent>
         <form onSubmit={onSubmit} className="space-y-4" aria-label="New webhook endpoint">
           <DialogHeader>
-            <DialogTitle>Add endpoint</DialogTitle>
+            <DialogTitle>{n8n ? 'Connect n8n' : 'Add endpoint'}</DialogTitle>
             <DialogDescription>
-              We POST each selected event as JSON, signed per Standard Webhooks, and retry with
-              backoff until your endpoint answers 2xx.
+              {n8n
+                ? 'Use the production URL of your published POST Webhook node and choose the events it should receive.'
+                : 'We POST selected events as JSON signed per Standard Webhooks.'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
@@ -109,7 +112,9 @@ function NewEndpointDialog({
               type="url"
               required
               autoFocus
-              placeholder="https://example.com/webhooks"
+              placeholder={
+                n8n ? 'https://n8n.example.com/webhook/orgfold' : 'https://example.com/webhooks'
+              }
             />
           </div>
           <div className="space-y-2">
@@ -226,7 +231,7 @@ export function WebhooksPage() {
     refetchInterval: (q) =>
       q.state.data?.items.some((d) => d.status === 'pending') ? 5000 : false,
   });
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<'endpoint' | 'n8n' | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['webhook-endpoints'] });
@@ -267,6 +272,16 @@ export function WebhooksPage() {
     },
     onError: (err) => toast.error(err.message),
   });
+  const test = useMutation({
+    mutationFn: (id: string) =>
+      ok(client.POST('/api/webhooks/endpoints/{id}/test', { params: { path: { id } } })),
+    onSuccess: () => {
+      setOffset(0);
+      queryClient.invalidateQueries({ queryKey: ['webhook-deliveries'] });
+      toast.success('Test queued. Check Deliveries for the result.');
+    },
+    onError: (err) => toast.error(err.message),
+  });
   const urlOf = (id: string) => endpoints.data?.find((e) => e.id === id)?.url ?? id;
   const autoDisabled = endpoints.data?.filter(
     (e): e is Endpoint & { disabledReason: keyof typeof AUTO_DISABLED } =>
@@ -287,9 +302,14 @@ export function WebhooksPage() {
             library and the endpoint secret.
           </p>
         </div>
-        <Button onClick={() => setCreating(true)}>
-          <Plus className="size-4" /> Add endpoint
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setCreating('n8n')}>
+            Connect n8n
+          </Button>
+          <Button onClick={() => setCreating('endpoint')}>
+            <Plus className="size-4" /> Add endpoint
+          </Button>
+        </div>
       </div>
 
       {autoDisabled?.map((e) => (
@@ -380,6 +400,12 @@ export function WebhooksPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          disabled={!e.enabled || test.isPending}
+                          onSelect={() => test.mutate(e.id)}
+                        >
+                          Send test
+                        </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => rotate.mutate(e.id)}>
                           Rotate secret
                         </DropdownMenuItem>
@@ -496,7 +522,14 @@ export function WebhooksPage() {
         </p>
       </section>
 
-      <NewEndpointDialog open={creating} onOpenChange={setCreating} onCreated={setSecret} />
+      <NewEndpointDialog
+        open={creating !== null}
+        n8n={creating === 'n8n'}
+        onOpenChange={(open) => {
+          if (!open) setCreating(null);
+        }}
+        onCreated={setSecret}
+      />
       <SecretDialog
         title="Signing secret"
         description="Copy it now: it is stored encrypted and not shown again (rotate for a new one). After a rotation the previous secret also signs for 24 hours."

@@ -32,6 +32,23 @@ export async function publishEvent(req: FastifyRequest, tx: Tx, type: EventType,
       and(eq(webhookEndpoints.enabled, true), arrayContains(webhookEndpoints.eventTypes, [type])),
     );
   if (!endpoints.length) return;
+  await queueWebhookEvent(
+    req,
+    tx,
+    type,
+    data,
+    endpoints.map((e) => e.id),
+  );
+}
+
+/** The test action also uses the same event log, but targets one endpoint and carries no user data. */
+export async function queueWebhookEvent(
+  req: FastifyRequest,
+  tx: Tx,
+  type: EventType | 'webhook.test',
+  data: object,
+  endpointIds: string[],
+) {
   const payload = JSON.stringify({ type, timestamp: new Date().toISOString(), data });
   // Payloads are our DTOs with bounded fields: exceeding the cap is a bug, fail loudly.
   if (Buffer.byteLength(payload) > env.WEBHOOK_MAX_PAYLOAD_BYTES) {
@@ -42,12 +59,13 @@ export async function publishEvent(req: FastifyRequest, tx: Tx, type: EventType,
   await tx.insert(webhookEvents).values({ id: eventId, orgId, type, payload });
   const deliveries = await tx
     .insert(webhookDeliveries)
-    .values(endpoints.map((e) => ({ orgId, eventId, endpointId: e.id })))
+    .values(endpointIds.map((endpointId) => ({ orgId, eventId, endpointId })))
     .returning({ id: webhookDeliveries.id });
   req.webhookEvents = [
     ...(req.webhookEvents ?? []),
     { orgId, eventId, deliveryIds: deliveries.map((d) => d.id) },
   ];
+  return deliveries;
 }
 
 /** Starts delivery of the events published by this request (after their transaction committed). */
