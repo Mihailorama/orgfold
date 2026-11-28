@@ -16,7 +16,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { companyLogoUrl } from '../config/company-logo.ts';
+import { companyLogoUrl, storageHttpsOrigin } from '../config/company-logo.ts';
 // One-command infrastructure setup (docs/setup.md, ADR 0032). Components: config/components.json.
 //   pnpm run infra [-- <env>]                    questions, then bootstrap, deploy, verify
 //   pnpm run infra -- plan [<env>]               (or --dry-run) what would change; changes nothing
@@ -275,12 +275,12 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
         // A managed S3 endpoint can include a path. CSP needs its origin, while the signer
         // must still receive the full endpoint. Keep accepting existing answers files.
         const endpoint = v || env.S3_PUBLIC_ENDPOINT;
-        const parsed = endpoint ? URL.parse(endpoint) : null;
-        if (endpoint && parsed?.protocol !== 'https:') {
+        const origin = endpoint ? storageHttpsOrigin(endpoint) : '';
+        if (origin === undefined) {
           invalid.push(f.key);
           continue;
         }
-        v = parsed ? parsed.origin : '';
+        v = origin;
       }
       if (v === undefined) missing.push(f.key);
       else if (f.validate && !new RegExp(f.validate).test(v)) invalid.push(f.key);
@@ -343,7 +343,14 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   }
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
-  if (env.APP_LOGO_URL && !companyLogoUrl(env.APP_LOGO_URL, env.S3_PUBLIC_ORIGIN))
+  if (
+    env.APP_LOGO_URL &&
+    !companyLogoUrl(
+      env.APP_LOGO_URL,
+      env.S3_PUBLIC_ORIGIN,
+      env.BETTER_AUTH_URL || `https://${env.APP_DOMAIN}`,
+    )
+  )
     invalid.push('APP_LOGO_URL');
   if (modeOf(a, byId.linear) === 'connect') {
     env.LINEAR_PREVIOUS_TRACKER =

@@ -18,5 +18,7 @@ export function useCompanyBrand() {
   useEffect(() => {
     if (name) document.title = name;
   }, [name]);
-  return { name, logoUrl: config?.logoUrl };
+  const logo = config?.logoUrl ? new URL(config.logoUrl) : null;
+  // The same release can be reached through a hostname other than BETTER_AUTH_URL.
+  return { name, logoUrl: logo && logo.origin !== window.location.origin ? logo.href : undefined };
 }

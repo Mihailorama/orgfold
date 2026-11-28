@@ -12,8 +12,9 @@ test('the installation logo appears on sign-in and falls back when unavailable',
   page,
 }) => {
   const logoUrl = 'https://storage.example.test/public/logo.svg';
+  let configuredLogo = logoUrl;
   await page.route('**/api/auth-config', (route) =>
-    route.fulfill({ json: { sso: false, appName: 'Orbit', logoUrl } }),
+    route.fulfill({ json: { sso: false, appName: 'Orbit', logoUrl: configuredLogo } }),
   );
   let unavailable = false;
   await page.route(logoUrl, (route) =>
@@ -35,6 +36,20 @@ test('the installation logo appears on sign-in and falls back when unavailable',
   await page.reload();
   await expect(page.locator('[data-slot="avatar-fallback"]')).toHaveText('O');
   await expect(logo).toHaveCount(0);
+
+  configuredLogo = new URL('/public/logo.svg', page.url()).href;
+  await page
+    .context()
+    .addCookies([{ url: configuredLogo, name: 'fixture-session', value: 'test' }]);
+  let appLogoRequests = 0;
+  await page.route(configuredLogo, (route) => {
+    appLogoRequests += 1;
+    return route.abort();
+  });
+  await page.reload();
+  await expect(page.getByText('Orbit', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-slot="avatar-fallback"]')).toHaveText('O');
+  expect(appLogoRequests).toBe(0);
 });
 
 test('sign-in refuses a disposable email address with a clear message', async ({ page }) => {

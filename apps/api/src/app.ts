@@ -242,7 +242,7 @@ export async function buildApp() {
     async () => ({
       sso: ssoEnabled,
       appName: env.APP_NAME,
-      logoUrl: companyLogoUrl(env.APP_LOGO_URL, env.S3_PUBLIC_ORIGIN),
+      logoUrl: companyLogoUrl(env.APP_LOGO_URL, env.S3_PUBLIC_ORIGIN, env.BETTER_AUTH_URL),
     }),
   );
   authRoute('/api/auth/*', 300, ['GET', 'POST']);
