@@ -361,7 +361,7 @@ export const auth = betterAuth({
       scopes: ['openid', 'profile', 'email', 'offline_access', 'groups'],
       allowDynamicClientRegistration: false,
       cachedTrustedClients: ssoClientIds,
-      customAccessTokenClaims: async ({ user, metadata }) => {
+      customTokenResponseFields: async ({ user, metadata }) => {
         if (metadata?.staffAgentSso) await staffAgentClaims(user);
         return {};
       },

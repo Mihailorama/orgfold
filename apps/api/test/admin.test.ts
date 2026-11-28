@@ -364,6 +364,29 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(same.statusCode).toBe(409);
   }, 60_000); // Exercises the real SSH-side CLI across independent Node processes.
 
+  it('stores the connection default as part of the approved plan', async () => {
+    const created = await post(op, '/api/admin/stack/plans', {
+      component: 'analytics',
+      mode: 'connect',
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id;
+    const input = await app.inject({
+      method: 'PUT',
+      url: `/api/admin/stack/plans/${id}/connect/analytics`,
+      headers: { origin, cookie: op.cookie },
+      payload: { values: { POSTHOG_KEY: 'phc_fixture_test_key' } },
+    });
+    expect(input.statusCode, input.body).toBe(200);
+    const approved = await post(op, `/api/admin/stack/plans/${id}/approve`);
+    expect(approved.statusCode, approved.body).toBe(200);
+    const [stored] = await db.select().from(stackPlans).where(eq(stackPlans.id, id));
+    expect(stored?.connect?.analytics?.POSTHOG_HOST).toEqual({ value: 'https://eu.i.posthog.com' });
+    expect(
+      (await post(op, '/api/admin/stack/plans', { component: 'llm', mode: 'connect' })).statusCode,
+    ).toBe(400);
+  });
+
   it("connects the agents' model: offered pairs only, key sealed, recent sign-in, audited", async () => {
     await db.delete(platformAi);
     expect((await get(owner, '/api/admin/ai')).statusCode).toBe(403);

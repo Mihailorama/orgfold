@@ -49,7 +49,9 @@ def load_catalog(path: Path) -> list[dict[str, Any]]:
         }
         for c in json.loads(path.read_text())["components"]
         # The base (core, database, S3, mail) changes only through `pnpm run infra`.
-        if c.get("available") is not False and c.get("tier") != "core"
+        if c.get("available") is not False
+        and c.get("plan") is not False
+        and c.get("tier") != "core"
     ]
 
 

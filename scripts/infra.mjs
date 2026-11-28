@@ -826,7 +826,13 @@ export function checkPlan(plan, stackModes, liveVersion) {
   const fixed = {};
   for (const { component, mode } of plan.actions ?? []) {
     const c = byId[component];
-    if (!c || c.tier === 'core' || c.available === false || !c.modes.includes(mode)) {
+    if (
+      !c ||
+      c.tier === 'core' ||
+      c.plan === false ||
+      c.available === false ||
+      !c.modes.includes(mode)
+    ) {
       return `the plan has an action outside the catalog: ${component} ${mode}`;
     }
     fixed[component] = mode;
@@ -879,7 +885,7 @@ function stackPlan(env, id, verb, ...args) {
 function installedRelease(env) {
   const result = ssh(
     env.DEPLOY_HOST,
-    `cd ${q(env.DEPLOY_PATH)} && test ! -f release.pending && cmp -s release.env release.good.env && cat release.env && printf 'MANIFEST_SHA=%s\\n' "$(sha256sum < release.env | cut -d ' ' -f 1)"`,
+    `cd ${q(env.DEPLOY_PATH)} && exec 9>.deploy.lock && flock -n 9 && test ! -f release.pending && cmp -s release.env release.good.env && cat release.env && printf 'MANIFEST_SHA=%s\\n' "$(sha256sum < release.env | cut -d ' ' -f 1)"`,
     { capture: true },
   );
   const manifest = parseDotenv(result.stdout ?? '');
@@ -1001,7 +1007,6 @@ async function main() {
       }
     }
     if (fixed.linear) keys.add('TRACKER');
-    if (fixed.llm) keys.add('AI_STACK_PLAN_PROVIDER').add('AI_STACK_PLAN_MODEL');
     const oldModes = modesOf(current.STACK_MODES);
     const newModes = modesOf(out.env.STACK_MODES);
     const modeChanged = catalog.some(

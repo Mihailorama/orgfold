@@ -42,6 +42,7 @@ type Catalog = {
     description: string;
     modes: string[];
     available?: boolean;
+    plan?: boolean;
     install?: { ramMiB?: number; site?: string };
     requires?: Record<string, string[]>;
     connect?: {
@@ -235,7 +236,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
             description: c.description
               .replace(/;\s*docs\/[\w./-]+/g, '')
               .replace(/\s*\(docs\/[\w./-]+\)/g, ''),
-            modes: c.modes as z.infer<typeof Mode>[],
+            modes: (c.plan === false ? [] : c.modes) as z.infer<typeof Mode>[],
             mode,
             url,
             ramMiB: c.install?.ramMiB ?? null,
@@ -296,7 +297,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       if ('component' in req.body) {
         const { component, mode } = req.body;
         const c = catalog.find((x) => x.id === component);
-        if (!c || c.tier === 'core' || !c.modes.includes(mode)) {
+        if (!c || c.tier === 'core' || c.plan === false || !c.modes.includes(mode)) {
           throw httpError(400, 'not an action of the catalog');
         }
         if ((parseModes(env.STACK_MODES).get(component) ?? 'skip') === mode) {
@@ -369,14 +370,22 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         if (plan.status !== 'ready' || !plan.actions?.length) {
           throw httpError(409, 'only a ready plan with actions can be approved');
         }
-        const missing = toActions(plan.actions, plan.connect ?? {}).some((action) =>
-          action.fields.some((field) => field.entered === null && field.default === null),
-        );
-        if (missing) throw httpError(409, 'fill in the required connection fields before approval');
+        const connect = structuredClone(plan.connect ?? {});
+        for (const action of toActions(plan.actions, connect)) {
+          for (const field of action.fields) {
+            if (field.entered !== null) continue;
+            if (field.default === null || field.secret || field.default.includes('{')) {
+              throw httpError(409, 'fill in the required connection fields before approval');
+            }
+            const values = connect[action.component] ?? {};
+            values[field.key] = { value: field.default };
+            connect[action.component] = values;
+          }
+        }
 
         const [row] = await tx
           .update(stackPlans)
-          .set({ status: 'approved', approvedBy: req.operator.id, approvedAt: new Date() })
+          .set({ status: 'approved', approvedBy: req.operator.id, approvedAt: new Date(), connect })
           .where(and(eq(stackPlans.id, plan.id), eq(stackPlans.status, 'ready')))
           .returning();
         if (!row) throw httpError(409, 'only a ready plan with actions can be approved');

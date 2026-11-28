@@ -276,6 +276,7 @@
       "id": "llm",
       "title": "AI models",
       "tier": "optional",
+      "plan": false,
       "description": "AI provider for the AI features (project summary)",
       "modes": ["connect", "skip"],
       "connect": [

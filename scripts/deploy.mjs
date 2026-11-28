@@ -118,11 +118,17 @@ async function digest(name) {
 const q = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 const put = (name, content) =>
   `printf %s ${q(Buffer.from(content).toString('base64'))} | base64 -d > ${q(name)}`;
+const installerCommit =
+  mode === 'deploy'
+    ? (source ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim())
+    : undefined;
 const releaseFile = (path) =>
-  source ? execFileSync('git', ['show', `${source}:${path}`]) : readFileSync(path);
+  installerCommit
+    ? execFileSync('git', ['show', `${installerCommit}:${path}`])
+    : readFileSync(path);
 const releaseFiles = (dir) =>
-  source
-    ? execFileSync('git', ['ls-tree', '--name-only', '-z', `${source}:${dir}`], {
+  installerCommit
+    ? execFileSync('git', ['ls-tree', '--name-only', '-z', `${installerCommit}:${dir}`], {
         encoding: 'utf8',
       })
         .split('\0')
@@ -503,8 +509,6 @@ const componentSetup = args.includes('--component-setup')
 const release = `${Object.entries(images)
   .map(([k, v]) => `IMAGE_${k.toUpperCase()}=${v}`)
   .join('\n')}\nRELEASE_VERSION=${version ?? 'pinned'}\n`;
-const installerCommit =
-  source ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 console.log(
   `deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n${existingRelease ? 'Keeping the installed application images.' : release}`,
 );

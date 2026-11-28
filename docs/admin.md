@@ -84,6 +84,7 @@ the account's role to `user`.
   plan can be in Applying at a time, and its connection fields cannot be edited while
   claimed. After component verification, the CLI promotes the release for future rollback
   and marks the plan applied (ORGFOLD-98).
+  Configure the model separately through the agents' model settings or `pnpm run infra -- add llm`.
   A failed component check keeps the previous verified release and leaves the local config
   unchanged. Roll back to that release before reusing the approval. After an interruption
   or uncertain deploy failure, the claim stays in Applying.

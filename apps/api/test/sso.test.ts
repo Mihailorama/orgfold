@@ -33,7 +33,6 @@ const { signUp } = await import('./sign-in.ts');
 
 const app = await buildApp();
 const origin = allowedOrigins[0]!;
-const basic = `Basic ${Buffer.from(`grafana:${secret}`).toString('base64')}`;
 
 afterAll(async () => {
   await app.close();
@@ -210,6 +209,18 @@ describe('staff single sign-on', () => {
       staffRedirect,
     );
     expect(outsider.statusCode, outsider.body).toBe(403);
+    const opaque = await authorize(member, {
+      client_id: staffGate,
+      redirect_uri: staffRedirect,
+      scope: 'profile',
+    });
+    const noOpenId = await token(
+      location(opaque).searchParams.get('code')!,
+      staffGate,
+      staffRedirect,
+    );
+    expect(noOpenId.statusCode, noOpenId.body).toBe(403);
+    expect(noOpenId.json().access_token).toBeUndefined();
   });
 
   it('sends a signed-out visitor to sign-in with the request, never to a foreign redirect', async () => {
