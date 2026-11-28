@@ -79,6 +79,22 @@ test('sign up, create an organization and a project', async ({ page }) => {
   await expect(page.getByText('Get set up')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
+  let inventoryUnavailable = true;
+  await page.route('**/api/staff-agents/access', (route) =>
+    inventoryUnavailable
+      ? route.fulfill({ status: 502, json: { error: 'Temporary inventory failure' } })
+      : route.fulfill({ json: [] }),
+  );
+  await page.getByRole('link', { name: 'Members', exact: true }).click();
+  await expect(page.getByText('Could not load staff workspace access')).toBeVisible();
+  inventoryUnavailable = false;
+  const inventoryResponse = page.waitForResponse(
+    (response) => response.url().endsWith('/api/staff-agents/access') && response.ok(),
+  );
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await inventoryResponse;
+  await expect(page.getByRole('heading', { name: 'Staff workspace access' })).toHaveCount(0);
+
   // The owner is an org admin and sees the AI call log (empty: no AI configured in tests).
   await page.getByRole('link', { name: 'AI calls' }).click();
   await expect(page.getByRole('heading', { name: 'AI calls' })).toBeVisible();
