@@ -11,9 +11,19 @@ const secret = 'local-dev-grafana-sso-secret';
 const redirectUri = 'http://localhost:3001/login/generic_oauth';
 process.env.SSO_GRAFANA_SECRET = secret;
 process.env.SSO_GRAFANA_REDIRECT_URIS = redirectUri;
+const staffGate = 'staff-agent-gate';
+const staffRedirect = 'http://workspace.localhost/oauth2/callback';
+const staffOrgId = randomUUID();
+const staffIds = [randomUUID(), randomUUID()] as const;
+process.env.SSO_STAFF_AGENT_GATE_SECRET = secret;
+process.env.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = staffRedirect;
+process.env.STAFF_AGENT_SEATS = JSON.stringify({
+  orgId: staffOrgId,
+  seats: { [staffIds[0]]: 'first', [staffIds[1]]: 'second' },
+});
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
-const { user } = await import('@app/db');
+const { user, member: orgMember, organization } = await import('@app/db');
 const { eq } = await import('drizzle-orm');
 const { allowedOrigins, env } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
@@ -49,15 +59,18 @@ const authorize = (cookie: string, params: Record<string, string> = {}) =>
 const location = (res: LightMyRequestResponse) =>
   new URL(String(res.headers.location ?? JSON.parse(res.body || '{}').url), env.BETTER_AUTH_URL);
 
-const token = (code: string) =>
+const token = (code: string, client = 'grafana', redirect = redirectUri) =>
   app.inject({
     method: 'POST',
     url: '/api/auth/oauth2/token',
-    headers: { authorization: basic, 'content-type': 'application/x-www-form-urlencoded' },
+    headers: {
+      authorization: `Basic ${Buffer.from(`${client}:${secret}`).toString('base64')}`,
+      'content-type': 'application/x-www-form-urlencoded',
+    },
     payload: new URLSearchParams({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: redirectUri,
+      redirect_uri: redirect,
     }).toString(),
   });
 
@@ -143,6 +156,60 @@ describe('staff single sign-on', () => {
     const t = await token(code);
     expect(t.statusCode, t.body).toBe(403);
     expect(t.json().id_token).toBeUndefined();
+  });
+
+  it('binds an employee to their assigned workspace and checks membership again on userinfo', async () => {
+    await db.insert(organization).values({
+      id: staffOrgId,
+      name: 'Test staff',
+      slug: `staff-${staffOrgId}`,
+      createdAt: new Date(),
+    });
+    const start = (cookie: string) =>
+      authorize(cookie, { client_id: staffGate, redirect_uri: staffRedirect });
+    for (const [index, label] of ['first', 'second'].entries()) {
+      const id = staffIds[index]!;
+      const email = `staff-${id}@example.com`;
+      await db.insert(user).values({ id, email, name: label, role: 'user', emailVerified: true });
+      await db.insert(orgMember).values({
+        id,
+        userId: id,
+        organizationId: staffOrgId,
+        role: 'member',
+        createdAt: new Date(),
+      });
+      const employee = await signUp(app, email);
+      const result = await token(
+        location(await start(employee.cookie)).searchParams.get('code')!,
+        staffGate,
+        staffRedirect,
+      );
+      expect(result.statusCode, result.body).toBe(200);
+      const { id_token, access_token } = result.json();
+      expect(part(id_token, 1).groups).toEqual([`agent-workspace:${label}`]);
+      const userinfo = () =>
+        app.inject({
+          url: '/api/auth/oauth2/userinfo',
+          headers: { authorization: `Bearer ${access_token}` },
+        });
+      expect((await userinfo()).json().groups).toEqual([`agent-workspace:${label}`]);
+      const check = (seat: string) =>
+        app.inject({
+          url: `/internal/staff-agents/${seat}/check`,
+          headers: { authorization: `Bearer ${access_token}` },
+        });
+      expect((await check(label)).statusCode).toBe(204);
+      expect((await check(label === 'first' ? 'second' : 'first')).statusCode).toBe(403);
+      await db.delete(orgMember).where(eq(orgMember.id, id));
+      expect([401, 403]).toContain((await userinfo()).statusCode);
+      expect((await check(label)).statusCode).toBe(403);
+    }
+    const outsider = await token(
+      location(await start(member)).searchParams.get('code')!,
+      staffGate,
+      staffRedirect,
+    );
+    expect(outsider.statusCode, outsider.body).toBe(403);
   });
 
   it('sends a signed-out visitor to sign-in with the request, never to a foreign redirect', async () => {

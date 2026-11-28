@@ -21,7 +21,13 @@
         },
         "rotate": ["BETTER_AUTH_SECRET"]
       },
-      "keys": ["COMPOSE_PROFILES", "STACK_MODES"],
+      "keys": [
+        "COMPOSE_PROFILES",
+        "STACK_MODES",
+        "STAFF_AGENT_SEATS",
+        "SSO_STAFF_AGENT_GATE_SECRET",
+        "SSO_STAFF_AGENT_GATE_REDIRECT_URIS"
+      ],
       "verify": "docker compose exec -T api wget -qO- http://127.0.0.1:3000/readyz"
     },
     {

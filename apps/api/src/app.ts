@@ -41,6 +41,8 @@ import { securityRoutes } from './routes/security.ts';
 import { supportHookRoutes, supportRoutes } from './routes/support.ts';
 import { webhookRoutes } from './routes/webhooks.ts';
 import { redactUrl } from './sentry.ts';
+import { ssoClientIds } from './sso.ts';
+import { STAFF_AGENT_CLIENT, STAFF_SEAT, staffWorkspaceGroup } from './staff-sso.ts';
 import { bearerToken } from './tenant.ts';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -360,6 +362,31 @@ export async function buildApp() {
   await app.register(unsubscribeRoutes, { prefix: '/api/unsubscribe' });
   await app.register(mcpRoutes);
   await app.register(rewardRoutes, { prefix: '/internal/rewards' });
+  app.get(
+    '/internal/staff-agents/:seat/check',
+    {
+      schema: { hide: true, params: z.object({ seat: z.string().regex(STAFF_SEAT) }) },
+    },
+    async (req, reply) => {
+      if (!ssoClientIds.has(STAFF_AGENT_CLIENT)) return reply.code(404).send();
+      reply.header('cache-control', 'no-store');
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send();
+      const info = await auth.api.oauth2UserInfo({
+        headers: new Headers({ authorization: `Bearer ${token}` }),
+        asResponse: true,
+      });
+      if (!info.ok) return reply.code(403).send();
+      const result = z.object({ groups: z.array(z.string()) }).safeParse(await info.json());
+      return reply
+        .code(
+          result.success && result.data.groups.includes(staffWorkspaceGroup(req.params.seat))
+            ? 204
+            : 403,
+        )
+        .send();
+    },
+  );
   await app.register(referralRoutes, { prefix: '/api/referrals' });
   app.get('/openapi.json', { schema: { hide: true } }, async () => app.swagger());
   // Same spec under /api, which the web origin proxies: what API customers can reach.

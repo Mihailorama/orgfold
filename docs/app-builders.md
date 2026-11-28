@@ -101,6 +101,25 @@ PolyForm Noncommercial license needs a paid license per person for company use. 
 Measured on the demo on 2026-11-23: about 500 MiB right after start, about 710 MiB after a chat
 in the dashboard; the catalog budgets 1 GiB, the container limit is 2 GiB.
 
+### Staff workspace sign-in for a pilot
+
+The workspace gate uses the existing Orgfold sign-in. Set `STAFF_AGENT_SEATS` in the encrypted
+deployment environment, for example `{"orgId":"<staff-org-id>","seats":{"<user-id>":"first"}}`.
+Configure `SSO_STAFF_AGENT_GATE_SECRET` and list the workspace OAuth callback URLs in
+`SSO_STAFF_AGENT_GATE_REDIRECT_URIS`. The `staff-agent-gate` client gives each assigned
+member their own `agent-workspace:<seat>` group. Removing a member from the staff organization
+denies the next authorized gateway request, and organization suspension and 2FA apply.
+
+Use a separate oauth2-proxy and Hermes instance per seat, with a separate cookie secret,
+host-only cookies and no published admin port. The proxy uses Orgfold's OIDC issuer and
+`staff-agent-gate` client. Enable `OAUTH2_PROXY_SET_XAUTHREQUEST` and
+`OAUTH2_PROXY_PASS_ACCESS_TOKEN` so Caddy can check the live membership. Add a seat site
+using `import staff_workspace <seat> <gate:4180> <agent:9119> <dashboard-token>`.
+Only Caddy should join all seat networks. Give each agent its own volume and model credential.
+
+The sign-in gate covers browser requests. Tool access to shared company data and revocation
+for background agent jobs are still tracked in [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
+
 ## Not in the catalog yet
 
 - [Dyad](https://github.com/dyad-sh/dyad) (Apache-2.0 outside `src/pro`): a desktop app, nothing to

@@ -152,6 +152,9 @@ services:
       # operator console, Stack page: modes, sender, and the install.site key of each on-box tool
       - STACK_MODES
       - STACK_CONFIG_REVISION
+      - STAFF_AGENT_SEATS
+      - SSO_STAFF_AGENT_GATE_SECRET
+      - SSO_STAFF_AGENT_GATE_REDIRECT_URIS
       # "Connect a model": subscription sign-ins run in llm-cli (docs/admin.md)
       - LLM_CLI_URL=${LLM_CLI_URL:-http://llm-cli:8080}
       - LLM_CLI_TOKEN

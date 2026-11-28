@@ -21,6 +21,7 @@ import { mfaGuard } from './mfa.ts';
 import { operatorGuard } from './operator-guard.ts';
 import { assertAllowedEmail } from './signup-guard.ts';
 import { ssoClaims, ssoClientIds } from './sso.ts';
+import { STAFF_AGENT_CLIENT, staffAgentClaims } from './staff-sso.ts';
 import { type CrmEvent, startCrmSync, startSendEmail } from './temporal.ts';
 
 /** Renders in the request's language and starts the worker's SendEmailWorkflow; that is all. */
@@ -360,9 +361,18 @@ export const auth = betterAuth({
       scopes: ['openid', 'profile', 'email', 'offline_access', 'groups'],
       allowDynamicClientRegistration: false,
       cachedTrustedClients: ssoClientIds,
-      customIdTokenClaims: ({ user, metadata }) => ssoClaims(user, !!metadata?.staffSso),
-      customUserInfoClaims: ({ user, jwt }) =>
-        ssoClaims(user, ssoClientIds.has(String(jwt.azp ?? jwt.client_id))),
+      customAccessTokenClaims: async ({ user, metadata }) => {
+        if (metadata?.staffAgentSso) await staffAgentClaims(user);
+        return {};
+      },
+      customIdTokenClaims: ({ user, metadata }) =>
+        metadata?.staffAgentSso ? staffAgentClaims(user) : ssoClaims(user, !!metadata?.staffSso),
+      customUserInfoClaims: ({ user, jwt }) => {
+        const clientId = String(jwt.azp ?? jwt.client_id);
+        return clientId === STAFF_AGENT_CLIENT
+          ? staffAgentClaims(user)
+          : ssoClaims(user, ssoClientIds.has(clientId));
+      },
     }),
   ],
   // Rate limiting is done by @fastify/rate-limit backed by Redis (shared across replicas).
