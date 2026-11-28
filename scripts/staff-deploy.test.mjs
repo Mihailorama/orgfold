@@ -133,4 +133,8 @@ test('a project key goes only to its assigned runtime and needs a matching grant
     () => staffDeployment({ ...settings, STAFF_AGENT_PROJECT_KEY_SECOND: key }, compose),
     /grant for this membership/,
   );
+  assert.throws(
+    () => staffDeployment({ ...settings, STAFF_AGENT_MODEL_KEY_SECOND: key }, compose),
+    /inference credential/,
+  );
 });

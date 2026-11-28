@@ -20,6 +20,7 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
     `case "$1 $2" in
   'compose run') test "$DEPLOY_TEST_MIGRATE" != fail;;
   'compose stop') rm -f running-login;;
+  'compose exec') case "$*" in *'/internal/staff-agents/'*) printf '%s\n' '  HTTP/1.1 401 Unauthorized' >&2; exit 1;; esac;;
   'compose up')
     test "$DEPLOY_TEST_MIGRATE" != fail-start
     cp release.env running.env
@@ -236,7 +237,7 @@ esac`,
   assert.match(cleared.stderr, /deploy failed during activation/);
   run('console.example.test', 'a', ['--rollback']);
   assert.equal(read(login), 'owned-by-console');
-  writeFileSync(join(target, '.caddy-root.crt'), 'fixture-ca');
+  writeFileSync(join(target, '.caddy-root.crt'), 'fixture-ca', { mode: 0o600 });
   staffConfig = [
     'STAFF_AGENT_DOMAIN=agents.example.test',
     'STAFF_AGENT_SEATS={"orgId":"org","seats":{"user":{"name":"first","membershipId":"member"}}}',
@@ -256,4 +257,20 @@ esac`,
   assert.doesNotMatch(read('compose.yaml'), /staff-first-agent:/);
   assert.doesNotMatch(read('secrets.env'), /STAFF_RUNTIME_/);
   assert.throws(() => read('sites/staff-workspaces.caddy'), { code: 'ENOENT' });
+  assert.equal(statSync(join(target, '.caddy-root.crt')).mode & 0o777, 0o644);
+  staffConfig = staffConfig.replace('"membershipId":"member"', '"membershipId":"replacement"');
+  const reused = deploy('old.example.test', 'e', ['--version', 'v9', '--skip-backup']);
+  assert.notEqual(reused.status, 0);
+  assert.match(reused.stderr, /staff credential was previously assigned/);
+  assert.doesNotMatch(read('compose.yaml'), /staff-first-agent:/);
+  staffConfig = staffConfig.replace('fixture-first-model-key', 'fixture-new-model-key');
+  run('old.example.test', 'e', ['--version', 'v9', '--skip-backup']);
+  staffConfig = staffConfig
+    .replace('"membershipId":"replacement"', '"membershipId":"next"')
+    .replace('fixture-new-model-key', 'fixture-next-model-key');
+  run('old.example.test', 'f', ['--version', 'v10', '--skip-backup']);
+  const restoreOldStaff = deploy('old.example.test', 'e', ['--rollback']);
+  assert.notEqual(restoreOldStaff.status, 0);
+  assert.match(restoreOldStaff.stderr, /rollback would restore different staff access/);
+  assert.match(read('release.env'), /RELEASE_VERSION=v10/);
 });

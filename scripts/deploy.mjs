@@ -204,6 +204,21 @@ restore_config() (
   cat secrets.env release.env > .env
 )
 `;
+// ORGFOLD-142: remember credential ownership across deactivation and release rollback.
+const staffCredentialCheck = `bind_staff_credentials() (
+  umask 077
+  tmp=$(mktemp .staff-credentials.XXXXXXXX)
+  trap 'rm -f "$tmp"' EXIT
+  {
+    if [ -f staff-credential-bindings ]; then cat staff-credential-bindings; fi
+    sed -n 's/^STAFF_RUNTIME_KEY_//p' "$1"
+  } | awk -F= '
+    ($1 in owners) && owners[$1] != $2 { exit 1 }
+    !($1 in owners) { owners[$1] = $2; print }
+  ' > "$tmp" || { echo "staff credential was previously assigned to a different membership or purpose" >&2; exit 2; }
+  mv "$tmp" staff-credential-bindings
+)
+`;
 // Check the activated address, including after restoring an older domain or TLS configuration.
 const up = `configured() { sed -n "s/^$1=//p" secrets.env; }
 domain=$(configured APP_DOMAIN)
@@ -218,7 +233,12 @@ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapte
 i=0
 until curl -fs -o /dev/null --max-time 5 --resolve "$domain:$port:$ip" "$@" "$url"; do
   if [ "$#" -gt 0 ]; then
-    docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt </dev/null > .caddy-root.crt 2>/dev/null || true
+    if docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt </dev/null > .caddy-root.crt.next 2>/dev/null &&
+      [ -s .caddy-root.crt.next ]; then
+      cat .caddy-root.crt.next > .caddy-root.crt
+      chmod 644 .caddy-root.crt
+    fi
+    rm -f .caddy-root.crt.next
   fi
   i=$((i + 1)); [ "$i" -lt 45 ] || { echo "health check failed: $url" >&2; exit 1; }; sleep 2
 done
@@ -228,6 +248,9 @@ for net in $(configured STAFF_RUNTIME_NETWORKS); do
     i=$((i + 1)); [ "$i" -lt 30 ] || { echo "staff gate health check failed: $net" >&2; exit 1; }
     sleep 2
   done
+  reply=$(docker compose exec -T caddy wget -S -T 5 -O /dev/null "http://api:3000/internal/staff-agents/\${net#staff-}/check" </dev/null 2>&1 || true)
+  printf '%s\\n' "$reply" | grep -Eq 'HTTP/[0-9.]+ 401 ' ||
+    { echo "application release does not enforce staff access: $net" >&2; exit 1; }
 done
 echo "healthy: $url"
 docker compose ps --format 'table {{.Service}}\\t{{.Image}}\\t{{.Status}}' </dev/null
@@ -458,6 +481,13 @@ if (mode === 'rollback') {
   console.log(`rolling back ${envName} on ${host}`);
   const ok = run(`${locked}${snapshots}${loginFiles}
 [ -f release.prev.tar ] || { echo "no complete previous release in ${dir}" >&2; exit 1; }
+previous_staff=$(tar -xOf release.prev.tar secrets.env | sed -n 's/^STAFF_AGENT_SEATS=//p')
+previous_access=$(tar -xOf release.prev.tar secrets.env | sed -n 's/^STAFF_RUNTIME_ACCESS=//p')
+if [ -n "$previous_staff$previous_access" ] &&
+  { [ "$previous_staff" != "$(sed -n 's/^STAFF_AGENT_SEATS=//p' secrets.env)" ] ||
+    [ "$previous_access" != "$(sed -n 's/^STAFF_RUNTIME_ACCESS=//p' secrets.env)" ]; }; then
+  echo "rollback would restore different staff access; deploy the recovery release with the current assignments" >&2; exit 1
+fi
 # Only a verified active configuration may become the return target after rollback.
 rm -f release.return.tar
 if [ ! -f release.pending ] && [ -f release.good.tar ] && tar -df release.good.tar >/dev/null 2>&1; then
@@ -539,7 +569,7 @@ console.log(
 
 // Phase 1: stage the new files as *.next and pull the images. Nothing running changes, so a
 // failure here needs no rollback.
-const staged = `${locked}${snapshots}${loginFiles}
+const staged = `${locked}${snapshots}${loginFiles}${staffCredentialCheck}
 ${
   expectedStack
     ? `[ "$(sed -n 's/^STACK_CONFIG_REVISION=//p' secrets.env)" = ${q(expectedStack)} ] || exit 6`
@@ -564,7 +594,7 @@ ${Object.entries(FILES)
 rm -rf sites.next && mkdir -p sites sites.next
 ${sites.map((p) => put(`sites.next/${p}.caddy`, releaseFile(`deploy/sites/${p}.caddy`))).join('\n')}
 ${staff ? put('sites.next/staff-workspaces.caddy', staff.site) : ''}
-${staff && env.CADDY_TLS === 'internal' ? '[ -s .caddy-root.crt ] || { echo "install the base stack first to obtain its internal TLS certificate" >&2; exit 2; }' : ''}
+${staff && env.CADDY_TLS === 'internal' ? '[ -s .caddy-root.crt ] || { echo "install the base stack first to obtain its internal TLS certificate" >&2; exit 2; }; chmod 644 .caddy-root.crt' : ''}
 ${
   existingRelease
     ? `cp release.env release.env.next
@@ -575,6 +605,7 @@ ${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' $
 (umask 077; cat secrets.env.next release.env.next > .env.next)
 ${staff ? 'docker compose -f compose.yaml.next --env-file .env.next config --quiet </dev/null' : ''}
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null
+${staff ? 'bind_staff_credentials secrets.env.next' : ''}
 trap - EXIT
 `;
 const backup = args.includes('--skip-backup')

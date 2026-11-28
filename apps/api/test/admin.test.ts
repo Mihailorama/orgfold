@@ -43,6 +43,7 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
 const { allowedOrigins } = await import('../src/env.ts');
+const { ensureBucket } = await import('../src/s3.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
 const { syncOperators } = await import('../src/operator-guard.ts');
 const { signUp: codeSignUp } = await import('./sign-in.ts');
@@ -221,6 +222,7 @@ describe('operator access', () => {
 
 describe('stack (docs/admin.md "Stack")', () => {
   it('lists the catalog with how each component runs here and whether it answers', async () => {
+    await ensureBucket();
     expect((await get(owner, '/api/admin/stack')).statusCode).toBe(403);
     const res = await get(op, '/api/admin/stack');
     expect(res.statusCode).toBe(200);

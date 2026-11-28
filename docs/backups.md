@@ -68,6 +68,11 @@ restore check within a minute, then the schedule below. Watch it with
   memories, skills, schedules, the agent's files). If the agent's memory matters,
   `docker compose exec hermes hermes backup -o /opt/data/hermes-backup.zip` zips it (keys included:
   keep it private); copy that file off the server. `hermes import <zip>` restores it.
+- **Managed staff workspaces** ([ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/)):
+  back up each generated `staff-<seat>-agent` separately with the same Hermes command.
+  Restore a workspace only to its original organization, user, and membership. Keep the encrypted
+  staff configuration and the deployment directory's private `staff-credential-bindings` file
+  with the recovery material. The file preserves credential ownership when moving to a new server.
 - **Test reports** (docs/test-reports.md): Allure's `allure_projects` volume and ReportPortal's
   own Postgres, OpenSearch and file volumes (`rp_postgres`, `rp_opensearch`, `rp_storage`,
   `rp_analyzer`). Test history can be rebuilt by the next CI runs; ReportPortal's dashboards,

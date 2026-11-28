@@ -128,9 +128,13 @@ To connect a workspace to Orgfold project reads at deploy time, add its grant as
 enable `mcp-server` in `FLAGS_ON` and set `STAFF_AGENT_PROJECT_KEY_FIRST` to the corresponding
 original key. The installer checks the digest against that exact user and membership before
 putting the key in the seat. To retire a seat, revoke the membership and remove its assignment
-and grants from the encrypted configuration before re-running setup. Deactivation and new assignments keep
-the previous volume available for deliberate recovery by the server operator. A new member gets
-a different volume even when you reuse a seat name.
+and grants from the encrypted configuration before re-running setup. Revoke the inference key
+at the model provider and issue fresh credentials to the replacement. The installer associates
+each credential fingerprint with its membership and purpose in the server's private
+`staff-credential-bindings` file. Deactivation keeps this history and the previous volume
+available for deliberate recovery. A new member gets a different volume even when you reuse a
+seat name. A rollback can remove staff access or preserve it. If it would restore different
+assignments, grants or keys, deploy the recovery release with the current staff settings.
 
 ### Staff workspace identity and access
 
