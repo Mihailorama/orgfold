@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { InviteDialog } from '@/components/invite-dialog';
 import { PageContainer, PageHeader } from '@/components/patterns/page-header';
 import { SettingsSection } from '@/components/patterns/settings-section';
+import { ErrorState } from '@/components/patterns/states';
 import { StaffWorkspaceList } from '@/components/staff-workspace-list';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,7 +42,7 @@ export function MembersPage() {
   const canManage = me?.role.split(',').some((r) => r === 'admin' || r === 'owner') ?? false;
   const isOwner = me?.role.split(',').includes('owner') ?? false;
   const workspaces = useQuery({
-    queryKey: ['staff-workspaces', org?.id],
+    queryKey: ['staff-workspaces', org?.id, me?.userId],
     queryFn: () => ok(client.GET('/api/staff-agents/access')),
     enabled: Boolean(org && isOwner),
   });
@@ -132,12 +133,20 @@ export function MembersPage() {
           </Table>
         </div>
       )}
-      {isOwner && workspaces.data?.length ? (
+      {isOwner && (workspaces.isError || workspaces.data?.length) ? (
         <SettingsSection
           title="Staff workspace access"
           description="Project and table permissions configured for each seat."
         >
-          <StaffWorkspaceList workspaces={workspaces.data} />
+          {workspaces.isError ? (
+            <ErrorState
+              title="Could not load staff workspace access"
+              error={workspaces.error}
+              onRetry={() => workspaces.refetch()}
+            />
+          ) : workspaces.data ? (
+            <StaffWorkspaceList workspaces={workspaces.data} />
+          ) : null}
         </SettingsSection>
       ) : null}
     </PageContainer>
