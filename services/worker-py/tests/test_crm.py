@@ -22,7 +22,15 @@ from tests.conftest import new_org
 from tests.test_billing import PLANS, event, subscribe
 from worker import settings
 from worker.billing import BillingActivities
-from worker.crm import BOOKING_PREFIX, Booking, CrmActivities, CrmEvent, Twenty, load_config
+from worker.crm import (
+    BOOKING_PREFIX,
+    SUPPORT_PREFIX,
+    Booking,
+    CrmActivities,
+    CrmEvent,
+    Twenty,
+    load_config,
+)
 from worker.s3 import S3, NotFound
 from worker.support import Chatwoot
 from worker.workflows import BillingEventWorkflow, CrmSyncWorkflow
@@ -192,6 +200,25 @@ async def test_lead_from_a_booking_becomes_the_signed_up_user(
     await acts.sync(CrmEvent("user.created", f"user:{user_id}", userId=user_id))
     [person] = fake.rows["people"]  # matched by email and stamped with the app user id
     assert (person["appUserId"], person["name"]["firstName"]) == (user_id, "Grace")
+
+
+async def test_tawk_chat_writes_one_note_and_discards_transient_email(
+    pool: asyncpg.Pool, files: S3
+) -> None:
+    fake = FakeTwenty()
+    acts = fake.activities(pool, files)
+    key = f"{SUPPORT_PREFIX}{datetime.now(UTC).date()}/{uuid.uuid4()}.json"
+    email = f"{uuid.uuid4()}@example.com"
+    await files.put(key, json.dumps({"email": email}).encode())
+    e = CrmEvent("tawk.chat", "tawk:fixture", supportKey=key)
+    assert await acts.sync(e) == "note"
+    assert await acts.sync(e) == "gone"
+    [person] = fake.rows["people"]
+    assert not person.get("appUserId")
+    [note] = fake.rows["notes"]
+    assert note["appEventId"] == e.eventId
+    assert email not in str(note)
+    assert fake.count("POST", "notes") == 1
 
 
 async def test_unverified_signup_does_not_claim_a_person(pool: asyncpg.Pool, files: S3) -> None:

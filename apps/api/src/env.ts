@@ -137,6 +137,11 @@ const schema = z
     // Service desk (docs/support.md). Every secret empty = that endpoint is off (401/404).
     /** Secret of the Chatwoot account webhook (Settings -> Integrations -> Webhooks). */
     CHATWOOT_WEBHOOK_SECRET: z.string().optional(),
+    TAWK_CHAT_URL: z
+      .string()
+      .regex(/^https:\/\/tawk\.to\/chat\/[a-zA-Z0-9]+\/[a-zA-Z0-9]+\/?$/)
+      .optional(),
+    TAWK_WEBHOOK_SECRET: z.string().min(16).optional(),
     /** HMAC token of the Chatwoot website inbox (identity validation of logged-in users). */
     CHATWOOT_HMAC_TOKEN: z.string().optional(),
     /** Secret of the GitHub `issues` webhook (return path: closed issue -> conversation note). */

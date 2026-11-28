@@ -1,7 +1,7 @@
 // Operator console (docs/admin.md): access, suspension, limits, user actions, "view as user",
 // audit rows and the one RLS exception.
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,10 @@ const staffProjectId = randomUUID();
 const staffKeyDigest = 'a'.repeat(64);
 process.env.STAFF_AGENT_SEATS = JSON.stringify({
   orgId: 'fixture-staff-org',
-  seats: { 'fixture-staff-user': { name: 'first', membershipId: 'fixture-membership' } },
+  seats: {
+    'fixture-staff-user': { name: 'first', membershipId: 'fixture-membership' },
+    'legacy-user': 'legacy-seat',
+  },
   projectReads: {
     [staffKeyDigest]: {
       userId: 'fixture-staff-user',
@@ -47,6 +50,15 @@ const { signUp: codeSignUp } = await import('./sign-in.ts');
 const app = await buildApp();
 const origin = allowedOrigins[0]!;
 const ip = () => `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 250)).join('.')}`;
+const stackCli = async (verb: string, id: string, ...args: string[]) => {
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    fileURLToPath(new URL('../src/stack-plan.ts', import.meta.url)),
+    verb,
+    id,
+    ...args,
+  ]);
+  return JSON.parse(stdout);
+};
 
 afterAll(async () => {
   await app.close();
@@ -339,15 +351,7 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(() => openSecret(cipher, `stack-plan/${plan.id}/crm/OTHER`)).toThrow();
     // Changed after approval: approved again before it can run.
     await db.update(stackPlans).set({ status: 'approved' }).where(eq(stackPlans.id, plan.id));
-    const cli = async (verb: string, id: string, ...args: string[]) => {
-      const { stdout } = await promisify(execFile)(process.execPath, [
-        fileURLToPath(new URL('../src/stack-plan.ts', import.meta.url)),
-        verb,
-        id,
-        ...args,
-      ]);
-      return JSON.parse(stdout);
-    };
+    const cli = stackCli;
     const approved = await cli('get', plan.id);
     const otherId = randomUUID();
     await db.insert(stackPlans).values({
@@ -355,7 +359,7 @@ describe('stack (docs/admin.md "Stack")', () => {
       request: 'Another approved plan',
       status: 'approved',
       stackVersion: approved.stackVersion,
-      actions: [{ component: 'crm', mode: 'connect' }],
+      actions: [{ component: 'crm', mode: 'install' }],
     });
     const other = await cli('get', otherId);
     const run = randomUUID();
@@ -403,7 +407,31 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(
       (await post(op, '/api/admin/stack/plans', { component: 'llm', mode: 'connect' })).statusCode,
     ).toBe(400);
-  });
+    const previousConnect = {
+      analytics: { POSTHOG_KEY: stored!.connect!.analytics!.POSTHOG_KEY! },
+    };
+    const [legacy] = await db
+      .update(stackPlans)
+      .set({ connect: previousConnect })
+      .where(eq(stackPlans.id, id))
+      .returning();
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([
+          legacy!.approvedAt,
+          legacy!.approvedBy,
+          legacy!.stackVersion,
+          legacy!.actions,
+          legacy!.connect,
+          legacy!.stackVersion.split('\n')[0],
+        ]),
+      )
+      .digest('hex');
+    await expect(stackCli('get', id)).rejects.toThrow(/approval does not contain all catalog/);
+    await expect(stackCli('claim', id, randomUUID(), revision)).rejects.toThrow(
+      /approval does not contain all catalog/,
+    );
+  }, 30_000);
 
   it("connects the agents' model: offered pairs only, key sealed, recent sign-in, audited", async () => {
     await db.delete(platformAi);

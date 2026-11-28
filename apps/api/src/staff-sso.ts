@@ -13,7 +13,10 @@ const config = z.object({
   orgId: z.string().min(1),
   seats: z.record(
     z.string().min(1),
-    z.object({ name: z.string().regex(STAFF_SEAT), membershipId: z.string().min(1) }),
+    z.union([
+      z.object({ name: z.string().regex(STAFF_SEAT), membershipId: z.string().min(1) }),
+      z.string().regex(STAFF_SEAT),
+    ]),
   ),
   projectReads: z
     .record(
@@ -32,12 +35,21 @@ function readConfig() {
   if (!value) return;
   try {
     const staff = config.parse(JSON.parse(value));
-    const names = Object.values(staff.seats).map(({ name }) => name);
+    const names = Object.values(staff.seats).map((seat) =>
+      typeof seat === 'string' ? seat : seat.name,
+    );
     if (
       new Set(names).size === names.length &&
       Object.values(staff.projectReads).every(({ userId }) => Object.hasOwn(staff.seats, userId))
-    )
-      return staff;
+    ) {
+      // A legacy name-only seat cannot be safely assigned without its current membership ID.
+      const seats = Object.fromEntries(
+        Object.entries(staff.seats).flatMap(([id, seat]) =>
+          typeof seat === 'string' ? [] : [[id, seat] as const],
+        ),
+      );
+      return { ...staff, seats };
+    }
   } catch {}
   throw new Error('STAFF_AGENT_SEATS must specify an organization, unique seats and valid grants');
 }

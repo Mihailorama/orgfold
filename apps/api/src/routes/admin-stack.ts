@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { stackPlans } from '@app/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -8,6 +7,8 @@ import { db } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
 import { s3Reachable } from '../s3.ts';
+import { solidtimeReady } from '../solidtime.ts';
+import { catalog, connectFields } from '../stack-catalog.ts';
 import { staffWorkspaceAssignments } from '../staff-sso.ts';
 import { startStackPlan } from '../temporal.ts';
 import { httpError } from '../tenant.ts';
@@ -34,45 +35,7 @@ const Offer = z.object({
   free: z.string(),
   checked: z.string(),
 });
-type Catalog = {
-  components: {
-    id: string;
-    title: string;
-    tier: string;
-    group?: string;
-    description: string;
-    modes: string[];
-    available?: boolean;
-    plan?: boolean;
-    install?: { ramMiB?: number; site?: string };
-    requires?: Record<string, string[]>;
-    connect?: {
-      key: string;
-      prompt: string;
-      secret?: boolean;
-      default?: string;
-      validate?: string;
-    }[];
-    offers?: z.infer<typeof Offer>[];
-  }[];
-};
-const catalog = (
-  JSON.parse(
-    readFileSync(new URL('../../../../config/components.json', import.meta.url), 'utf8'),
-  ) as Catalog
-).components.filter((c) => c.available !== false);
-
 const Mode = z.enum(['install', 'connect', 'skip']);
-
-/**
- * The address and keys a `connect` asks for, entered on the page (the chat's connect card, as in
- * Lovable or v0) instead of at `infra apply`. Not for the model's own fields (`@apiKey`, AI_*):
- * those depend on each other and are connected on "Connect a model".
- */
-const connectFields = (id: string) => {
-  const fields = catalog.find((c) => c.id === id)?.connect ?? [];
-  return fields.some((f) => f.key.startsWith('@') || f.key.startsWith('AI_')) ? [] : fields;
-};
 type Entered = NonNullable<typeof stackPlans.$inferSelect.connect>;
 const Field = z.object({
   key: z.string(),
@@ -204,6 +167,10 @@ function check(redis: Redis, id: string, mode: string | null, url: string | null
   if (id === 'core') return ok(Promise.all([db.execute(sql`select 1`), redis.ping()]));
   if (id === 'postgres') return ok(db.execute(sql`select 1`));
   if (id === 's3') return ok(s3Reachable());
+  if (id === 'solidtime')
+    return solidtimeReady(url ?? undefined, process.env.SOLIDTIME_API_TOKEN).then((ready) =>
+      ready ? ('up' as const) : ('down' as const),
+    );
   if (url) return site(url);
   return Promise.resolve('unchecked' as const);
 }
@@ -225,7 +192,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           // tool whose connect field is the same site key (wiki: AppFlowy) opens there.
           const key =
             (mode === 'install' || mode === 'connect') && c.id !== 's3'
-              ? c.install?.site
+              ? ((mode === 'connect' ? c.connectSite : undefined) ?? c.install?.site)
               : undefined;
           const url = (key && z.url().safeParse(process.env[key]).data) || null;
           return {

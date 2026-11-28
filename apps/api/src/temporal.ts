@@ -110,7 +110,13 @@ export async function queueTelegramUpdate(u: TelegramUpdate) {
 }
 /** CRM sync (docs/crm.md). Contract with services/worker-py (worker/crm.py, CrmEvent). Ids only. */
 export type CrmEvent = {
-  kind: 'user.created' | 'org.created' | 'signal' | 'support.conversation' | 'booking';
+  kind:
+    | 'user.created'
+    | 'org.created'
+    | 'signal'
+    | 'support.conversation'
+    | 'booking'
+    | 'tawk.chat';
   /** Source event id: the workflow id and the CRM note's appEventId, so it is applied once. */
   eventId: string;
   userId?: string;
@@ -120,6 +126,7 @@ export type CrmEvent = {
   conversationId?: number;
   /** Booking: the S3 key of the webhook's booking fields, written by the API (routes/crm.ts). */
   bookingKey?: string;
+  supportKey?: string;
 };
 export const crmWorkflowId = (eventId: string) => `crm-${eventId}`;
 /** The worker writes to the CRM, or only logs without TWENTY_API_URL/KEY (dry run). */

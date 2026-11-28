@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 
 # Booking payloads in S3_BUCKET, written by apps/api/src/routes/crm.ts (BOOKING_PREFIX there).
 BOOKING_PREFIX = "crm-bookings/"
+SUPPORT_PREFIX = "crm-support/"  # tawk.to, routes/crm.ts
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class CrmEvent:
     accountId: int = 0  # Chatwoot
     conversationId: int = 0
     bookingKey: str = ""  # S3 key of the Booking (deleted once the note is written)
+    supportKey: str = ""  # S3 key of the contact address (tawk.to)
 
 
 @dataclass(frozen=True)
@@ -293,6 +295,7 @@ class CrmActivities:
             "signal": self._signal,
             "support.conversation": self._support,
             "booking": self._booking,
+            "tawk.chat": self._tawk_chat,
         }
         handler = handlers.get(e.kind)
         if handler is None:
@@ -429,4 +432,21 @@ class CrmActivities:
             title = f"{BOOKING_TITLES[b.trigger]}: {b.title}"
             await crm.note(e.eventId, title, "\n\n".join(lines), person.id, person.company_id)
         await self.files.delete(e.bookingKey)
+        return "note" if person else "anonymous"
+
+    async def _tawk_chat(self, crm: Crm, e: CrmEvent) -> str:
+        try:
+            doc = json.loads(await self.files.get(e.supportKey))
+        except NotFound:
+            return "gone"
+        person = await crm.person(app_user_id="", email=doc["email"], name="")
+        if person:
+            await crm.note(
+                e.eventId,
+                "Website support conversation",
+                "The visitor started a chat in tawk.to and provided this email address.",
+                person.id,
+                person.company_id,
+            )
+        await self.files.delete(e.supportKey)
         return "note" if person else "anonymous"

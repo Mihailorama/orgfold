@@ -110,6 +110,8 @@ Configure `SSO_STAFF_AGENT_GATE_SECRET` and list the workspace OAuth callback UR
 `SSO_STAFF_AGENT_GATE_REDIRECT_URIS`. The `staff-agent-gate` client gives each assigned
 member their own `agent-workspace:<seat>` group. Removing a member from the staff organization
 denies the next authorized gateway request, and organization suspension and 2FA apply.
+For a seat configured as a name string in an earlier build, add the membership ID before the
+employee signs in. The API starts with the old configuration and keeps that seat disabled.
 
 Use a separate oauth2-proxy and Hermes instance per seat, with a separate cookie secret,
 host-only cookies and no published admin port. The proxy uses Orgfold's OIDC issuer and

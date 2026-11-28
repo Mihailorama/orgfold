@@ -6,6 +6,7 @@ import { stackPlans } from '@app/db';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './db.ts';
 import { env, stackVersion } from './env.ts';
+import { catalog, connectFields } from './stack-catalog.ts';
 import { openSecret } from './webhook-secret.ts';
 
 const [cmd, id, run, expected] = process.argv.slice(2);
@@ -37,9 +38,35 @@ const revision = (p: typeof stackPlans.$inferSelect) =>
     )
     .digest('hex');
 
+function hasCompleteApproval(plan: typeof stackPlans.$inferSelect) {
+  return (
+    Boolean(plan.actions?.length) &&
+    plan.actions!.every(({ component, mode }) => {
+      const entry = catalog.find((c) => c.id === component);
+      if (!entry || entry.tier === 'core' || entry.plan === false || !entry.modes.includes(mode)) {
+        return false;
+      }
+      if (mode !== 'connect') return true;
+      const values = plan.connect?.[component];
+      return connectFields(component).every(({ key, secret }) =>
+        Boolean(secret ? values?.[key]?.cipher : values?.[key]?.value),
+      );
+    })
+  );
+}
+
+const incomplete = 'approval does not contain all catalog actions and values; create a new plan';
+
 const plan = await db
   .transaction(async (tx) => {
     const [row] = await tx.select().from(stackPlans).where(eq(stackPlans.id, id)).for('update');
+    if (
+      row?.status === 'approved' &&
+      !row.applyRunId &&
+      (cmd === 'get' || cmd === 'claim') &&
+      !hasCompleteApproval(row)
+    )
+      throw new Error(incomplete);
     if (cmd === 'get') return row;
     if (row?.status !== 'approved') return;
     if (cmd === 'claim') {
@@ -71,6 +98,10 @@ const plan = await db
     return updated;
   })
   .catch((err: unknown) => {
+    if (err instanceof Error && err.message === incomplete) {
+      process.stderr.write(`${incomplete}\n`);
+      return;
+    }
     if (
       err instanceof Error &&
       'cause' in err &&

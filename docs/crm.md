@@ -1,5 +1,21 @@
 # CRM and booking
 
+## Website chat with tawk.to
+
+ORGFOLD-99 adds a connect-only option for a company with a tawk.to property and a configured CRM.
+Choose **Website chat (tawk.to)** in Stack, or `pnpm run infra -- add tawk`. Enter the widget's
+direct chat URL (`https://tawk.to/chat/<property-id>/<widget-id>`) and the webhook secret in the
+secure field. On your separate website, link a support button to the direct chat URL or use the
+vendor's widget setup when you want the embedded widget.
+
+Configure **Chat starts** at `https://<app-domain>/api/hooks/tawk` under the same property's
+Webhooks settings. A visitor-started chat with an email produces one CRM note. Chat messages and
+transcripts stay with tawk.to. The email is supplied by the visitor, so the sync can match a lead
+by email without verifying an Orgfold account. `pnpm run infra -- verify` checks the direct URL
+and local secret configuration. Confirm the full setup by starting a chat with a test email and
+checking for its note. [Webhook docs](https://developer.tawk.to/webhooks/) and
+[widget IDs](https://help.tawk.to/article/where-can-i-find-the-property-and-widget-id).
+
 Every product gets customer records and a way to book a call from day one, in external tools with
 their own UI, webhooks and integrations. There are no CRM tables in our database (owner decision
 2026-11-07, [ADR 0026](adr/0026-crm-and-booking.md)):

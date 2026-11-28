@@ -177,6 +177,11 @@ services:
       - TELEGRAM_SUPPORT_CHAT_ID
       # booking webhook -> CRM (docs/crm.md)
       - BOOKING_WEBHOOK_SECRET
+      - TAWK_CHAT_URL
+      - TAWK_WEBHOOK_SECRET
+      - SOLIDTIME_URL
+      - SOLIDTIME_API_TOKEN
+      - GLPI_PUBLIC_URL
       # billing (docs/billing.md); AI_CONTOUR picks the cost currencies the billing page shows
       - AI_CONTOUR=${AI_CONTOUR:-}
       - BILLING_CONTOUR

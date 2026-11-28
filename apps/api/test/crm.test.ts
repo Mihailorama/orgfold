@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { WorkflowNotFoundError } from '@temporalio/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
@@ -17,6 +17,8 @@ const secrets = {
   BOOKING_WEBHOOK_SECRET: 'test-calcom-secret',
   POSTHOG_WEBHOOK_SECRET: 'test-posthog-secret',
   CHATWOOT_WEBHOOK_SECRET: 'test-chatwoot-secret',
+  TAWK_CHAT_URL: 'https://tawk.to/chat/fixtureProperty/default',
+  TAWK_WEBHOOK_SECRET: 'test-tawk-secret-for-fixtures',
 };
 beforeAll(async () => {
   Object.assign(env, secrets);
@@ -121,6 +123,48 @@ describe('booking webhook (Cal.diy / Cal.com) -> CRM', () => {
         rescheduleUid: '',
       }); // only what the note needs: no free-text answers
     }
+  });
+});
+
+describe('tawk.to visitor chat -> CRM', () => {
+  it('checks signature and property, queues only new visitor chats and keeps text out of storage', async () => {
+    const event = {
+      event: 'chat:start',
+      chatId: randomUUID(),
+      time: new Date().toISOString(),
+      property: { id: 'fixtureProperty' },
+      visitor: { email: 'visitor@example.com', name: 'Private Visitor' },
+      message: { sender: { type: 'visitor' }, text: 'Private chat message' },
+    };
+    const send = (value: object, id = 'first', key = secrets.TAWK_WEBHOOK_SECRET) => {
+      const body = JSON.stringify(value);
+      const signature = createHmac('sha1', key).update(body).digest('hex');
+      return post('/api/hooks/tawk', body, {
+        'x-tawk-signature': signature,
+        'x-hook-event-id': id,
+      });
+    };
+    expect((await send(event, 'first', 'wrong')).statusCode).toBe(401);
+    for (const value of [
+      { ...event, property: { id: 'otherProperty' } },
+      { ...event, event: 'chat:transcript' },
+      { ...event, message: { sender: { type: 'agent' } } },
+      { ...event, time: '2020-01-01T00:00:00.000Z' },
+    ])
+      expect((await send(value)).json()).toEqual({ action: 'ignored' });
+    expect((await send(event)).json()).toEqual({ action: 'started' });
+    expect((await send(event, 'different-unsigned-id')).json()).toEqual({ action: 'duplicate' });
+    const hash = createHash('sha256').update(`fixtureProperty:${event.chatId}`).digest('hex');
+    const run = await started(`tawk:${hash}`);
+    expect(run.type).toBe('CrmSyncWorkflow');
+    for (const text of ['visitor@example.com', 'Private Visitor', 'Private chat message']) {
+      expect(run.history).not.toContain(text);
+    }
+    const input = JSON.parse(run.input);
+    expect(input.kind).toBe('tawk.chat');
+    expect(await getJson(env.S3_BUCKET, input.supportKey)).toEqual({
+      email: 'visitor@example.com',
+    });
   });
 });
 

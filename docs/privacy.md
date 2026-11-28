@@ -160,6 +160,11 @@ the booking webhook only as a short-lived S3 object (`crm-bookings/<day>/...` in
 the CRM sync deletes it after writing the note, the retention schedule whatever is older than
 `BOOKING_PAYLOAD_DAYS` (default 7).
 
+**Website chat with tawk.to** keeps the conversation in the connected tawk.to property. The
+CRM hook keeps only the visitor's supplied email under `crm-support/<day>/` until the CRM sync
+finishes or `BOOKING_PAYLOAD_DAYS` expires. Export or delete the source chat in the property,
+and apply the CRM lead procedure above when the visitor is matched only by email.
+
 Organization deletion calls Langfuse (the traces of all the organization's AI calls) and Twenty
 (the company and its deal); PostHog, Chatwoot and GA4 hold data per person, so each member's own
 deletion removes theirs.

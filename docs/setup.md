@@ -163,6 +163,19 @@ If `deploy/env/<env>.enc.env` is missing while its answers file exists or the se
 a `.env`, the run stops instead of generating new secrets that would replace the live ones:
 restore the file from git or a backup (and the age key), or rebuild it from the vault item.
 
+## Connect time tracking and internal IT support
+
+With [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/), Stack can connect to an
+existing Solidtime instance and GLPI portal. Both appear with links in the company stack.
+
+- **Solidtime:** choose **Time tracking (Solidtime)** or run `pnpm run infra -- add solidtime`.
+  Enter the instance's HTTPS origin and a personal API token from Solidtime's profile settings.
+  `pnpm run infra -- verify` checks that the account can authenticate. Automatic installation
+  and reporting hours in Orgfold or the CRM remain separate work. [Solidtime API access](https://docs.solidtime.io/user-guide/access-api)
+- **GLPI:** choose **Internal IT service desk (GLPI)** or run `pnpm run infra -- add glpi`.
+  Enter the existing portal's HTTPS URL. Verification checks whether the portal responds.
+  Staff open it from Stack and sign in with their GLPI accounts. [GLPI ticketing](https://www.glpi-project.org/en/ticketing-tool/)
+
 ## Non-interactive (CI, managed setups)
 
 ```sh

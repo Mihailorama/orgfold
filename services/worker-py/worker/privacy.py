@@ -31,7 +31,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from worker import settings
-from worker.crm import BOOKING_PREFIX
+from worker.crm import BOOKING_PREFIX, SUPPORT_PREFIX
 from worker.mail import SendEmail
 from worker.s3 import S3, NotFound
 from worker.tracker import INBOX
@@ -1058,11 +1058,16 @@ class PrivacyActivities:
 
     @activity.defn(name="privacy_purge_booking_payloads")
     async def purge_booking_payloads(self) -> int:
-        """Deletes booking webhook payloads (attendee name and email, apps/api/src/routes/crm.ts)
+        """Deletes booking and site support webhook payloads (apps/api/src/routes/crm.ts)
         older than BOOKING_PAYLOAD_DAYS. The CRM sync deletes each one after use; this catches
         the ones whose sync failed for good. The key's day segment is the day it was written."""
         cutoff = (datetime.now(UTC) - timedelta(days=self.booking_days)).date().isoformat()
-        old = [k for k in await self.files.list_keys(BOOKING_PREFIX) if k.split("/")[1] < cutoff]
+        old = [
+            k
+            for prefix in (BOOKING_PREFIX, SUPPORT_PREFIX)
+            for k in await self.files.list_keys(prefix)
+            if k.split("/")[1] < cutoff
+        ]
         for key in old:
             await self.files.delete(key)
         return len(old)
