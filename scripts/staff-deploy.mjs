@@ -13,6 +13,26 @@ const yaml = (value) => JSON.stringify(value);
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const keyPattern = /^[A-Za-z0-9._~+/=-]+$/;
 
+/** Also runs against old dotenv snapshots in the target's API container. Keep it self-contained. */
+export function staffCredentialOwners(env, hash) {
+  const bindings = [];
+  if (!env.STAFF_AGENT_SEATS) return bindings;
+  const staff = JSON.parse(env.STAFF_AGENT_SEATS);
+  const owner = (user, membership) => hash(JSON.stringify([staff.orgId, user, membership]));
+  for (const [key, grant] of Object.entries(staff.projectReads ?? {})) {
+    if (/^[a-f0-9]{64}$/.test(key) && grant.membershipId) {
+      bindings.push([key, `project:${owner(grant.userId, grant.membershipId)}`]);
+    }
+  }
+  for (const [user, seat] of Object.entries(staff.seats ?? {})) {
+    if (!seat.membershipId || typeof seat.name !== 'string') continue;
+    const suffix = seat.name.toUpperCase().replaceAll('-', '_');
+    const key = env[`STAFF_AGENT_MODEL_KEY_${suffix}`];
+    if (key) bindings.push([hash(key), `model:${owner(user, seat.membershipId)}`]);
+  }
+  return bindings;
+}
+
 // ORGFOLD-142: render from encrypted deployment settings. Compose files and Caddy sites
 // carry references only, and the same release snapshot covers both routes and services.
 export function staffDeployment(env, compose) {
@@ -50,7 +70,8 @@ export function staffDeployment(env, compose) {
   if (appUrl?.protocol !== 'https:' || appUrl.origin !== app) {
     throw new Error('managed staff workspaces require an HTTPS Orgfold origin');
   }
-  if (!keyPattern.test(required(env, 'SSO_STAFF_AGENT_GATE_SECRET', 32))) {
+  const gateSecret = required(env, 'SSO_STAFF_AGENT_GATE_SECRET', 32);
+  if (!keyPattern.test(gateSecret)) {
     throw new Error('invalid SSO_STAFF_AGENT_GATE_SECRET');
   }
   const secret = required(env, 'BETTER_AUTH_SECRET', 32);
@@ -77,8 +98,8 @@ export function staffDeployment(env, compose) {
   const caddyEnv = {};
   const secrets = {};
   const sites = [];
-  const identity = (user, membership) => digest(JSON.stringify([staff.orgId, user, membership]));
-  const bindings = new Map();
+  const projectCredentials = [];
+  const projectDigests = new Set();
   for (const [hash, grant] of Object.entries(staff.projectReads ?? {})) {
     if (
       !/^[a-f0-9]{64}$/.test(hash) ||
@@ -89,7 +110,7 @@ export function staffDeployment(env, compose) {
     ) {
       throw new Error('STAFF_AGENT_SEATS projectReads must match the current staff membership');
     }
-    bindings.set(hash, `project:${identity(grant.userId, grant.membershipId)}`);
+    projectDigests.add(hash);
   }
   const serviceImage = (service) => {
     const section = compose.split(`\n  ${service}:\n`)[1]?.split(/\n {2}\S/, 1)[0];
@@ -120,10 +141,9 @@ export function staffDeployment(env, compose) {
     const keyName = `STAFF_AGENT_MODEL_KEY_${suffix}`;
     const key = required(env, keyName);
     if (!keyPattern.test(key)) throw new Error(`invalid ${keyName}`);
-    const modelDigest = digest(key);
     if (
       [env.LLM_CLI_TOKEN, env.SSO_STAFF_AGENT_GATE_SECRET, secret].includes(key) ||
-      bindings.get(modelDigest)?.startsWith('project:')
+      projectDigests.has(digest(key))
     ) {
       throw new Error(`${keyName} must be an inference credential`);
     }
@@ -150,15 +170,15 @@ export function staffDeployment(env, compose) {
         throw new Error(`${projectKey} requires mcp-server in FLAGS_ON and enabled`);
       }
     }
-    const owner = identity(user, seat.membershipId);
-    bindings.set(modelDigest, `model:${owner}`);
-    const volume = `staff-state-${owner.slice(0, 24)}`;
+    projectCredentials.push([suffix, projectToken ? digest(projectToken) : null]);
+    const identity = JSON.stringify([staff.orgId, user, seat.membershipId]);
+    const volume = `staff-state-${digest(identity).slice(0, 24)}`;
     if (volumes.includes(volume))
       throw new Error('staff workspaces must have distinct memberships');
     const network = `staff-${name}`;
     const dashboard = `STAFF_RUNTIME_DASHBOARD_${suffix}`;
     const cookie = `STAFF_RUNTIME_COOKIE_${suffix}`;
-    const derive = (purpose) => createHmac('sha256', secret).update(`staff:${purpose}:${owner}`);
+    const derive = (purpose) => createHmac('sha256', secret).update(`staff:${purpose}:${identity}`);
     secrets[dashboard] = derive('dashboard').digest('hex');
     secrets[cookie] = `${derive('cookie').digest('base64url')}=`;
     caddyEnv[dashboard] = ref(dashboard);
@@ -255,7 +275,17 @@ export function staffDeployment(env, compose) {
   }
   secrets.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = redirects.join(',');
   secrets.STAFF_RUNTIME_NETWORKS = networks.join(' ');
-  secrets.STAFF_RUNTIME_ACCESS = digest(JSON.stringify([staff, [...bindings].sort()]));
+  const bindings = staffCredentialOwners(env, digest).sort();
+  secrets.STAFF_RUNTIME_ACCESS = digest(
+    JSON.stringify([
+      staff,
+      bindings,
+      redirects,
+      projectCredentials.sort(),
+      digest(secret),
+      digest(gateSecret),
+    ]),
+  );
   for (const [hash, owner] of bindings) secrets[`STAFF_RUNTIME_KEY_${hash}`] = owner;
   const insert = (marker, lines) => {
     if (!compose.includes(marker))

@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { latestRelease, registryDigest } from './registry.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
-import { staffDeployment } from './staff-deploy.mjs';
+import { staffCredentialOwners, staffDeployment } from './staff-deploy.mjs';
 
 process.chdir(new URL('..', import.meta.url).pathname);
 const USAGE =
@@ -205,18 +205,52 @@ restore_config() (
 )
 `;
 // ORGFOLD-142: remember credential ownership across deactivation and release rollback.
+const legacyStaffOwners = `import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+try {
+  const env = Object.fromEntries(readFileSync(0, 'utf8').split('\\n').flatMap((line) => {
+    const at = line.indexOf('=');
+    return at > 0 ? [[line.slice(0, at), line.slice(at + 1)]] : [];
+  }));
+  const owners = (${staffCredentialOwners.toString()})(env, (value) =>
+    createHash('sha256').update(value).digest('hex'));
+  for (const [key, owner] of owners) console.log(key + '=' + owner);
+} catch {
+  console.error('cannot read previous staff credential ownership');
+  process.exitCode = 1;
+}`;
 const staffCredentialCheck = `bind_staff_credentials() (
   umask 077
-  tmp=$(mktemp .staff-credentials.XXXXXXXX)
-  trap 'rm -f "$tmp"' EXIT
-  {
-    if [ -f staff-credential-bindings ]; then cat staff-credential-bindings; fi
-    sed -n 's/^STAFF_RUNTIME_KEY_//p' "$1"
-  } | awk -F= '
+  tmp=$(mktemp -d .staff-credentials.XXXXXXXX)
+  trap 'rm -rf "$tmp"' EXIT
+  : > "$tmp/owners"
+  if [ -f staff-credential-bindings ]; then cat staff-credential-bindings >> "$tmp/owners"; fi
+  for snapshot in secrets.env release.good.tar release.prev.tar; do
+    [ -f "$snapshot" ] || continue
+    case "$snapshot" in
+      *.tar) tar -xOf "$snapshot" secrets.env > "$tmp/previous";;
+      *) cp "$snapshot" "$tmp/previous";;
+    esac
+    if grep -q '^STAFF_RUNTIME_KEY_' "$tmp/previous"; then
+      sed -n 's/^STAFF_RUNTIME_KEY_//p' "$tmp/previous" >> "$tmp/owners"
+    elif grep -q '^STAFF_AGENT_SEATS=.' "$tmp/previous"; then
+      docker compose exec -T api node --input-type=module -e ${q(legacyStaffOwners)} \
+        < "$tmp/previous" >> "$tmp/owners" ||
+        { echo "cannot verify previously installed staff credentials; recover the current API before changing staff settings" >&2; exit 2; }
+    fi
+  done
+  sed -n 's/^STAFF_RUNTIME_KEY_//p' "$1" > "$tmp/incoming"
+  [ -s "$tmp/owners" ] || [ -s "$tmp/incoming" ] || exit 0
+  awk -F= '
+    FILENAME == ARGV[1] {
+      owners[$1] = (($1 in owners) && owners[$1] != $2) ? "retired" : $2
+      next
+    }
     ($1 in owners) && owners[$1] != $2 { exit 1 }
-    !($1 in owners) { owners[$1] = $2; print }
-  ' > "$tmp" || { echo "staff credential was previously assigned to a different membership or purpose" >&2; exit 2; }
-  mv "$tmp" staff-credential-bindings
+    { owners[$1] = $2 }
+    END { for (key in owners) print key "=" owners[key] }
+  ' "$tmp/owners" "$tmp/incoming" > "$tmp/bindings" || { echo "staff credential was previously assigned to a different membership or purpose" >&2; exit 2; }
+  mv "$tmp/bindings" staff-credential-bindings
 )
 `;
 // Check the activated address, including after restoring an older domain or TLS configuration.
@@ -605,7 +639,7 @@ ${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' $
 (umask 077; cat secrets.env.next release.env.next > .env.next)
 ${staff ? 'docker compose -f compose.yaml.next --env-file .env.next config --quiet </dev/null' : ''}
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null
-${staff ? 'bind_staff_credentials secrets.env.next' : ''}
+bind_staff_credentials secrets.env.next
 trap - EXIT
 `;
 const backup = args.includes('--skip-backup')

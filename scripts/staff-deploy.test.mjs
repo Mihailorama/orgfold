@@ -137,4 +137,13 @@ test('a project key goes only to its assigned runtime and needs a matching grant
     () => staffDeployment({ ...settings, STAFF_AGENT_MODEL_KEY_SECOND: key }, compose),
     /inference credential/,
   );
+  const withdrawn = staffDeployment({ ...settings, STAFF_AGENT_PROJECT_KEY_FIRST: '' }, compose);
+  assert.notEqual(secrets.STAFF_RUNTIME_ACCESS, withdrawn.secrets.STAFF_RUNTIME_ACCESS);
+  const rotated = staffDeployment(
+    { ...settings, SSO_STAFF_AGENT_GATE_SECRET: 'd'.repeat(64) },
+    compose,
+  );
+  assert.notEqual(secrets.STAFF_RUNTIME_ACCESS, rotated.secrets.STAFF_RUNTIME_ACCESS);
+  const newCookie = staffDeployment({ ...settings, BETTER_AUTH_SECRET: 'e'.repeat(64) }, compose);
+  assert.notEqual(secrets.STAFF_RUNTIME_ACCESS, newCookie.secrets.STAFF_RUNTIME_ACCESS);
 });

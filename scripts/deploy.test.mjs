@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +20,10 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
     `case "$1 $2" in
   'compose run') test "$DEPLOY_TEST_MIGRATE" != fail;;
   'compose stop') rm -f running-login;;
-  'compose exec') case "$*" in *'/internal/staff-agents/'*) printf '%s\n' '  HTTP/1.1 401 Unauthorized' >&2; exit 1;; esac;;
+  'compose exec') case "$*" in
+    *'/internal/staff-agents/'*) printf '%s\n' '  HTTP/1.1 401 Unauthorized' >&2; exit 1;;
+    'compose exec -T api node --input-type=module -e '*) shift 4; exec "$@";;
+  esac;;
   'compose up')
     test "$DEPLOY_TEST_MIGRATE" != fail-start
     cp release.env running.env
@@ -253,6 +256,30 @@ esac`,
   assert.match(read('secrets.env'), /^STAFF_RUNTIME_DASHBOARD_FIRST=[a-f0-9]{64}$/m);
   assert.doesNotMatch(read('compose.yaml'), /fixture-first-model-key/);
   assert.doesNotMatch(read('release.env'), /STAFF_/);
+  // Simulate a verified release from before credential ownership was stored.
+  const legacy = read('secrets.env').replace(/^STAFF_RUNTIME_(?:KEY_.*|ACCESS=.*)\n/gm, '');
+  const oldSnapshot = mkdtempSync(join(root, 'old-staff-snapshot-'));
+  const good = join(target, 'release.good.tar');
+  execFileSync('tar', ['-xf', good, '-C', oldSnapshot]);
+  writeFileSync(join(oldSnapshot, 'secrets.env'), legacy);
+  execFileSync('tar', [
+    '-cf',
+    good,
+    '-C',
+    oldSnapshot,
+    'secrets.env',
+    'release.env',
+    'compose.yaml',
+    'Caddyfile',
+    'temporal-setup.sh',
+    'temporal-dynamicconfig.yaml',
+    'db-init.sh',
+    'sites',
+    'compose.backup.yaml',
+    'infra/backup',
+  ]);
+  writeFileSync(join(target, 'secrets.env'), legacy);
+  rmSync(join(target, 'staff-credential-bindings'));
   run('old.example.test', 'a', ['--rollback']);
   assert.doesNotMatch(read('compose.yaml'), /staff-first-agent:/);
   assert.doesNotMatch(read('secrets.env'), /STAFF_RUNTIME_/);
