@@ -262,13 +262,15 @@ Not built here; when a product needs it (patients booking a clinic, customers bo
 
 ## Swapping the CRM
 
-The activity talks to the CRM only through the `Crm` protocol in `worker/crm.py`: `person`,
-`company`, `join`, `deal`, `add_signal`, `note`. For HubSpot, Pipedrive, Odoo or a CRM a client
-already runs, write one class with those six methods (store our ids in that CRM's custom
-properties, key notes by the source event id), construct it in `worker/__main__.py` instead of
+The activity talks to the CRM through the `Crm` protocol in `worker/crm.py`. Standard sync uses
+`person`, `company`, `join`, `deal`, `add_signal` and `note`. Solidtime reporting also uses
+`has_company` and `has_company_note` to verify the target and confirm delivery after a retry.
+For HubSpot, Pipedrive, Odoo or a CRM a client already runs, implement the protocol. Store our IDs
+in CRM custom properties and key notes by source event ID. Construct it in `worker/__main__.py` instead of
 `Twenty`, and adapt `scripts/crm.mjs` (or create the fields by hand). The API, the workflows, the
 webhooks and the tests' scenarios stay; the fake in `tests/test_crm.py` shows the HTTP contract the
 Twenty class expects.
+[ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 
 ## Resources
 

@@ -481,20 +481,32 @@ class CrmActivities:
 
     async def _solidtime_report(self, crm: Crm, e: CrmEvent) -> str:
         try:
-            doc = json.loads(await self.files.get(e.solidtimeKey))
+            doc = obj(json.loads(await self.files.get(e.solidtimeKey)))
         except NotFound:
-            doc = None
-        company_id = (e.solidtimeCompanyId or (doc or {}).get("companyId", "")).lower()
+            doc = {}
+        except json.JSONDecodeError:
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True) from None
+        stored_company = doc.get("companyId")
+        legacy_company = stored_company if isinstance(stored_company, str) else ""
+        company_id = (e.solidtimeCompanyId or legacy_company).lower()
         if not doc or doc.get("delivered") is True:
-            if await crm.has_company_note(e.eventId, company_id):
+            if company_id and await crm.has_company_note(e.eventId, company_id):
                 return "note"
             raise ApplicationError("The CRM snapshot expired before delivery", non_retryable=True)
-        if doc["companyId"].lower() != company_id:
+        if not company_id or legacy_company.lower() != company_id:
             raise ApplicationError("The CRM snapshot target changed", non_retryable=True)
+        title, body = doc.get("title"), doc.get("body")
+        if not isinstance(title, str) or not isinstance(body, str):
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
         if not await crm.has_company(company_id):
             raise ApplicationError("The mapped CRM company does not exist", non_retryable=True)
-        await crm.note(e.eventId, doc["title"], doc["body"], None, company_id)
+        await crm.note(e.eventId, title, body, None, company_id)
         # Keep only a marker so a concurrent request cannot recreate the snapshot after delivery.
-        marker = {"clientId": doc.get("clientId"), "companyId": company_id, "delivered": True}
+        client_id = doc.get("clientId")
+        marker = {
+            "clientId": client_id if isinstance(client_id, str) else None,
+            "companyId": company_id,
+            "delivered": True,
+        }
         await self.files.put(e.solidtimeKey, json.dumps(marker).encode())
         return "note"

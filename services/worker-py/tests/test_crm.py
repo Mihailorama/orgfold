@@ -252,6 +252,12 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company(
     with pytest.raises(ApplicationError, match="snapshot expired"):
         await acts.sync(event)
     files.get.side_effect = None
+    payload = files.get.return_value
+    files.get.return_value = json.dumps({"companyId": company_id, "title": "Invalid"}).encode()
+    with pytest.raises(ApplicationError, match="snapshot is invalid"):
+        await acts.sync(event)
+    assert fake.count("POST", "notes") == 0
+    files.get.return_value = payload
     assert await acts.sync(event) == "note"
     marker = json.dumps(
         {"clientId": client_id, "companyId": company_id, "delivered": True}
