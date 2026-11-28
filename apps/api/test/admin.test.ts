@@ -302,32 +302,42 @@ describe('stack (docs/admin.md "Stack")', () => {
     try {
       const report = '/api/admin/stack/solidtime';
       const path = `${report}/crm`;
-      const { clients } = (await get(op, report)).json();
+      const { clients, end } = (await get(op, report)).json();
       const { revision } = clients[0].crm;
+      const approval = { clientId, revision, periodEnd: end.slice(0, 10) };
       expect(clients[0].crm.companyId).toBe(companyId);
       expect(clients[0]).toMatchObject({ hours: 0.02, projects: [{ hours: 0.02 }] });
       expect(clients[1].crm).toBeUndefined();
-      expect((await post(owner, path, { clientId, revision })).statusCode).toBe(403);
-      expect((await post(op, path, { clientId: otherClient, revision })).statusCode).toBe(404);
+      expect((await post(owner, path, approval)).statusCode).toBe(403);
+      expect((await post(op, path, { ...approval, clientId: otherClient })).statusCode).toBe(404);
       const age = (createdAt: Date) =>
         db.update(session).set({ createdAt }).where(eq(session.userId, op.id));
       await age(new Date(Date.now() - 12 * 60_000));
       try {
-        expect((await post(op, path, { clientId, revision })).statusCode).toBe(401);
+        expect((await post(op, path, approval)).statusCode).toBe(401);
       } finally {
         await age(new Date());
       }
       vi.stubEnv('SOLIDTIME_CRM_COMPANIES', JSON.stringify({ [clientId]: randomUUID() }));
-      expect((await post(op, path, { clientId, revision })).statusCode).toBe(409);
+      expect((await post(op, path, approval)).statusCode).toBe(409);
       vi.stubEnv('SOLIDTIME_CRM_COMPANIES', JSON.stringify({ [clientId]: companyId }));
       seconds = 7200;
-      expect((await post(op, path, { clientId, revision })).statusCode).toBe(409);
+      expect((await post(op, path, approval)).statusCode).toBe(409);
       expect(await crmEventSeen(`solidtime:${revision}`)).toBe(false);
       seconds = 54;
-      const queued = await post(op, path, { clientId, revision });
+      const responses = await Promise.all([post(op, path, approval), post(op, path, approval)]);
+      const queued = responses.find((response) => response.statusCode === 202)!;
       expect(queued.statusCode, queued.body).toBe(202);
       expect(queued.json()).toEqual({ status: 'queued' });
-      expect((await post(op, path, { clientId, revision })).json()).toEqual({
+      expect(responses.every((response) => [202, 409].includes(response.statusCode))).toBe(true);
+      const approvals = await withOperatorRead(db, (tx) =>
+        tx
+          .select()
+          .from(auditLog)
+          .where(and(eq(auditLog.action, 'solidtime.crm.approved'), eq(auditLog.target, revision))),
+      );
+      expect(approvals).toHaveLength(1);
+      expect((await post(op, path, approval)).json()).toEqual({
         status: 'queued',
       });
       const event = `solidtime:${revision}`;
@@ -335,10 +345,14 @@ describe('stack (docs/admin.md "Stack")', () => {
         .getHandle(crmWorkflowId(event))
         .terminate('fixture failure');
       expect(await crmDeliveryStatus(event)).toBe('failed');
-      expect((await post(op, path, { clientId, revision })).json()).toEqual({ status: 'queued' });
+      // An approved snapshot can be retried even after the underlying report has changed.
+      seconds = 18000;
+      expect((await post(op, path, approval)).json()).toEqual({ status: 'queued' });
       expect(await crmDeliveryStatus(event)).toBe('queued');
-      const day = new Date().toISOString().slice(0, 10);
-      const note = await getJson(env.S3_BUCKET, `crm-solidtime/${day}/${revision}.json`);
+      const note = await getJson(
+        env.S3_BUCKET,
+        `crm-solidtime/${approval.periodEnd}/${revision}.json`,
+      );
       expect(note).toMatchObject({ companyId, body: expect.stringContaining('Launch: 0.02 h') });
       expect(JSON.stringify(note)).not.toContain('Hidden');
     } finally {

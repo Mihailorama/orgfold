@@ -294,13 +294,20 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
     }
   }
   async function publish() {
-    if (!toPublish?.id || !toPublish.crm) return;
+    if (!report || !toPublish?.id || !toPublish.crm) return;
     setPublishing(true);
     setError('');
     try {
       const { status } = await api<{ status: 'queued' | 'delivered' }>(
         '/api/admin/stack/solidtime/crm',
-        { method: 'POST', json: { clientId: toPublish.id, revision: toPublish.crm.revision } },
+        {
+          method: 'POST',
+          json: {
+            clientId: toPublish.id,
+            revision: toPublish.crm.revision,
+            periodEnd: report.end.slice(0, 10),
+          },
+        },
       );
       toast.success(status === 'queued' ? 'CRM delivery queued' : 'This report is already in CRM');
     } catch (err) {

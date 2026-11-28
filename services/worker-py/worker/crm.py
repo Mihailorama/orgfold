@@ -184,7 +184,10 @@ class Twenty:
         if note is None:
             return False
         targets = await self._list("noteTargets", f"noteId[eq]:{_q(note['id'])}")
-        return any(target.get("targetCompanyId") == company_id for target in targets)
+        return any(
+            str(target.get("targetCompanyId", "")).lower() == company_id.lower()
+            for target in targets
+        )
 
     async def _create(self, plural: str, singular: str, body: dict[str, Any], key: str) -> Any:
         """POST, or the row that won the race for the unique `key` filter."""
@@ -481,16 +484,17 @@ class CrmActivities:
             doc = json.loads(await self.files.get(e.solidtimeKey))
         except NotFound:
             doc = None
-        company_id = e.solidtimeCompanyId
-        if not doc:
+        company_id = e.solidtimeCompanyId.lower()
+        if not doc or doc.get("delivered") is True:
             if await crm.has_company_note(e.eventId, company_id):
                 return "note"
             raise ApplicationError("The CRM snapshot expired before delivery", non_retryable=True)
-        if doc["companyId"] != company_id:
+        if doc["companyId"].lower() != company_id:
             raise ApplicationError("The CRM snapshot target changed", non_retryable=True)
         if not await crm.has_company(company_id):
             raise ApplicationError("The mapped CRM company does not exist", non_retryable=True)
         await crm.note(e.eventId, doc["title"], doc["body"], None, company_id)
         # Keep only a marker so a concurrent request cannot recreate the snapshot after delivery.
-        await self.files.put(e.solidtimeKey, b"{}")
+        marker = {"clientId": doc["clientId"], "companyId": company_id, "delivered": True}
+        await self.files.put(e.solidtimeKey, json.dumps(marker).encode())
         return "note"

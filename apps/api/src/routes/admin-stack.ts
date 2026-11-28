@@ -1,12 +1,13 @@
-import { stackPlans } from '@app/db';
+import { schema, stackPlans } from '@app/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
-import { db } from '../db.ts';
+import { db, pool } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
-import { putJson, s3Reachable } from '../s3.ts';
+import { getJson, putJson, s3Reachable } from '../s3.ts';
 import {
   hasSolidtimeReport,
   installedSolidtimeReady,
@@ -127,6 +128,7 @@ const solidtimeCompanyMappings = () =>
   solidtimeCrmCompanies(
     process.env.SOLIDTIME_CRM_ENABLED === 'true' ? process.env.SOLIDTIME_CRM_COMPANIES : undefined,
   );
+const SolidtimeDestination = z.object({ clientId: z.uuid(), companyId: z.uuid() });
 
 async function loadSolidtimeReport() {
   const mode = parseModes(env.STACK_MODES).get('solidtime');
@@ -311,7 +313,11 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       preHandler: requireOperator,
       schema: {
         hide: true,
-        body: z.object({ clientId: z.uuid(), revision: z.hex().length(64) }),
+        body: z.object({
+          clientId: z.uuid(),
+          revision: z.hex().length(64),
+          periodEnd: z.iso.date(),
+        }),
         response: {
           202: z.object({ status: z.enum(['queued', 'delivered']) }),
           401: ErrorBody,
@@ -328,33 +334,72 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           'Publishing hours needs a recent sign-in. Sign in again and reload the report.',
         );
       }
-      const { clientId, revision } = req.body;
+      const { clientId, revision, periodEnd } = req.body;
       const companyId = solidtimeCompanyMappings()?.[clientId];
       if (!companyId) throw httpError(404, 'This client has no CRM company mapping');
-      const report = await loadSolidtimeReport();
-      const client = report.clients.find((row) => row.id === clientId);
-      if (!client) throw httpError(409, 'The time report changed. Reload it before publishing.');
-      const snapshot = solidtimeCrmNote(report, client, companyId);
-      if (snapshot.revision !== revision)
-        throw httpError(409, 'The time report changed. Reload it before publishing.');
       const eventId = `solidtime:${revision}`;
-      const day = new Date().toISOString().slice(0, 10);
-      const solidtimeKey = `crm-solidtime/${day}/${revision}.json`;
-      const existing = await crmDeliveryStatus(eventId);
-      if (existing === 'queued' || existing === 'delivered')
-        return reply.code(202).send({ status: existing });
-      await putJson(solidtimeKey, snapshot.note, { once: true });
-      await db.transaction((tx) => auditPlatform(tx, req, 'solidtime.crm.approved', revision));
-      const started = await startCrmSync({
-        kind: 'solidtime.report',
-        eventId,
-        solidtimeKey,
-        solidtimeCompanyId: companyId,
-      });
-      const status = started ? 'queued' : await crmDeliveryStatus(eventId);
-      if (status !== 'queued' && status !== 'delivered')
-        throw httpError(409, 'CRM delivery failed. Confirm again to retry.');
-      return reply.code(202).send({ status });
+      const solidtimeKey = `crm-solidtime/${periodEnd}/${revision}.json`;
+      const connection = await pool.connect();
+      let locked = false;
+      let discard = true;
+      try {
+        const lock = await connection.query<{ acquired: boolean }>(
+          'select pg_try_advisory_lock(hashtextextended($1, 0)) as acquired',
+          [eventId],
+        );
+        discard = false;
+        locked = lock.rows[0]?.acquired === true;
+        if (!locked)
+          throw httpError(409, 'This report is already being queued. Try again in a moment.');
+        const existing = await crmDeliveryStatus(eventId);
+        if (existing) {
+          const stored = SolidtimeDestination.safeParse(await getJson(env.S3_BUCKET, solidtimeKey));
+          if (
+            !stored.success ||
+            stored.data.clientId !== clientId ||
+            stored.data.companyId !== companyId
+          ) {
+            throw httpError(409, 'The approved report expired or its CRM destination changed.');
+          }
+          if (existing !== 'failed') return reply.code(202).send({ status: existing });
+        } else {
+          const report = await loadSolidtimeReport();
+          const client = report.clients.find((row) => row.id === clientId);
+          if (!client || report.end.slice(0, 10) !== periodEnd)
+            throw httpError(409, 'The time report changed. Reload it before publishing.');
+          const snapshot = solidtimeCrmNote(report, client, companyId);
+          if (snapshot.revision !== revision)
+            throw httpError(409, 'The time report changed. Reload it before publishing.');
+          await putJson(solidtimeKey, { clientId, ...snapshot.note });
+        }
+        // Keep the session lock while committing the approval, then dispatch the external write.
+        await drizzle({ client: connection, schema }).transaction((tx) =>
+          auditPlatform(tx, req, 'solidtime.crm.approved', revision),
+        );
+        const started = await startCrmSync({
+          kind: 'solidtime.report',
+          eventId,
+          solidtimeKey,
+          solidtimeCompanyId: companyId,
+        });
+        const status = started ? 'queued' : await crmDeliveryStatus(eventId);
+        if (status !== 'queued' && status !== 'delivered')
+          throw httpError(409, 'CRM delivery failed. Confirm again to retry.');
+        return reply.code(202).send({ status });
+      } finally {
+        try {
+          if (locked) {
+            const unlock = await connection.query<{ released: boolean }>(
+              'select pg_advisory_unlock(hashtextextended($1, 0)) as released',
+              [eventId],
+            );
+            discard = unlock.rows[0]?.released !== true;
+          }
+        } catch {
+          discard = true;
+        }
+        connection.release(discard);
+      }
     },
   );
 

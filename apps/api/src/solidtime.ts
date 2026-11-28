@@ -49,7 +49,11 @@ type TimeReport = z.infer<typeof SolidtimeReport>;
 export function solidtimeCrmCompanies(raw: string | undefined): Record<string, string> | null {
   if (!raw) return {};
   try {
-    return z.record(z.uuid(), z.uuid()).parse(JSON.parse(raw));
+    const entries = Object.entries(z.record(z.uuid(), z.uuid()).parse(JSON.parse(raw)));
+    const companies = Object.fromEntries(
+      entries.map(([client, company]) => [client.toLowerCase(), company.toLowerCase()]),
+    );
+    return Object.keys(companies).length === entries.length ? companies : null;
   } catch {
     return null;
   }

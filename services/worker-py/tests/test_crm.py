@@ -229,11 +229,13 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company(
 ) -> None:
     fake = FakeTwenty()
     company_id = str(uuid.uuid4())
+    client_id = str(uuid.uuid4())
     fake.rows["companies"].append({"id": company_id, "name": "Mapped company"})
     files = AsyncMock(spec=S3)
     key = "crm-solidtime/2026-11-28/fixture.json"
     files.get.return_value = json.dumps(
         {
+            "clientId": client_id,
             "companyId": company_id,
             "title": "Solidtime hours, 2026-10-29 through 2026-11-27 UTC",
             "body": "Total: 1 h\n\n- Launch: 1 h",
@@ -241,14 +243,20 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company(
     ).encode()
     acts = fake.activities(pool, files)
     event = CrmEvent(
-        "solidtime.report", "solidtime:fixture", solidtimeKey=key, solidtimeCompanyId=company_id
+        "solidtime.report",
+        "solidtime:fixture",
+        solidtimeKey=key,
+        solidtimeCompanyId=company_id.upper(),
     )
     files.get.side_effect = NotFound(key)
     with pytest.raises(ApplicationError, match="snapshot expired"):
         await acts.sync(event)
     files.get.side_effect = None
     assert await acts.sync(event) == "note"
-    files.get.return_value = b"{}"
+    marker = json.dumps(
+        {"clientId": client_id, "companyId": company_id, "delivered": True}
+    ).encode()
+    files.get.return_value = marker
     assert await acts.sync(event) == "note"
     files.get.side_effect = NotFound(key)
     assert await acts.sync(event) == "note"
@@ -257,7 +265,7 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company(
     assert note["bodyV2"]["markdown"] == "Total: 1 h\n\n- Launch: 1 h"
     [target] = fake.rows["noteTargets"]
     assert (target["noteId"], target["targetCompanyId"]) == (note["id"], company_id)
-    files.put.assert_awaited_once_with(key, b"{}")
+    files.put.assert_awaited_once_with(key, marker)
 
 
 async def test_crm_lookup_failure_has_no_email_or_query_in_report() -> None:
