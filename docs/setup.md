@@ -203,7 +203,8 @@ or connect to an existing Solidtime instance and GLPI portal.
   use **Send to CRM** next to a mapped client and confirm the destination. The worker attaches one
   note with that client's displayed period and project hours. Unmapped clients and billing
   amounts are excluded. A changed report needs a new confirmation. The console confirms
-  queueing, and the `CrmSyncWorkflow` shows delivery status in Temporal.
+  queueing, and the `CrmSyncWorkflow` shows delivery status in Temporal. After a terminal failure,
+  confirm the report again to retry without duplicating an existing note.
 - **GLPI:** choose **Internal IT service desk (GLPI)** or run `pnpm run infra -- add glpi`.
   Enter the existing portal's HTTPS URL. Verification checks whether the portal responds.
   Staff open it from Stack and sign in with their GLPI accounts. [GLPI ticketing](https://www.glpi-project.org/en/ticketing-tool/)

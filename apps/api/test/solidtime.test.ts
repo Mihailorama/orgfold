@@ -76,18 +76,21 @@ it('reads completed time by client and project, with bounded same-origin name lo
       start: '2026-10-29T00:00:00Z',
       end: '2026-11-28T00:00:00Z',
       seconds: 5400,
+      hours: 1.5,
       clients: [
         {
           id: client,
           name: 'Customer',
           seconds: 3600,
-          projects: [{ id: project, name: 'Launch', seconds: 3600 }],
+          hours: 1,
+          projects: [{ id: project, name: 'Launch', seconds: 3600, hours: 1 }],
         },
         {
           id: null,
           name: null,
           seconds: 1800,
-          projects: [{ id: null, name: null, seconds: 1800 }],
+          hours: 0.5,
+          projects: [{ id: null, name: null, seconds: 1800, hours: 0.5 }],
         },
       ],
     });

@@ -39,12 +39,17 @@ export type ProjectCreated = {
 export const projectWorkflowId = (projectId: string) => `project-created-${projectId}`;
 
 /** Starts a workflow at most once per id. Returns false if that id already ran (or runs). */
-async function startOnce(type: string, workflowId: string, arg: object): Promise<boolean> {
+async function startOnce(
+  type: string,
+  workflowId: string,
+  arg: object,
+  retryFailed = false,
+): Promise<boolean> {
   try {
     await (await temporal()).workflow.start(type, {
       taskQueue: env.TEMPORAL_TASK_QUEUE,
       workflowId,
-      workflowIdReusePolicy: 'REJECT_DUPLICATE',
+      workflowIdReusePolicy: retryFailed ? 'ALLOW_DUPLICATE_FAILED_ONLY' : 'REJECT_DUPLICATE',
       args: [arg],
     });
     return true;
@@ -134,20 +139,26 @@ export type CrmEvent = {
   bookingKey?: string;
   supportKey?: string;
   solidtimeKey?: string;
+  solidtimeCompanyId?: string;
 };
 export const crmWorkflowId = (eventId: string) => `crm-${eventId}`;
-export async function crmEventSeen(eventId: string) {
+export async function crmDeliveryStatus(eventId: string) {
   try {
-    await (await temporal()).workflow.getHandle(crmWorkflowId(eventId)).describe();
-    return true;
+    const { status } = await (await temporal()).workflow
+      .getHandle(crmWorkflowId(eventId))
+      .describe();
+    if (status.name === 'COMPLETED') return 'delivered';
+    if (status.name === 'RUNNING' || status.name === 'CONTINUED_AS_NEW') return 'queued';
+    return 'failed';
   } catch (err) {
-    if (err instanceof WorkflowNotFoundError) return false;
+    if (err instanceof WorkflowNotFoundError) return null;
     throw err;
   }
 }
+export const crmEventSeen = async (eventId: string) => (await crmDeliveryStatus(eventId)) !== null;
 /** The worker writes to the CRM, or only logs without TWENTY_API_URL/KEY (dry run). */
 export const startCrmSync = (e: CrmEvent) =>
-  startOnce('CrmSyncWorkflow', crmWorkflowId(e.eventId), e);
+  startOnce('CrmSyncWorkflow', crmWorkflowId(e.eventId), e, e.kind === 'solidtime.report');
 
 /**
  * Contract with services/worker-py (worker/tracker.py): a redacted tracker item whose title and

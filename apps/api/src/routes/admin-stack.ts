@@ -18,7 +18,7 @@ import {
 } from '../solidtime.ts';
 import { catalog, connectFields } from '../stack-catalog.ts';
 import { staffWorkspaceAssignments } from '../staff-sso.ts';
-import { crmEventSeen, startCrmSync, startStackPlan } from '../temporal.ts';
+import { crmDeliveryStatus, startCrmSync, startStackPlan } from '../temporal.ts';
 import { httpError } from '../tenant.ts';
 import { encryptSecret } from '../webhook-secret.ts';
 import {
@@ -292,8 +292,9 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       const companies = solidtimeCompanyMappings();
       return {
         ...report,
+        ...(companies === null && { crmConfigurationInvalid: true as const }),
         clients: report.clients.map((client) => {
-          const companyId = client.id && companies[client.id];
+          const companyId = client.id && companies?.[client.id];
           return companyId
             ? {
                 ...client,
@@ -312,7 +313,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         hide: true,
         body: z.object({ clientId: z.uuid(), revision: z.hex().length(64) }),
         response: {
-          202: z.object({ status: z.enum(['queued', 'duplicate']) }),
+          202: z.object({ status: z.enum(['queued', 'delivered']) }),
           401: ErrorBody,
           404: ErrorBody,
           409: ErrorBody,
@@ -328,7 +329,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         );
       }
       const { clientId, revision } = req.body;
-      const companyId = solidtimeCompanyMappings()[clientId];
+      const companyId = solidtimeCompanyMappings()?.[clientId];
       if (!companyId) throw httpError(404, 'This client has no CRM company mapping');
       const report = await loadSolidtimeReport();
       const client = report.clients.find((row) => row.id === clientId);
@@ -339,11 +340,21 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       const eventId = `solidtime:${revision}`;
       const day = new Date().toISOString().slice(0, 10);
       const solidtimeKey = `crm-solidtime/${day}/${revision}.json`;
-      if (await crmEventSeen(eventId)) return reply.code(202).send({ status: 'duplicate' });
+      const existing = await crmDeliveryStatus(eventId);
+      if (existing === 'queued' || existing === 'delivered')
+        return reply.code(202).send({ status: existing });
       await putJson(solidtimeKey, snapshot.note, { once: true });
       await db.transaction((tx) => auditPlatform(tx, req, 'solidtime.crm.approved', revision));
-      const started = await startCrmSync({ kind: 'solidtime.report', eventId, solidtimeKey });
-      return reply.code(202).send({ status: started ? 'queued' : 'duplicate' });
+      const started = await startCrmSync({
+        kind: 'solidtime.report',
+        eventId,
+        solidtimeKey,
+        solidtimeCompanyId: companyId,
+      });
+      const status = started ? 'queued' : await crmDeliveryStatus(eventId);
+      if (status !== 'queued' && status !== 'delivered')
+        throw httpError(409, 'CRM delivery failed. Confirm again to retry.');
+      return reply.code(202).send({ status });
     },
   );
 

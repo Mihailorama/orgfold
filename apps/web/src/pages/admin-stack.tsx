@@ -258,15 +258,16 @@ function StackBody({ stack }: { stack: Stack }) {
   );
 }
 
-type Hours = { id: string | null; name: string | null; seconds: number };
+type Hours = { id: string | null; name: string | null; hours: number };
 type TimeReport = {
   start: string;
   end: string;
-  seconds: number;
+  hours: number;
+  crmConfigurationInvalid?: true;
   clients: (Hours & { projects: Hours[]; crm?: { companyId: string; revision: string } })[];
 };
-const hours = (seconds: number) =>
-  `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(seconds / 3600)} h`;
+const hours = (amount: number) =>
+  `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(amount)} h`;
 
 function SolidtimeHours({ configured }: { configured: boolean }) {
   const { data: session, isPending } = authClient.useSession();
@@ -297,11 +298,11 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
     setPublishing(true);
     setError('');
     try {
-      const { status } = await api<{ status: 'queued' | 'duplicate' }>(
+      const { status } = await api<{ status: 'queued' | 'delivered' }>(
         '/api/admin/stack/solidtime/crm',
         { method: 'POST', json: { clientId: toPublish.id, revision: toPublish.crm.revision } },
       );
-      toast.success(status === 'queued' ? 'CRM delivery queued' : 'This report was already queued');
+      toast.success(status === 'queued' ? 'CRM delivery queued' : 'This report is already in CRM');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not queue CRM delivery');
     } finally {
@@ -331,8 +332,11 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
         <div className="ph-no-capture ph-no-record ym-hide-content space-y-3 text-sm">
           <p className="text-muted-foreground">
             From {report.start.slice(0, 10)} to before {report.end.slice(0, 10)} ·{' '}
-            {hours(report.seconds)}
+            {hours(report.hours)}
           </p>
+          {report.crmConfigurationInvalid && (
+            <p role="alert">CRM company mappings must be a JSON object with UUIDs for both IDs.</p>
+          )}
           {report.clients.length ? (
             <ul className="space-y-2">
               {report.clients.map((client) => (
@@ -340,7 +344,7 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
                   <span className="font-medium">
                     {client.name ?? (client.id ? `Unlisted client (${client.id})` : 'No client')}
                   </span>{' '}
-                  · {hours(client.seconds)}
+                  · {hours(client.hours)}
                   {client.crm && (
                     <Button
                       variant="ghost"
@@ -357,7 +361,7 @@ function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
                       <li key={project.id ?? 'unassigned'}>
                         {project.name ??
                           (project.id ? `Unlisted project (${project.id})` : 'No project')}{' '}
-                        · {hours(project.seconds)}
+                        · {hours(project.hours)}
                       </li>
                     ))}
                   </ul>

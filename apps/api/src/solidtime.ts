@@ -29,11 +29,14 @@ const reportRow = named.extend({
   id: z.uuid().nullable(),
   name: z.string().nullable(),
   seconds: z.int().nonnegative(),
+  hours: z.number().nonnegative(),
 });
 export const SolidtimeReport = z.object({
   start: z.iso.datetime(),
   end: z.iso.datetime(),
   seconds: z.int().nonnegative(),
+  hours: z.number().nonnegative(),
+  crmConfigurationInvalid: z.literal(true).optional(),
   clients: z.array(
     reportRow.extend({
       projects: z.array(reportRow),
@@ -43,12 +46,12 @@ export const SolidtimeReport = z.object({
 });
 type TimeReport = z.infer<typeof SolidtimeReport>;
 
-export function solidtimeCrmCompanies(raw: string | undefined): Record<string, string> {
+export function solidtimeCrmCompanies(raw: string | undefined): Record<string, string> | null {
   if (!raw) return {};
   try {
     return z.record(z.uuid(), z.uuid()).parse(JSON.parse(raw));
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -58,7 +61,6 @@ export function solidtimeCrmNote(
   client: TimeReport['clients'][number],
   companyId: string,
 ) {
-  const hours = (seconds: number) => `${(seconds / 3600).toFixed(2)} h`;
   const plain = (label: string) =>
     label.replace(/\s+/g, ' ').replace(/[!"#$%&'()*+,./:;<=>?@[\\\]^_`{|}~-]/g, '\\$&');
   const projects = client.projects.toSorted((a, b) => (a.id ?? '').localeCompare(b.id ?? ''));
@@ -66,11 +68,11 @@ export function solidtimeCrmNote(
   const body = [
     `Period in UTC: ${report.start.slice(0, 10)} to before ${report.end.slice(0, 10)}`,
     `Client: ${plain(client.name ?? `Unlisted client (${client.id})`)}`,
-    `Total: ${hours(client.seconds)}`,
+    `Total: ${client.hours.toFixed(2)} h`,
     '',
     ...projects.map(
       (project) =>
-        `- ${plain(project.name ?? (project.id ? `Unlisted project (${project.id})` : 'No project'))}: ${hours(project.seconds)}`,
+        `- ${plain(project.name ?? (project.id ? `Unlisted project (${project.id})` : 'No project'))}: ${project.hours.toFixed(2)} h`,
     ),
   ].join('\n');
   const note = { companyId, title, body };
@@ -178,15 +180,18 @@ export async function solidtimeReport(
     getNames('/clients', ids(clients)),
     getNames('/projects', ids(clients.flatMap((client) => client.grouped_data ?? []))),
   ]);
+  const hours = (seconds: number) => Math.round(seconds / 36) / 100;
   const row = ({ key, seconds }: z.infer<typeof group>, names: Map<string, string>) => ({
     id: key,
     name: key ? (names.get(key) ?? null) : null,
     seconds,
+    hours: hours(seconds),
   });
   return {
     start,
     end,
     seconds: data.seconds,
+    hours: hours(data.seconds),
     clients: clients.map((client) => ({
       ...row(client, clientNames),
       projects: (client.grouped_data ?? []).map((project) => row(project, projectNames)),

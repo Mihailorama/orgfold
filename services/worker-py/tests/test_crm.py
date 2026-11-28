@@ -240,15 +240,24 @@ async def test_solidtime_report_links_one_note_to_the_explicit_company(
         }
     ).encode()
     acts = fake.activities(pool, files)
-    event = CrmEvent("solidtime.report", "solidtime:fixture", solidtimeKey=key)
+    event = CrmEvent(
+        "solidtime.report", "solidtime:fixture", solidtimeKey=key, solidtimeCompanyId=company_id
+    )
+    files.get.side_effect = NotFound(key)
+    with pytest.raises(ApplicationError, match="snapshot expired"):
+        await acts.sync(event)
+    files.get.side_effect = None
     assert await acts.sync(event) == "note"
+    files.get.return_value = b"{}"
+    assert await acts.sync(event) == "note"
+    files.get.side_effect = NotFound(key)
     assert await acts.sync(event) == "note"
     assert fake.count("POST", "notes") == 1
     [note] = fake.rows["notes"]
     assert note["bodyV2"]["markdown"] == "Total: 1 h\n\n- Launch: 1 h"
     [target] = fake.rows["noteTargets"]
     assert (target["noteId"], target["targetCompanyId"]) == (note["id"], company_id)
-    files.delete.assert_awaited_with(key)
+    files.put.assert_awaited_once_with(key, b"{}")
 
 
 async def test_crm_lookup_failure_has_no_email_or_query_in_report() -> None:

@@ -65,6 +65,7 @@ class CrmEvent:
     bookingKey: str = ""  # S3 key of the Booking (deleted once the note is written)
     supportKey: str = ""  # S3 key of the contact address (tawk.to)
     solidtimeKey: str = ""  # S3 key of an approved company hours snapshot
+    solidtimeCompanyId: str = ""
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,7 @@ class Crm(Protocol):
 
     async def company(self, app_org_id: str, name: str) -> str: ...
     async def has_company(self, company_id: str) -> bool: ...
+    async def has_company_note(self, event_id: str, company_id: str) -> bool: ...
     async def join(self, person: Contact, company_id: str) -> None:
         """Puts the person in the company unless they already belong to one."""
         ...
@@ -176,6 +178,13 @@ class Twenty:
 
     async def has_company(self, company_id: str) -> bool:
         return await self._find("companies", f"id[eq]:{_q(company_id)}") is not None
+
+    async def has_company_note(self, event_id: str, company_id: str) -> bool:
+        note = await self._find("notes", f"appEventId[eq]:{_q(event_id)}")
+        if note is None:
+            return False
+        targets = await self._list("noteTargets", f"noteId[eq]:{_q(note['id'])}")
+        return any(target.get("targetCompanyId") == company_id for target in targets)
 
     async def _create(self, plural: str, singular: str, body: dict[str, Any], key: str) -> Any:
         """POST, or the row that won the race for the unique `key` filter."""
@@ -471,10 +480,17 @@ class CrmActivities:
         try:
             doc = json.loads(await self.files.get(e.solidtimeKey))
         except NotFound:
-            return "gone"
-        company_id = str(doc["companyId"])
+            doc = None
+        company_id = e.solidtimeCompanyId
+        if not doc:
+            if await crm.has_company_note(e.eventId, company_id):
+                return "note"
+            raise ApplicationError("The CRM snapshot expired before delivery", non_retryable=True)
+        if doc["companyId"] != company_id:
+            raise ApplicationError("The CRM snapshot target changed", non_retryable=True)
         if not await crm.has_company(company_id):
             raise ApplicationError("The mapped CRM company does not exist", non_retryable=True)
         await crm.note(e.eventId, doc["title"], doc["body"], None, company_id)
-        await self.files.delete(e.solidtimeKey)
+        # Keep only a marker so a concurrent request cannot recreate the snapshot after delivery.
+        await self.files.put(e.solidtimeKey, b"{}")
         return "note"
