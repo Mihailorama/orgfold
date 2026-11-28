@@ -66,7 +66,7 @@ type Field = {
   entered: string | null;
 };
 type Stack = {
-  profile: { name: string; address: string; mailFrom: string | null };
+  profile: { name: string; address: string; mailFrom: string | null; paymentsConnected: boolean };
   reported: boolean;
   checkedAt: string;
   components: Component[];
@@ -180,6 +180,7 @@ function StackBody({ stack }: { stack: Stack }) {
         </dl>
       </Section>
 
+      {stack.reported && <SetupChecklist profile={stack.profile} />}
       <ModelBlock />
       {stack.reported && <PlanSection components={stack.components} />}
 
@@ -210,6 +211,40 @@ function StackBody({ stack }: { stack: Stack }) {
         </section>
       )}
     </>
+  );
+}
+
+function SetupChecklist({ profile }: { profile: Stack['profile'] }) {
+  const remaining = [
+    new URL(profile.address).hostname.endsWith('.sslip.io') && {
+      title: 'Use your own domain',
+      detail: 'Point your domain at this server and rerun pnpm run infra.',
+    },
+    !profile.mailFrom && {
+      title: 'Connect email',
+      detail: 'Run pnpm run infra -- add smtp and set up SPF and DKIM with your mail provider.',
+    },
+    !profile.paymentsConnected && {
+      title: 'Connect payments',
+      detail:
+        'Add your Stripe keys and webhook signing secret when you are ready to take payments.',
+    },
+  ].filter((item) => item !== false);
+  if (remaining.length === 0) return null;
+  return (
+    <Section title="Finish setup" description="You can use the workspace while these are deferred.">
+      <ul className="divide-y">
+        {remaining.map((item) => (
+          <li key={item.title} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div>
+              <p className="text-sm font-medium">{item.title}</p>
+              <p className="text-sm text-muted-foreground">{item.detail}</p>
+            </div>
+            <Badge variant="secondary">Do it later</Badge>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 

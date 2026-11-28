@@ -247,13 +247,16 @@ test('answers: valid ones pass, secrets and wrong choices are refused', () => {
   ]) {
     assert.match(errors, re);
   }
-  // Mail is the only way in (sign-in codes): it cannot be skipped or left out.
+  // Fresh setup can defer mail when it has an operator eligible for the SSH-only link.
   const noMail = answers();
   noMail.components.smtp = { mode: 'skip' };
-  assert.match(
-    validateAnswers(noMail).join('\n'),
-    /smtp: now required, it cannot be skip: run pnpm run infra -- add smtp/,
-  );
+  assert.match(validateAnswers(noMail).join('\n'), /name the first operator when deferring SMTP/);
+  noMail.operators = 'owner@example.test';
+  assert.deepEqual(validateAnswers(noMail), []);
+  const deferred = render(noMail, render(answers(), {}, { secrets }).env).env;
+  assert.match(deferred.STACK_MODES, /smtp:skip/);
+  assert.equal(deferred.SMTP_URL, undefined);
+  assert.equal(deferred.MAIL_FROM, undefined);
   delete noMail.components.smtp;
   assert.match(validateAnswers(noMail).join('\n'), /components\.smtp/);
 });
@@ -481,7 +484,7 @@ test('a plan from the Stack page runs only approved, for the same stack, catalog
     { component: 'core', mode: 'skip' },
     { component: 'postgres', mode: 'connect' }, // the base changes only through infra itself
     { component: 'langfuse', mode: 'install' }, // not available yet
-    { component: 'smtp', mode: 'skip' }, // not one of its modes
+    { component: 'smtp', mode: 'skip' }, // base changes require infra
     { component: 'nope', mode: 'install' },
   ]) {
     assert.match(checkPlan(plan({ actions: [action] }), modes), /outside the catalog/);

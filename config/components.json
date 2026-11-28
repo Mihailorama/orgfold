@@ -175,8 +175,9 @@
       "id": "smtp",
       "title": "Mail (SMTP)",
       "tier": "core",
-      "description": "Transactional mail (sign-in codes, invitations); required",
-      "modes": ["connect"],
+      "description": "Transactional mail (sign-in codes, invitations)",
+      "modes": ["skip", "connect"],
+      "labels": { "skip": "Do it later (first sign-in via a setup link)" },
       "connect": [
         {
           "key": "SMTP_URL",

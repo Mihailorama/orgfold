@@ -161,6 +161,8 @@ export function validateAnswers(a) {
     'operators: e-mail addresses, comma-separated',
   );
   need(/^\w[\w.-]*$/.test(a.images?.version ?? ''), 'images.version: a release tag, e.g. v1.0.0');
+  if (modeOf(a, byId.smtp) === 'skip')
+    need(Boolean(a.operators), 'operators: name the first operator when deferring SMTP');
   for (const c of catalog) {
     const ca = a.components?.[c.id];
     if (!ca) {
@@ -1020,6 +1022,19 @@ async function main() {
     throw error;
   }
   console.log(`\n${summary(a, out.env, release)}`);
+  if (interactive && cmd === 'setup' && modeOf(a, byId.smtp) === 'skip') {
+    // The link is a credential. Print it only to the interactive operator's terminal.
+    if (process.stdout.isTTY) {
+      const result = ssh(
+        out.env.DEPLOY_HOST,
+        `cd ${q(out.env.DEPLOY_PATH)} && docker compose exec -T api node apps/api/src/bootstrap-owner.ts`,
+        { capture: true },
+      );
+      if (result.status === 0)
+        console.log(`\nFirst sign-in link (expires in 5 minutes):\n${result.stdout.trim()}`);
+      else console.log('Connect SMTP to sign in again after the initial operator has been set up.');
+    }
+  }
   console.log(`\nDone: https://${a.domain}. Commit ${file} and ${envFile} (values are encrypted).`);
 }
 

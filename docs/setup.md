@@ -20,6 +20,19 @@ generated. Decision and alternatives: [ADR 0032](adr/0032-infra-setup.md). The d
 - For each component you **connect** rather than install: its URL and credentials (SMTP server,
   managed Postgres or S3, PostHog key, LLM provider key).
 
+For a first installation with no mail provider, choose **Do it later** when setup asks for SMTP.
+The interactive installer prints a private, one-use sign-in link for the first configured
+operator (ORGFOLD-130). Open it within five minutes. If it expires before use, run the installer
+again or issue a new link on the server from the deploy directory:
+
+```sh
+docker compose exec -T api node apps/api/src/bootstrap-owner.ts
+```
+
+Treat that terminal output as a sign-in credential. Once the operator exists, enroll a passkey
+and two-factor authentication. Connect email to enable emailed codes and invitations. The Stack
+page lists the domain, email and payments when their setup is still deferred.
+
 ## One command
 
 ```sh
@@ -64,15 +77,15 @@ The run ends with a receipt: what is installed and where, what is connected, and
 added yet with the command that adds it. Each component below can be added later: **install** it
 on the server, **connect** one you already have, or **skip** it.
 
-| Component | Install (on the server)                      | Connect                                      | Skip            |
-| --------- | -------------------------------------------- | -------------------------------------------- | --------------- |
-| Postgres  | Postgres 17 (`db` profile)                   | owner URL, app URL, Temporal's role          | -               |
-| S3        | SeaweedFS (`s3` profile), `s3.<domain>`      | endpoint, bucket, keys (AWS, R2, ...)        | -               |
-| SMTP      | -                                            | `SMTP_URL`, sender (required, base)          | -               |
-| Analytics | Umami (`analytics`), `umami.<domain>`        | PostHog key and host                         | off             |
-| LLM       | llm-cli for a subscription (Claude, ChatGPT) | provider, model, key (config/ai-models.json) | AI features off |
-| Vault     | Vaultwarden (`vault`), `vault.<domain>`      | Bitwarden Cloud or your Vaultwarden          | -               |
-| CRM       | Twenty (`crm`), `crm.<domain>`               | your Twenty: address and API key             | no CRM          |
+| Component | Install (on the server)                      | Connect                                      | Skip                         |
+| --------- | -------------------------------------------- | -------------------------------------------- | ---------------------------- |
+| Postgres  | Postgres 17 (`db` profile)                   | owner URL, app URL, Temporal's role          | -                            |
+| S3        | SeaweedFS (`s3` profile), `s3.<domain>`      | endpoint, bucket, keys (AWS, R2, ...)        | -                            |
+| SMTP      | -                                            | `SMTP_URL`, verified sender                  | First sign-in via setup link |
+| Analytics | Umami (`analytics`), `umami.<domain>`        | PostHog key and host                         | off                          |
+| LLM       | llm-cli for a subscription (Claude, ChatGPT) | provider, model, key (config/ai-models.json) | AI features off              |
+| Vault     | Vaultwarden (`vault`), `vault.<domain>`      | Bitwarden Cloud or your Vaultwarden          | -                            |
+| CRM       | Twenty (`crm`), `crm.<domain>`               | your Twenty: address and API key             | no CRM                       |
 
 Everything else (backups to off-site S3, Temporal UI, PII redaction, llm-cli, booking, Chatwoot,
 Stripe, Langfuse, error tracking) is listed in [config/components.json](../config/components.json)

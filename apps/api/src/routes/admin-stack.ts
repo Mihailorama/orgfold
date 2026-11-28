@@ -128,7 +128,12 @@ const Component = z.object({
   offers: z.array(Offer),
 });
 const Stack = z.object({
-  profile: z.object({ name: z.string(), address: z.string(), mailFrom: z.string().nullable() }),
+  profile: z.object({
+    name: z.string(),
+    address: z.string(),
+    mailFrom: z.string().nullable(),
+    paymentsConnected: z.boolean(),
+  }),
   reported: z.boolean(),
   checkedAt: z.string(),
   components: z.array(Component),
@@ -247,6 +252,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           name: env.APP_NAME,
           address: new URL(env.BETTER_AUTH_URL).origin,
           mailFrom: env.MAIL_FROM ?? null,
+          paymentsConnected: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
         },
         reported: modes.size > 0,
         checkedAt: new Date().toISOString(),
