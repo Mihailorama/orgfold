@@ -246,9 +246,20 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     if (mode !== 'connect') continue;
     for (const f of fields(c, ca)) {
       if (f.answerOnly) continue;
-      const v = f.secret
+      let v = f.secret
         ? (secrets[f.key] ?? current[f.key])
         : (ca[f.key] ?? (f.default === undefined ? undefined : expand(f.default)));
+      if (c.id === 's3' && f.key === 'S3_PUBLIC_ORIGIN') {
+        // A managed S3 endpoint can include a path. CSP needs its origin, while the signer
+        // must still receive the full endpoint. Keep accepting existing answers files.
+        const endpoint = v || env.S3_PUBLIC_ENDPOINT;
+        const parsed = endpoint && URL.parse(endpoint);
+        if (endpoint && (!parsed || parsed.protocol !== 'https:')) {
+          invalid.push(f.key);
+          continue;
+        }
+        v = parsed ? parsed.origin : '';
+      }
       if (v === undefined) missing.push(f.key);
       else if (f.validate && !new RegExp(f.validate).test(v)) invalid.push(f.key);
       else env[f.key] = v;

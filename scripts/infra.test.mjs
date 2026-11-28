@@ -63,6 +63,20 @@ test('preview addresses require a single public IPv4 server', () => {
   }
 });
 
+test('ORGFOLD-99: path-based S3 endpoints keep the signing path separate from the browser origin', () => {
+  const a = answers();
+  const endpoint = 'https://storage.example.test/storage/v1/s3';
+  a.components.s3 = {
+    mode: 'connect',
+    S3_ENDPOINT: endpoint,
+    S3_PUBLIC_ENDPOINT: endpoint,
+  };
+  assert.deepEqual(validateAnswers(a), []);
+  const { env } = render(a, {}, { secrets });
+  assert.equal(env.S3_PUBLIC_ENDPOINT, endpoint);
+  assert.equal(env.S3_PUBLIC_ORIGIN, 'https://storage.example.test');
+});
+
 test('apply builds the committed product on the target and completes only after verification', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-apply-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

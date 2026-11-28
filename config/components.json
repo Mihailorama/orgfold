@@ -127,9 +127,10 @@
         },
         {
           "key": "S3_PUBLIC_ORIGIN",
-          "prompt": "Origin of that endpoint (CSP)",
+          "prompt": "Override the browser origin (normally derived from the endpoint)",
           "secret": false,
-          "default": "{S3_PUBLIC_ENDPOINT}"
+          "default": "",
+          "validate": "^(https://.+)?$"
         },
         {
           "key": "S3_REGION",
