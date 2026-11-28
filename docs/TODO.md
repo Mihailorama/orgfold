@@ -4,11 +4,10 @@
   ([ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/), found 2026-11-28).
   The CLI claims the exact approval, blocks edits while applying, and verifies components
   before advancing the good image manifest. The database and admin API checks cover
-  competing applies and edits. Finish installation-wide serialization in `scripts/deploy.mjs`
-  across direct deploy, rollback and acceptance. Retain the complete verified configuration
-  (env, Compose and Caddy files) with the image manifest and prove rollback restores their
-  matching set. Extend the live stack version beyond component modes so intervening changes
-  to connection settings also invalidate old plans.
+  competing applies and edits. The deploy lock serializes direct deploy, rollback and acceptance,
+  and rollback restores the env, Compose and Caddy files from the verified manifest snapshot.
+  Verify this on a Compose host with real credentials. Extend the live stack version beyond
+  component modes so intervening changes to connection settings also invalidate old plans.
 - **Hermes on a subscription runs without tools** (ORGFOLD-122) (docs/app-builders.md). llm-cli
   answers text only (`services/llm-cli/src/server.ts` ignores `tools`, rejects `tool` messages and
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.

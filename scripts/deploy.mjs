@@ -132,13 +132,19 @@ const FILES = {
 const head = `set -eu
 mkdir -p ${q(dir)} && cd ${q(dir)}
 `;
-const locked = `${head}umask 077
+const locked = `trap 'exit 2' EXIT
+${head}umask 077
 exec 9>.deploy.lock
 flock -n -E 5 9 || {
   status=$?
-  if [ "$status" -eq 5 ]; then echo "another operation is changing this installation" >&2; fi
-  exit "$status"
+  if [ "$status" -eq 5 ]; then
+    echo "another operation is changing this installation" >&2
+    trap - EXIT
+    exit 5
+  fi
+  exit 2
 }
+trap - EXIT
 `;
 // ORGFOLD-98: keep a private snapshot of the manifest and matching runtime configuration.
 // Preserve the live file and directory inodes for Compose bind mounts.
@@ -203,7 +209,13 @@ cp release.env release.good.env.next
 mv release.good.env.next release.good.env`;
 // Change only installer-managed credentials whose declared value changed. Console logins
 // can contain refreshed credentials, so an ordinary re-deploy leaves their files alone.
-const loginFiles = `apply_logins() (
+const loginFiles = `save_login_baseline() (
+  if [ ! -f release.before-login.env ]; then
+    { if [ -f secrets.env ]; then cat secrets.env; fi; } > release.before-login.env.next
+    mv release.before-login.env.next release.before-login.env
+  fi
+)
+apply_logins() (
   set -eu
   old=$1
   value() { [ ! -f "$2" ] || sed -n "s/^$1=//p" "$2"; }
@@ -235,29 +247,48 @@ const loginFiles = `apply_logins() (
       docker run --rm --user 0 --entrypoint sh -v "$location:/s:ro" "$image" -c 'test -s "/s/$1"' sh "$1" </dev/null
     fi
   }
+  installed_digest() {
+    docker run --rm --user 0 --entrypoint sh -v "$location:/s:ro" "$image" -c '
+      if [ -f "/s/$1" ]; then sha256sum < "/s/$1"; else echo missing; fi
+    ' sh "$1" </dev/null
+  }
   for pair in LLM_CLI_CLAUDE_TOKEN:claude-1.token LLM_CLI_CODEX_AUTH:codex-1.auth.json; do
     key=\${pair%%:*}
     name=\${pair#*:}
     previous=$(value "$key" "$old")
     next=$(value "$key" secrets.env)
     receipt="$receipt_dir/$name"
-    expected=$(digest "$next")
-    if [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$expected" ]; then continue; fi
+    pending="$receipt.pending"
+    if [ "$key" = LLM_CLI_CODEX_AUTH ] && [ -n "$next" ]; then
+      printf '%s' "$next" | base64 -d >/dev/null
+      expected=$(printf '%s' "$next" | base64 -d | sha256sum | cut -d ' ' -f 1)
+    else
+      expected=$(digest "$next")
+    fi
+    if [ ! -f "$pending" ] && [ -f "$receipt" ] &&
+      [ "$(cat "$receipt")" = "$expected" ]; then continue; fi
     if [ -z "$next" ] && [ ! -f "$receipt" ] &&
       { [ "$previous_location" != "$location" ] || [ -z "$previous" ]; }; then
-      continue
+      if [ ! -f "$pending" ]; then continue; fi
+      actual=$(installed_digest "$name")
+      if [ "$(printf '%s' "$actual" | cut -d ' ' -f 1)" != "$(cat "$pending")" ]; then
+        rm "$pending"
+        continue
+      fi
     fi
-    if [ ! -f "$receipt" ] && [ "$previous_location" = "$location" ] &&
+    if [ ! -f "$receipt" ] && [ ! -f "$pending" ] && [ "$previous_location" = "$location" ] &&
       [ "$previous" = "$next" ] && present "$name"; then
       # Adopt a credential installed before receipts existed, including a refreshed login.
       :
     else
-      # A failed first write must never be mistaken for an existing managed login on retry.
-      if [ ! -f "$receipt" ]; then printf 'pending\\n' > "$receipt"; fi
+      # Keep the intent until the file and its receipt both agree.
+      if [ -n "$next" ] || [ ! -f "$pending" ]; then
+        printf '%s\\n' "$expected" > "$pending.next"
+        mv "$pending.next" "$pending"
+      fi
       if [ -z "$next" ]; then
         docker run --rm --user 0 --entrypoint sh -v "$location:/s" "$image" -c 'rm -f "/s/$1"' sh "$name" </dev/null
       else
-        [ "$key" != LLM_CLI_CODEX_AUTH ] || printf '%s' "$next" | base64 -d >/dev/null
         {
           if [ "$key" = LLM_CLI_CODEX_AUTH ]; then printf '%s' "$next" | base64 -d
           else printf '%s' "$next"; fi
@@ -273,6 +304,7 @@ const loginFiles = `apply_logins() (
     fi
     printf '%s\\n' "$expected" > "$receipt.next"
     mv "$receipt.next" "$receipt"
+    rm -f "$pending"
   done
 )
 `;
@@ -381,7 +413,7 @@ if [ ! -f release.pending ] && [ -f release.good.tar ] && tar -df release.good.t
   cp release.good.tar release.return.tar
 fi
 printf 'rollback\\n' > release.pending
-cp secrets.env release.before-login.env
+save_login_baseline
 restore_config release.prev.tar
 apply_logins release.before-login.env
 rm -f release.before-login.env
@@ -433,9 +465,8 @@ console.log(`deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n$
 // failure here needs no rollback.
 const staged = `${locked}${snapshots}${loginFiles}
 trap 'exit 2' EXIT
-rm -f release.before.tar release.before.pending release.before-login.env
+rm -f release.before.tar release.before.pending
 if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar; fi
-if [ -f secrets.env ]; then cp secrets.env release.before-login.env; fi
 if [ -f release.pending ]; then cp release.pending release.before.pending; fi
 umask 022
 mkdir -p infra/backup/bin
@@ -473,7 +504,9 @@ if [ -f release.good.tar ]; then
   tar -xOf release.prev.tar release.env > release.prev.env.next
   mv release.prev.env.next release.prev.env
 fi
-trap 'status=$?; if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then exit 1; fi' EXIT
+if [ -f release.before-login.env ]; then preserve_login_baseline=1; else preserve_login_baseline=0; fi
+save_login_baseline
+trap 'if [ "$?" -ne 0 ]; then exit 1; fi' EXIT
 printf 'starting\\n' > release.pending
 for f in ${Object.keys(FILES).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
 rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" sites/; done; rmdir sites.next
@@ -485,8 +518,10 @@ if ! docker compose run --rm -T migrate </dev/null; then
     restore_config release.before.tar
     if [ -f release.before.pending ]; then mv release.before.pending release.pending; else rm release.pending; fi
   fi
-  rm -f release.before.tar release.before-login.env
+  rm -f release.before.tar
+  if [ "$preserve_login_baseline" -eq 0 ]; then rm -f release.before-login.env; fi
   ${log(`migration failed ${version ?? 'pinned'}`).trim()}
+  trap - EXIT
   exit 3
 fi
 apply_logins release.before-login.env

@@ -22,20 +22,34 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   'run --rm')
     write=$3
     for arg do
-      case "$arg" in *:/s) location=$(printf '%s' "$arg" | sed 's|:/s$||');; esac
+      case "$arg" in
+        *:/s|*:/s:ro) location=$(printf '%s' "$arg" | sed 's|:/s.*$||');;
+        claude-1.token|codex-1.auth.json) file="$location/$arg";;
+        *sha256sum*) inspect=1;;
+        *'rm -f'*) remove=1;;
+      esac
     done
-    if [ "$write" = -i ]; then
+    if [ "\${inspect:-}" = 1 ]; then
+      if [ -f "$file" ]; then sha256sum < "$file"; else echo missing; fi
+    elif [ "\${remove:-}" = 1 ]; then
+      rm -f "$file"
+    elif [ "$write" = -i ]; then
       if [ "$DEPLOY_TEST_MIGRATE" = fail-login ]; then exit 5; fi
-      cat > "$location/claude-1.token"
+      cat > "$file"
+      if [ "$DEPLOY_TEST_MIGRATE" = interrupt-login ]; then exit 3; fi
     fi;;
 esac`,
   );
   executable('curl', 'echo "$*" >> "$DEPLOY_TEST_CURL"');
   const deploy = (domain, id, args, migrate = 'pass', holdLock = false) => {
     const image = `sha256:${id.repeat(64)}`;
+    const login =
+      domain === 'console.example.test'
+        ? ''
+        : `LLM_CLI_CLAUDE_TOKEN=fixture-${domain}\nLLM_CLI_CODEX_AUTH=${Buffer.from(`auth-${domain}`).toString('base64')}\n`;
     writeFileSync(
       input,
-      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=${domain === 'new.example.test' ? 'crm' : ''}\nIMAGE_LLM_CLI=stub:test\nLLM_CLI_CLAUDE_TOKEN=fixture-${domain}\n`,
+      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=${domain === 'new.example.test' ? 'crm' : ''}\nIMAGE_LLM_CLI=stub:test\n${login}`,
     );
     const nodeArgs = ['scripts/deploy.mjs', 'fixture', ...args];
     const command = holdLock
@@ -139,7 +153,32 @@ esac`,
   assert.match(read('secrets.env'), /LLM_CLI_CLAUDE_TOKEN=fixture-new.example.test/);
   run('new.example.test', 'b', ['--version', 'v2', '--skip-backup']);
   assert.equal(read(login), 'fixture-new.example.test');
+  assert.equal(read('llm-cli-secrets/codex-1.auth.json'), 'auth-new.example.test');
   writeFileSync(join(target, login), 'refreshed-in-console');
   run('new.example.test', 'b', ['--version', 'v2', '--skip-backup']);
   assert.equal(read(login), 'refreshed-in-console');
+
+  const interrupted = deploy(
+    'old.example.test',
+    'a',
+    ['--version', 'v3', '--skip-backup'],
+    'interrupt-login',
+  );
+  assert.match(interrupted.stderr, /deploy failed during activation/);
+  assert.equal(read(login), 'fixture-old.example.test');
+  run('new.example.test', 'b', ['--rollback']);
+  assert.equal(read(login), 'fixture-new.example.test');
+
+  run('console.example.test', 'a', ['--version', 'v4', '--skip-backup']);
+  rmSync(join(target, '.installer-logins'), { recursive: true });
+  writeFileSync(join(target, login), 'owned-by-console');
+  const unmanaged = deploy(
+    'new.example.test',
+    'b',
+    ['--version', 'v5', '--skip-backup'],
+    'fail-login',
+  );
+  assert.match(unmanaged.stderr, /deploy failed during activation/);
+  run('console.example.test', 'a', ['--rollback']);
+  assert.equal(read(login), 'owned-by-console');
 });
