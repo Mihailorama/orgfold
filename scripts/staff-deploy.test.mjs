@@ -26,10 +26,9 @@ const env = {
 
 test('managed seats get distinct state and credentials with ingress through the existing gate', () => {
   const out = staffDeployment(env, compose);
-  assert.match(
-    out.compose,
-    /^ {4}networks: \[default, builders, tests, seo, agents, staff-first, staff-second\]$/m,
-  );
+  assert.match(out.compose, /^ {6}builders:\n {8}aliases: \["\$\{APP_DOMAIN\}"\]$/m);
+  assert.match(out.compose, /^ {6}staff-first: \{\}$/m);
+  assert.match(out.compose, /^ {6}staff-second: \{\}$/m);
   assert.match(out.compose, /networks: \["staff-first"\]/);
   assert.match(out.compose, /networks: \["staff-second"\]/);
   assert.match(out.compose, /"OAUTH2_PROXY_ALLOWED_GROUPS":"agent-workspace:first"/);

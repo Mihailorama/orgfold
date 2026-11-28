@@ -126,8 +126,14 @@ services:
       - caddy_config:/config
     # builders: the app builders' own network (below); Caddy and the gate are the only way in.
     # agents: Hermes' network, with Caddy and llm-cli only.
-    networks: [default, builders, tests, seo, agents]
-
+    networks:
+      default: {}
+      builders:
+        aliases: ["${APP_DOMAIN}"]
+      tests: {}
+      seo: {}
+      agents: {}
+      # managed staff ingress networks
   # One-shot: schema migrations + app role. scripts/deploy.mjs runs it with `docker compose run`
   # BEFORE `up`: within one `up`, Compose recreates api/worker/web before waiting for it, so a
   # failing migration would stop the running release. depends_on below keeps the order anyway.
@@ -935,6 +941,40 @@ services:
   # that have no login of their own. Caddy asks it on every request to such a site (forward_auth,
   # the `gated` snippet in deploy/Caddyfile); only operators with two-factor get a token, so only
   # they get through. One callback for all sites at GATE_PUBLIC_URL, the cookie covers *.APP_DOMAIN.
+  # ORGFOLD-99: copy public trust only. The gate never mounts Caddy's private key storage.
+  gate-trust:
+    profiles: [gate]
+    image: caddy:2.11-alpine
+    logging: *logging
+    mem_limit: 32m
+    restart: "no"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      CADDY_TLS: ${CADDY_TLS:?set CADDY_TLS}
+    volumes:
+      - caddy_data:/caddy-data:ro
+      - gate_trust:/trust
+    depends_on:
+      caddy: { condition: service_started }
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 022
+        cat /etc/ssl/certs/ca-certificates.crt > /trust/provider.pem.next
+        if [ "$$CADDY_TLS" = internal ]; then
+          cert=/caddy-data/caddy/pki/authorities/local/root.crt
+          i=0
+          until [ -s "$$cert" ]; do
+            i=$$((i + 1))
+            [ "$$i" -lt 45 ] || { echo "Caddy did not publish its internal root certificate" >&2; exit 1; }
+            sleep 2
+          done
+          cat "$$cert" >> /trust/provider.pem.next
+        fi
+        mv /trust/provider.pem.next /trust/provider.pem
   gate:
     profiles: [gate]
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5@sha256:8498b0d0ef0a7b29686414000a08aee467f02d0299c9ed1e006a8f33fc017916
@@ -961,6 +1001,10 @@ services:
       OAUTH2_PROXY_REVERSE_PROXY: "true"
       OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_PROVIDER_CA_FILES: /etc/orgfold-trust/provider.pem
+    volumes: [gate_trust:/etc/orgfold-trust:ro]
+    depends_on:
+      gate-trust: { condition: service_completed_successfully, restart: true }
     networks: [builders]
 
   # --- App builders (docs/app-builders.md): agents build the company's internal apps. Each is a
@@ -1389,6 +1433,7 @@ volumes:
   # managed staff volumes
   caddy_data:
   caddy_config:
+  gate_trust:
   pgdata:
   s3data:
   vault_data:

@@ -296,13 +296,18 @@ export function staffDeployment(env, compose) {
       .map(([key, value]) => `      ${key}: ${yaml(value)}`)
       .join('\n'),
   );
-  const caddyNetworks = '    networks: [default, builders, tests, seo, agents]';
-  if (!compose.includes(caddyNetworks))
-    throw new Error('release does not support managed staff ingress');
-  compose = compose.replace(
-    caddyNetworks,
-    `${caddyNetworks.slice(0, -1)}, ${networks.join(', ')}]`,
-  );
+  const staffIngress = '      # managed staff ingress networks';
+  if (compose.includes(staffIngress)) {
+    insert(staffIngress, networks.map((key) => `      ${key}: {}`).join('\n'));
+  } else {
+    const caddyNetworks = '    networks: [default, builders, tests, seo, agents]';
+    if (!compose.includes(caddyNetworks))
+      throw new Error('release does not support managed staff ingress');
+    compose = compose.replace(
+      caddyNetworks,
+      `${caddyNetworks.slice(0, -1)}, ${networks.join(', ')}]`,
+    );
+  }
   insert('  # managed staff services', services.join('\n'));
   insert('  # managed staff volumes', volumes.map((key) => `  ${key}:`).join('\n'));
   insert('  # managed staff networks', networks.map((key) => `  ${key}:`).join('\n'));
