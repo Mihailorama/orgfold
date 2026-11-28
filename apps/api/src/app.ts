@@ -46,12 +46,14 @@ import { ssoClientIds } from './sso.ts';
 import {
   proposeStaffProjectDraft,
   readStaffProject,
+  readStaffTable,
   STAFF_ACCESS_CONTRACT,
   STAFF_AGENT_CLIENT,
   STAFF_SEAT,
   StaffDraftInput,
   StaffDraftReceipt,
   StaffProject,
+  StaffTable,
   staffWorkspaceGroup,
 } from './staff-sso.ts';
 import { bearerToken } from './tenant.ts';
@@ -428,6 +430,40 @@ export async function buildApp() {
       if (!token) return reply.code(401).send({ error: 'unauthorized' });
       const project = await readStaffProject(token, req.params.projectId);
       return project ? reply.send(project) : reply.code(404).send({ error: 'not found' });
+    },
+  );
+  app.get(
+    '/api/staff-agents/projects/:projectId/tables/:tableId',
+    {
+      config: {
+        rateLimit: {
+          max: env.API_KEY_RATE_LIMIT_PER_MINUTE,
+          timeWindow: '1 minute',
+          keyGenerator: (req) => {
+            const token = bearerToken(req);
+            return token
+              ? `staff-table:${createHash('sha256').update(token).digest('hex')}`
+              : req.ip;
+          },
+        },
+      },
+      schema: {
+        hide: true,
+        params: z.object({ projectId: z.uuid(), tableId: z.uuid() }),
+        response: {
+          200: StaffTable,
+          401: z.object({ error: z.string() }),
+          404: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send({ error: 'unauthorized' });
+      const { projectId, tableId } = req.params;
+      const table = await readStaffTable(token, projectId, tableId);
+      return table ? reply.send(table) : reply.code(404).send({ error: 'not found' });
     },
   );
   app.post(

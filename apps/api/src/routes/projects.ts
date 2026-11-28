@@ -6,7 +6,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { requireEntitlement } from '../billing/entitlements.ts';
 import { publishEvent } from '../events.ts';
-import { presignDownload, presignUpload } from '../s3.ts';
+import { attachmentKey, presignDownload, presignUpload } from '../s3.ts';
 import { activeStaffDraftGrants, staffDraftAuthorized } from '../staff-sso.ts';
 import { startProjectCreated } from '../temporal.ts';
 import { access, httpError, requireRole, withTenant } from '../tenant.ts';
@@ -76,8 +76,6 @@ const attachmentDto = ({
   createdBy: ___,
   ...a
 }: typeof attachments.$inferSelect) => toDto(a);
-const objectKey = (a: { orgId: string; projectId: string; id: string }) =>
-  `${a.orgId}/${a.projectId}/${a.id}`;
 
 export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
   const read = access('projects:read');
@@ -348,7 +346,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
         },
         (a) => a.id,
       );
-      const uploadUrl = await presignUpload(objectKey(row), row.contentType, row.size);
+      const uploadUrl = await presignUpload(attachmentKey(row), row.contentType, row.size);
       return reply.code(201).send({ attachment: attachmentDto(row), uploadUrl });
     },
   );
@@ -377,7 +375,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!found) throw httpError(404, 'not found');
         return found;
       });
-      return { url: await presignDownload(objectKey(row), row.filename) };
+      return { url: await presignDownload(attachmentKey(row), row.filename) };
     },
   );
 };

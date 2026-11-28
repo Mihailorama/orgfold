@@ -120,6 +120,7 @@ const Stack = z.object({
       active: z.boolean(),
       readableProjects: z.array(z.uuid()),
       draftableProjects: z.array(z.uuid()).optional(),
+      readableTables: z.array(z.uuid()).optional(),
     }),
   ),
 });

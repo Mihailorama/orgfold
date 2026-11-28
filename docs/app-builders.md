@@ -190,7 +190,16 @@ on the project and publishes the exact proposed description. Publication checks 
 and refuses a completed draft or one whose original description has changed. Both operations are
 audit-logged. People and agents with read access see the published description.
 
-Collaboration across external documents or channels and workload validation remain tracked in
+For a pilot with a shared table, upload a UTF-8 CSV or TSV (up to 8 KiB) to the project under
+**Files**. Use **Copy table ID** and add that ID to `tableIds` on each intended seat's existing grant.
+Keep the project in `projectIds`. Apply the encrypted deployment settings again. Stack lists the
+configured table IDs alongside the project grants. `read_company_table` accepts the project and
+table IDs, reads the file from private S3-compatible storage and returns bounded text to Hermes.
+Every read checks current membership and records the table ID in the audit log. The table contents
+reach the seat's configured model when it uses the tool. Use the existing owner-reviewed draft
+to publish a result based on the project brief and the table.
+
+Live external document or channel connectors and workload validation remain tracked in
 [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
 
 ## Not in the catalog yet

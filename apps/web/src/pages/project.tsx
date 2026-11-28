@@ -1,6 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { Check, Download, FileText, Pencil, ThumbsDown, ThumbsUp, Upload } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileText,
+  Pencil,
+  ThumbsDown,
+  ThumbsUp,
+  Upload,
+} from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AiBadge } from '@/components/ai-badge';
@@ -396,6 +405,22 @@ export function ProjectPage() {
                       {a.filename}
                     </span>
                     <span className="text-xs text-muted-foreground">{formatBytes(a.size)}</span>
+                    {isOwner &&
+                      ['text/csv', 'text/tab-separated-values'].includes(a.contentType) && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Copy table ID for ${a.filename}`}
+                          onClick={() =>
+                            navigator.clipboard.writeText(a.id).then(
+                              () => toast.success('Table ID copied'),
+                              () => toast.error('Could not copy table ID'),
+                            )
+                          }
+                        >
+                          <Copy />
+                        </Button>
+                      )}
                     <Button
                       variant="ghost"
                       size="icon"

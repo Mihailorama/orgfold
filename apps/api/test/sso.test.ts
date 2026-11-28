@@ -21,10 +21,15 @@ const legacyUserId = randomUUID();
 const legacyToken = randomBytes(32).toString('hex');
 const projectTokens = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
 const sharedProjectId = randomUUID();
+const launchBrief = 'Launch target: 7 approved listings.';
 const publishedUpdate = 'Five approved listings. Two remain before launch.';
 const privateProjectId = randomUUID();
 const otherOrgId = randomUUID();
 const outsideProjectId = randomUUID();
+const sharedTableId = randomUUID();
+const firstTableId = randomUUID();
+const outsideTableId = randomUUID();
+const tableCsv = 'stage,count\napproved,5\n';
 process.env.SSO_STAFF_AGENT_GATE_SECRET = secret;
 process.env.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = staffRedirect;
 process.env.STAFF_AGENT_SEATS = JSON.stringify({
@@ -46,6 +51,7 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
         membershipId: membershipIds[index],
         projectIds: [sharedProjectId, outsideProjectId, ...(index === 0 ? [privateProjectId] : [])],
         draftProjectIds: index === 0 ? [sharedProjectId, outsideProjectId] : [],
+        tableIds: [sharedTableId, outsideTableId, ...(index === 0 ? [firstTableId] : [])],
       },
     ]),
   ]),
@@ -53,6 +59,7 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
 const {
+  attachments,
   auditLog,
   user,
   member: orgMember,
@@ -61,6 +68,7 @@ const {
   staffProjectDrafts,
   withOrg,
 } = await import('@app/db');
+const { presignUpload } = await import('../src/s3.ts');
 const { eq } = await import('drizzle-orm');
 const { allowedOrigins, env } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
@@ -257,7 +265,12 @@ describe('staff single sign-on', () => {
     });
     await withOrg(db, staffOrgId, async (tx) => {
       await tx.insert(projects).values([
-        { id: sharedProjectId, orgId: staffOrgId, name: 'Shared product brief' },
+        {
+          id: sharedProjectId,
+          orgId: staffOrgId,
+          name: 'Shared product brief',
+          description: launchBrief,
+        },
         { id: privateProjectId, orgId: staffOrgId, name: 'Unshared draft' },
       ]);
     });
@@ -301,6 +314,31 @@ describe('staff single sign-on', () => {
         payload: { organizationId },
       });
     expect((await selectOrg(owner.cookie, staffOrgId)).statusCode).toBe(200);
+    for (const [id, orgId, projectId] of [
+      [sharedTableId, staffOrgId, sharedProjectId],
+      [firstTableId, staffOrgId, sharedProjectId],
+      [outsideTableId, otherOrgId, outsideProjectId],
+    ] as const) {
+      const row = {
+        id,
+        orgId,
+        projectId,
+        filename: 'review.csv',
+        contentType: 'text/csv',
+        size: Buffer.byteLength(tableCsv),
+      };
+      await withOrg(db, orgId, (tx) => tx.insert(attachments).values(row));
+      const url = await presignUpload(`${orgId}/${projectId}/${id}`, row.contentType, row.size);
+      expect(
+        (
+          await fetch(url, {
+            method: 'PUT',
+            headers: { 'content-type': row.contentType },
+            body: tableCsv,
+          })
+        ).ok,
+      ).toBe(true);
+    }
     const draftList = `/api/projects/${sharedProjectId}/staff-drafts`;
     const publish = (id: string, cookie = owner.cookie) =>
       app.inject({
@@ -359,15 +397,35 @@ describe('staff single sign-on', () => {
       const agent = await staffTools(projectTokens[index]!);
       expect((await agent.listTools()).tools.map(({ name }) => name)).toEqual([
         'get_company_project',
+        'read_company_table',
         ...(index === 0 ? ['propose_company_project_update'] : []),
       ]);
       const project = (id: string) =>
         agent.callTool({ name: 'get_company_project', arguments: { id } });
+      const readTable = (id: string, tableId: string) =>
+        agent.callTool({ name: 'read_company_table', arguments: { id, tableId } });
+      const downloadTable = (id: string, tableId: string, method: 'GET' | 'PATCH' = 'GET') =>
+        app.inject({
+          method,
+          url: `/api/staff-agents/projects/${id}/tables/${tableId}`,
+          headers: { authorization: `Bearer ${projectTokens[index]}` },
+        });
+      expect((await readTable(sharedProjectId, sharedTableId)).structuredContent).toEqual({
+        id: sharedTableId,
+        filename: 'review.csv',
+        content: tableCsv,
+      });
+      expect((await downloadTable(sharedProjectId, firstTableId)).statusCode).toBe(
+        index === 0 ? 200 : 404,
+      );
+      expect((await downloadTable(sharedProjectId, sharedTableId, 'PATCH')).statusCode).toBe(404);
+      expect((await downloadTable(privateProjectId, sharedTableId)).statusCode).toBe(404);
+      expect((await readTable(outsideProjectId, outsideTableId)).isError).toBe(true);
       const brief = StaffProject.parse((await project(sharedProjectId)).structuredContent);
       expect(brief).toMatchObject({
         id: sharedProjectId,
         name: 'Shared product brief',
-        description: index === 0 ? null : publishedUpdate,
+        description: index === 0 ? launchBrief : publishedUpdate,
       });
       expect((await tool(privateProjectId)).statusCode).toBe(index === 0 ? 200 : 404);
       expect((await tool(outsideProjectId)).statusCode).toBe(404);
@@ -402,7 +460,7 @@ describe('staff single sign-on', () => {
         const stale = await draftId('Different result');
         expect(
           StaffProject.parse((await project(sharedProjectId)).structuredContent).description,
-        ).toBeNull();
+        ).toBe(launchBrief);
         expect((await publish(approved, employee.cookie)).statusCode).toBe(403);
         const [prior] = await withOrg(db, staffOrgId, (tx) =>
           tx
@@ -456,6 +514,7 @@ describe('staff single sign-on', () => {
       expect([401, 403]).toContain((await userinfo()).statusCode);
       expect((await check(label)).statusCode).toBe(403);
       expect((await tool(sharedProjectId)).statusCode).toBe(404);
+      expect((await downloadTable(sharedProjectId, sharedTableId)).statusCode).toBe(404);
       await expect(project(sharedProjectId)).rejects.toThrow('invalid API key');
       await agent.close();
       const denied = await refresh(refresh_token, staffGate);
@@ -479,6 +538,15 @@ describe('staff single sign-on', () => {
         .where(eq(auditLog.target, sharedProjectId)),
     );
     expect([...new Set(reads.map(({ actorId }) => actorId))].sort()).toEqual([...staffIds].sort());
+    const tableReads = await withOrg(db, staffOrgId, (tx) =>
+      tx
+        .select({ actorId: auditLog.actorId, action: auditLog.action })
+        .from(auditLog)
+        .where(eq(auditLog.target, sharedTableId)),
+    );
+    expect(tableReads).toHaveLength(2);
+    expect(tableReads.map(({ actorId }) => actorId).sort()).toEqual([...staffIds].sort());
+    expect(tableReads.every(({ action }) => action === 'staff_agent.table.read')).toBe(true);
     const outsider = await token(
       location(await start(member)).searchParams.get('code')!,
       staffGate,

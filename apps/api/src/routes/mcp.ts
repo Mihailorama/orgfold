@@ -9,12 +9,13 @@ import {
   StaffDraftInput,
   StaffDraftReceipt,
   StaffProject,
+  StaffTable,
   verifyStaffProjectKey,
 } from '../staff-sso.ts';
 import { bearerToken, type Scope, verifiedKey } from '../tenant.ts';
 import { Id, Project, ProjectInput } from './projects.ts';
 
-type ToolScope = Scope | 'staff-project:read' | 'staff-project:propose';
+type ToolScope = Scope | 'staff-project:read' | 'staff-project:propose' | 'staff-table:read';
 
 /**
  * MCP server for organization API keys and scoped staff tools (docs/mcp.md): Streamable HTTP at /mcp,
@@ -68,6 +69,24 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
           annotations: read,
         },
         ({ id }) => rest(req, 'get_company_project', 'GET', `/api/staff-agents/projects/${id}`),
+      );
+    }
+    if (scopes.has('staff-table:read')) {
+      mcp.registerTool(
+        'read_company_table',
+        {
+          description: 'Read one shared company CSV or TSV table as UTF-8 text.',
+          inputSchema: Id.extend({ tableId: z.uuid() }),
+          outputSchema: StaffTable,
+          annotations: read,
+        },
+        ({ id, tableId }) =>
+          rest(
+            req,
+            'read_company_table',
+            'GET',
+            `/api/staff-agents/projects/${id}/tables/${tableId}`,
+          ),
       );
     }
     if (scopes.has('staff-project:propose')) {
@@ -167,9 +186,11 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       }
       const scopes = new Set<ToolScope>(
         staff
-          ? staff.mayDraft
-            ? ['staff-project:read', 'staff-project:propose']
-            : ['staff-project:read']
+          ? [
+              'staff-project:read',
+              ...(staff.mayDraft ? ['staff-project:propose' as const] : []),
+              ...(staff.mayReadTables ? ['staff-table:read' as const] : []),
+            ]
           : Object.entries(key?.permissions ?? {}).flatMap(([r, actions]) =>
               actions.map((a) => `${r}:${a}` as Scope),
             ),

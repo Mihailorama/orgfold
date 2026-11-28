@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  attachments,
   auditLog,
   member,
   organization,
@@ -10,9 +11,10 @@ import {
   withOrg,
 } from '@app/db';
 import { APIError } from 'better-auth/api';
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from './db.ts';
+import { attachmentKey, readAttachmentText } from './s3.ts';
 
 export const STAFF_AGENT_CLIENT = 'staff-agent-gate';
 export const STAFF_ACCESS_CONTRACT = 'membership-v1';
@@ -29,6 +31,8 @@ export const StaffDraftInput = z.object({
   revision: StaffProject.shape.revision,
 });
 export const StaffDraftReceipt = z.object({ id: z.uuid() });
+export const StaffTable = z.object({ id: z.uuid(), filename: z.string(), content: z.string() });
+const MAX_TABLE_BYTES = 8 * 1024;
 const projectRevision = (id: string, description: string | null) =>
   createHash('sha256')
     .update(JSON.stringify([id, description]))
@@ -52,6 +56,7 @@ const config = z.object({
           membershipId: z.string().min(1).optional(),
           projectIds: z.array(z.uuid()).min(1),
           draftProjectIds: z.array(z.uuid()).default([]),
+          tableIds: z.array(z.uuid()).default([]),
         })
         .refine((grant) => grant.draftProjectIds.every((id) => grant.projectIds.includes(id))),
     )
@@ -106,12 +111,14 @@ export async function staffWorkspaceAssignments() {
       (grant) => grant.userId === userId && grant.membershipId === seat.membershipId,
     );
     const draftableProjects = [...new Set(grants.flatMap((grant) => grant.draftProjectIds))];
+    const readableTables = [...new Set(grants.flatMap((grant) => grant.tableIds))];
     return {
       name: seat.name,
       userId,
       active: memberships.get(seat.membershipId) === userId,
       readableProjects: [...new Set(grants.flatMap((grant) => grant.projectIds))],
       ...(draftableProjects.length ? { draftableProjects } : {}),
+      ...(readableTables.length ? { readableTables } : {}),
     };
   });
 }
@@ -171,7 +178,12 @@ export async function verifyStaffProjectKey(token: string) {
   const grant = staffProjectGrant(token);
   if (!grant || !(await hasStaffMembership(db, grant.orgId, grant.membershipId, grant.userId)))
     return null;
-  return { orgId: grant.orgId, userId: grant.userId, mayDraft: grant.draftProjectIds.length > 0 };
+  return {
+    orgId: grant.orgId,
+    userId: grant.userId,
+    mayDraft: grant.draftProjectIds.length > 0,
+    mayReadTables: grant.tableIds.length > 0,
+  };
 }
 
 export async function readStaffProject(token: string, projectId: string) {
@@ -194,6 +206,37 @@ export async function readStaffProject(token: string, projectId: string) {
       target: project.id,
     });
     return { ...project, revision: projectRevision(project.id, project.description) };
+  });
+}
+
+// ORGFOLD-142: share a specific table, without handing the agent a reusable S3 URL.
+export async function readStaffTable(token: string, projectId: string, tableId: string) {
+  const grant = staffProjectGrant(token);
+  if (!grant?.projectIds.includes(projectId) || !grant.tableIds.includes(tableId)) return null;
+  return withOrg(db, grant.orgId, async (tx) => {
+    if (!(await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId, true)))
+      return null;
+    const [table] = await tx
+      .select(getTableColumns(attachments))
+      .from(attachments)
+      .innerJoin(projects, eq(attachments.projectId, projects.id))
+      .where(and(eq(attachments.id, tableId), eq(attachments.projectId, projectId)));
+    if (
+      !table ||
+      !['text/csv', 'text/tab-separated-values'].includes(table.contentType) ||
+      table.size < 1 ||
+      table.size > MAX_TABLE_BYTES
+    )
+      return null;
+    const content = await readAttachmentText(attachmentKey(table), table.size);
+    if (content === null) return null;
+    await tx.insert(auditLog).values({
+      orgId: grant.orgId,
+      actorId: grant.userId,
+      action: 'staff_agent.table.read',
+      target: table.id,
+    });
+    return { id: table.id, filename: table.filename, content };
   });
 }
 

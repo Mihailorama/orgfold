@@ -79,6 +79,7 @@ type Stack = {
     active?: boolean;
     readableProjects: string[];
     draftableProjects?: string[];
+    readableTables?: string[];
   }[];
 };
 
@@ -227,6 +228,15 @@ function StackBody({ stack }: { stack: Stack }) {
                 ) : (
                   <span className="text-muted-foreground">No project grants</span>
                 )}
+                {seat.readableTables?.length ? (
+                  <ul className="list-disc space-y-1 ps-5" aria-label="Configured table IDs">
+                    {seat.readableTables.map((id) => (
+                      <li key={id} className="break-all">
+                        Read table {id}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </li>
             ))}
           </ul>
