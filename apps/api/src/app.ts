@@ -54,9 +54,11 @@ import {
   StaffDraftReceipt,
   StaffProject,
   StaffTable,
+  StaffWorkspace,
+  staffWorkspaceAssignments,
   staffWorkspaceGroup,
 } from './staff-sso.ts';
-import { bearerToken } from './tenant.ts';
+import { bearerToken, requireRole } from './tenant.ts';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -409,6 +411,14 @@ export async function buildApp() {
             : 403,
         )
         .send();
+    },
+  );
+  app.get(
+    '/api/staff-agents/access',
+    { preHandler: requireRole('owner'), schema: { response: { 200: z.array(StaffWorkspace) } } },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      return staffWorkspaceAssignments(req.tenant.orgId);
     },
   );
   app.get(

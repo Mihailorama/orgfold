@@ -13,6 +13,7 @@ import {
 import { APIError } from 'better-auth/api';
 import { and, eq, getTableColumns, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
+import { isStaffTable, MAX_STAFF_TABLE_BYTES } from '../../../config/staff-table.ts';
 import { db } from './db.ts';
 import { attachmentKey, readAttachmentText } from './s3.ts';
 
@@ -32,7 +33,14 @@ export const StaffDraftInput = z.object({
 });
 export const StaffDraftReceipt = z.object({ id: z.uuid() });
 export const StaffTable = z.object({ id: z.uuid(), filename: z.string(), content: z.string() });
-const MAX_TABLE_BYTES = 8 * 1024;
+export const StaffWorkspace = z.object({
+  name: z.string(),
+  userId: z.string(),
+  active: z.boolean(),
+  readableProjects: z.array(z.uuid()),
+  draftableProjects: z.array(z.uuid()).optional(),
+  readableTables: z.array(z.uuid()).optional(),
+});
 const projectRevision = (id: string, description: string | null) =>
   createHash('sha256')
     .update(JSON.stringify([id, description]))
@@ -96,8 +104,8 @@ function readConfig() {
 
 const staff = readConfig();
 
-export async function staffWorkspaceAssignments() {
-  if (!staff) return [];
+export async function staffWorkspaceAssignments(orgId?: string) {
+  if (!staff || (orgId !== undefined && orgId !== staff.orgId)) return [];
   const seats = Object.entries(staff.seats);
   if (!seats.length) return [];
   const memberships = await activeStaffMemberships(
@@ -223,9 +231,9 @@ export async function readStaffTable(token: string, projectId: string, tableId: 
       .where(and(eq(attachments.id, tableId), eq(attachments.projectId, projectId)));
     if (
       !table ||
-      !['text/csv', 'text/tab-separated-values'].includes(table.contentType) ||
+      !isStaffTable(table.filename, table.contentType) ||
       table.size < 1 ||
-      table.size > MAX_TABLE_BYTES
+      table.size > MAX_STAFF_TABLE_BYTES
     )
       return null;
     const content = await readAttachmentText(attachmentKey(table), table.size);

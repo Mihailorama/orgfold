@@ -11,6 +11,7 @@ import { BrandMark } from '@/components/patterns/brand-mark';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { PageContainer, PageHeader } from '@/components/patterns/page-header';
 import { QueryView } from '@/components/patterns/states';
+import { type StaffWorkspace, StaffWorkspaceList } from '@/components/staff-workspace-list';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -73,14 +74,7 @@ type Stack = {
   checkedAt: string;
   components: Component[];
   solidtimeReportConfigured?: boolean;
-  staffWorkspaces?: {
-    name: string;
-    userId: string;
-    active?: boolean;
-    readableProjects: string[];
-    draftableProjects?: string[];
-    readableTables?: string[];
-  }[];
+  staffWorkspaces?: StaffWorkspace[];
 };
 
 const GROUPS: [Group, string][] = [
@@ -206,40 +200,7 @@ function StackBody({ stack }: { stack: Stack }) {
           title="Staff workspace access"
           description="Project permissions configured for each seat."
         >
-          <ul className="space-y-3 text-sm">
-            {stack.staffWorkspaces.map((seat) => (
-              <li key={seat.name} className="grid gap-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{seat.name}</span>
-                  <Badge variant="secondary">
-                    {seat.active === undefined ? 'Configured' : seat.active ? 'Active' : 'Blocked'}
-                  </Badge>
-                </div>
-                <span className="break-all text-muted-foreground">User {seat.userId}</span>
-                {seat.readableProjects.length ? (
-                  <ul className="list-disc space-y-1 ps-5" aria-label="Configured project IDs">
-                    {seat.readableProjects.map((id) => (
-                      <li key={id} className="break-all">
-                        {id}
-                        {seat.draftableProjects?.includes(id) && ' · Can propose updates'}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="text-muted-foreground">No project grants</span>
-                )}
-                {seat.readableTables?.length ? (
-                  <ul className="list-disc space-y-1 ps-5" aria-label="Configured table IDs">
-                    {seat.readableTables.map((id) => (
-                      <li key={id} className="break-all">
-                        Read table {id}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          <StaffWorkspaceList workspaces={stack.staffWorkspaces} />
         </Section>
       ) : null}
       {stack.reported && <PlanSection components={stack.components} />}

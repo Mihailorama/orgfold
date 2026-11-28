@@ -29,6 +29,8 @@ const outsideProjectId = randomUUID();
 const sharedTableId = randomUUID();
 const firstTableId = randomUUID();
 const outsideTableId = randomUUID();
+const binaryTableId = randomUUID();
+const largeTableId = randomUUID();
 const tableCsv = 'stage,count\napproved,5\n';
 process.env.SSO_STAFF_AGENT_GATE_SECRET = secret;
 process.env.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = staffRedirect;
@@ -51,7 +53,11 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
         membershipId: membershipIds[index],
         projectIds: [sharedProjectId, outsideProjectId, ...(index === 0 ? [privateProjectId] : [])],
         draftProjectIds: index === 0 ? [sharedProjectId, outsideProjectId] : [],
-        tableIds: [sharedTableId, outsideTableId, ...(index === 0 ? [firstTableId] : [])],
+        tableIds: [
+          sharedTableId,
+          outsideTableId,
+          ...(index === 0 ? [firstTableId, binaryTableId, largeTableId] : []),
+        ],
       },
     ]),
   ]),
@@ -68,7 +74,7 @@ const {
   staffProjectDrafts,
   withOrg,
 } = await import('@app/db');
-const { presignUpload } = await import('../src/s3.ts');
+const { ensureBucket, presignUpload } = await import('../src/s3.ts');
 const { eq } = await import('drizzle-orm');
 const { allowedOrigins, env } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
@@ -314,18 +320,42 @@ describe('staff single sign-on', () => {
         payload: { organizationId },
       });
     expect((await selectOrg(owner.cookie, staffOrgId)).statusCode).toBe(200);
+    await db.insert(orgMember).values({
+      id: randomUUID(),
+      userId: owner.id,
+      organizationId: otherOrgId,
+      role: 'owner',
+      createdAt: new Date(),
+    });
+    const workspaceAccess = (cookie: string) =>
+      app.inject({ url: '/api/staff-agents/access', headers: { cookie, origin } });
+    expect((await selectOrg(owner.cookie, otherOrgId)).statusCode).toBe(200);
+    expect((await workspaceAccess(owner.cookie)).json()).toEqual([]);
+    expect((await selectOrg(owner.cookie, staffOrgId)).statusCode).toBe(200);
+    await ensureBucket();
     for (const [id, orgId, projectId] of [
       [sharedTableId, staffOrgId, sharedProjectId],
       [firstTableId, staffOrgId, sharedProjectId],
       [outsideTableId, otherOrgId, outsideProjectId],
+      [binaryTableId, staffOrgId, sharedProjectId],
+      [largeTableId, staffOrgId, sharedProjectId],
     ] as const) {
+      const isTsv = id === firstTableId;
+      const body =
+        id === binaryTableId
+          ? Uint8Array.of(0xff)
+          : id === largeTableId
+            ? 'x'.repeat(8193)
+            : isTsv
+              ? tableCsv.replaceAll(',', '\t')
+              : tableCsv;
       const row = {
         id,
         orgId,
         projectId,
-        filename: 'review.csv',
-        contentType: 'text/csv',
-        size: Buffer.byteLength(tableCsv),
+        filename: isTsv ? 'review.tsv' : 'review.csv',
+        contentType: isTsv ? 'application/octet-stream' : 'text/csv',
+        size: typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength,
       };
       await withOrg(db, orgId, (tx) => tx.insert(attachments).values(row));
       const url = await presignUpload(`${orgId}/${projectId}/${id}`, row.contentType, row.size);
@@ -334,7 +364,7 @@ describe('staff single sign-on', () => {
           await fetch(url, {
             method: 'PUT',
             headers: { 'content-type': row.contentType },
-            body: tableCsv,
+            body,
           })
         ).ok,
       ).toBe(true);
@@ -415,9 +445,11 @@ describe('staff single sign-on', () => {
         filename: 'review.csv',
         content: tableCsv,
       });
-      expect((await downloadTable(sharedProjectId, firstTableId)).statusCode).toBe(
-        index === 0 ? 200 : 404,
-      );
+      const tsv = await downloadTable(sharedProjectId, firstTableId);
+      expect(tsv.statusCode).toBe(index === 0 ? 200 : 404);
+      if (index === 0) expect(tsv.json().content).toBe(tableCsv.replaceAll(',', '\t'));
+      expect((await downloadTable(sharedProjectId, binaryTableId)).statusCode).toBe(404);
+      expect((await downloadTable(sharedProjectId, largeTableId)).statusCode).toBe(404);
       expect((await downloadTable(sharedProjectId, sharedTableId, 'PATCH')).statusCode).toBe(404);
       expect((await downloadTable(privateProjectId, sharedTableId)).statusCode).toBe(404);
       expect((await readTable(outsideProjectId, outsideTableId)).isError).toBe(true);
@@ -439,6 +471,16 @@ describe('staff single sign-on', () => {
         index === 0 ? [sharedProjectId, outsideProjectId] : undefined,
       );
       expect((await selectOrg(employee.cookie, staffOrgId)).statusCode).toBe(200);
+      expect((await workspaceAccess(employee.cookie)).statusCode).toBe(403);
+      const inventory = await workspaceAccess(owner.cookie);
+      expect(inventory.statusCode, inventory.body).toBe(200);
+      expect(inventory.json()).toContainEqual(
+        expect.objectContaining({
+          name: label,
+          active: true,
+          readableTables: expect.arrayContaining([sharedTableId]),
+        }),
+      );
       expect(
         (await app.inject({ url: draftList, headers: { cookie: employee.cookie, origin } }))
           .statusCode,
@@ -511,6 +553,9 @@ describe('staff single sign-on', () => {
       await db.delete(orgMember).where(eq(orgMember.id, membershipId));
       if (beforeRevocation) expect((await publish(beforeRevocation)).statusCode).toBe(409);
       expect(await assignment()).toMatchObject({ active: false });
+      expect((await workspaceAccess(owner.cookie)).json()).toContainEqual(
+        expect.objectContaining({ name: label, active: false }),
+      );
       expect([401, 403]).toContain((await userinfo()).statusCode);
       expect((await check(label)).statusCode).toBe(403);
       expect((await tool(sharedProjectId)).statusCode).toBe(404);

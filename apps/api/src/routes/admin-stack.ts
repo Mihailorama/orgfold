@@ -19,7 +19,7 @@ import {
   solidtimeReport,
 } from '../solidtime.ts';
 import { catalog, connectFields } from '../stack-catalog.ts';
-import { staffWorkspaceAssignments } from '../staff-sso.ts';
+import { StaffWorkspace, staffWorkspaceAssignments } from '../staff-sso.ts';
 import { crmDeliveryStatus, startCrmSync, startStackPlan } from '../temporal.ts';
 import { httpError } from '../tenant.ts';
 import { encryptSecret } from '../webhook-secret.ts';
@@ -113,16 +113,7 @@ const Stack = z.object({
   checkedAt: z.string(),
   components: z.array(Component),
   solidtimeReportConfigured: z.boolean().optional(),
-  staffWorkspaces: z.array(
-    z.object({
-      name: z.string(),
-      userId: z.string(),
-      active: z.boolean(),
-      readableProjects: z.array(z.uuid()),
-      draftableProjects: z.array(z.uuid()).optional(),
-      readableTables: z.array(z.uuid()).optional(),
-    }),
-  ),
+  staffWorkspaces: z.array(StaffWorkspace),
 });
 export type StackComponent = z.infer<typeof Component>;
 

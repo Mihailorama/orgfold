@@ -33,6 +33,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { aiFeedback, track } from '@/lib/analytics';
 import { type Attachment, client, formatBytes, formatDate, ok, type Project } from '@/lib/api';
 import { authClient } from '@/lib/auth';
+import { isStaffTable, MAX_STAFF_TABLE_BYTES } from '../../../../config/staff-table';
 
 async function upload(projectId: string, file: File) {
   const { uploadUrl } = await ok(
@@ -406,7 +407,8 @@ export function ProjectPage() {
                     </span>
                     <span className="text-xs text-muted-foreground">{formatBytes(a.size)}</span>
                     {isOwner &&
-                      ['text/csv', 'text/tab-separated-values'].includes(a.contentType) && (
+                      isStaffTable(a.filename, a.contentType) &&
+                      (a.size > 0 && a.size <= MAX_STAFF_TABLE_BYTES ? (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -420,7 +422,11 @@ export function ProjectPage() {
                         >
                           <Copy />
                         </Button>
-                      )}
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          Agent tables must be 1 B to 8 KiB
+                        </span>
+                      ))}
                     <Button
                       variant="ghost"
                       size="icon"

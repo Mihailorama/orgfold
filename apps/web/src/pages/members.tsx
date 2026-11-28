@@ -1,9 +1,11 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { MailPlus, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { InviteDialog } from '@/components/invite-dialog';
 import { PageContainer, PageHeader } from '@/components/patterns/page-header';
+import { SettingsSection } from '@/components/patterns/settings-section';
+import { StaffWorkspaceList } from '@/components/staff-workspace-list';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -16,7 +18,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { track } from '@/lib/analytics';
-import { formatDate } from '@/lib/api';
+import { client, formatDate, ok } from '@/lib/api';
 import { authClient } from '@/lib/auth';
 
 /** Better Auth answers `{ data, error }`; turn an error into a rejected promise for useMutation. */
@@ -37,6 +39,12 @@ export function MembersPage() {
   // UI hint only; Better Auth refuses invites and revokes from plain members.
   const { data: me } = authClient.useActiveMember();
   const canManage = me?.role.split(',').some((r) => r === 'admin' || r === 'owner') ?? false;
+  const isOwner = me?.role.split(',').includes('owner') ?? false;
+  const workspaces = useQuery({
+    queryKey: ['staff-workspaces', org?.id],
+    queryFn: () => ok(client.GET('/api/staff-agents/access')),
+    enabled: Boolean(org && isOwner),
+  });
   const revoke = useMutation({
     mutationFn: (invitationId: string) =>
       must(authClient.organization.cancelInvitation({ invitationId })),
@@ -124,6 +132,14 @@ export function MembersPage() {
           </Table>
         </div>
       )}
+      {isOwner && workspaces.data?.length ? (
+        <SettingsSection
+          title="Staff workspace access"
+          description="Project and table permissions configured for each seat."
+        >
+          <StaffWorkspaceList workspaces={workspaces.data} />
+        </SettingsSection>
+      ) : null}
     </PageContainer>
   );
 }
