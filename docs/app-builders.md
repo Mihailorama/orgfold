@@ -113,7 +113,7 @@ STAFF_AGENT_DOMAIN=agents.example.com
 STAFF_AGENT_SEATS={"orgId":"<staff-org-id>","seats":{"<first-user-id>":{"name":"first","membershipId":"<first-membership-id>"},"<second-user-id>":{"name":"second","membershipId":"<second-membership-id>"}}}
 SSO_STAFF_AGENT_GATE_SECRET=<generate-with-openssl-rand-hex-32>
 STAFF_AGENT_MODEL_URL=https://model.example.com/v1
-STAFF_AGENT_MODEL=<tool-capable-model>
+STAFF_AGENT_MODEL=<tool-capable-model-with-at-least-64000-tokens>
 STAFF_AGENT_MODEL_KEY_FIRST=<first-inference-key>
 STAFF_AGENT_MODEL_KEY_SECOND=<second-inference-key>
 ```
@@ -123,6 +123,10 @@ sign-in proxies, dashboard routes and named storage. For internal TLS, use the s
 base install saved on the server and trust it in staff browsers. Use a separate inference
 credential for each seat. For a private Ollama endpoint that accepts any key, give each seat a
 different random value and keep the endpoint on your private network.
+
+With the bundled Hermes version, the model must expose a context window of at least 64,000
+tokens. A healthy dashboard only verifies startup. Send a short message through a staff workspace
+and read a shared project before inviting the team.
 
 To connect a workspace to Orgfold project reads at deploy time, add its grant as described below,
 enable `mcp-server` in `FLAGS_ON` and set `STAFF_AGENT_PROJECT_KEY_FIRST` to the corresponding
