@@ -16,6 +16,7 @@ const staffGate = 'staff-agent-gate';
 const staffRedirect = 'http://workspace.localhost/oauth2/callback';
 const staffOrgId = randomUUID();
 const staffIds = [randomUUID(), randomUUID()] as const;
+const membershipIds = [randomUUID(), randomUUID()] as const;
 const legacyUserId = randomUUID();
 const legacyToken = randomBytes(32).toString('hex');
 const projectTokens = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
@@ -28,8 +29,8 @@ process.env.SSO_STAFF_AGENT_GATE_REDIRECT_URIS = staffRedirect;
 process.env.STAFF_AGENT_SEATS = JSON.stringify({
   orgId: staffOrgId,
   seats: {
-    [staffIds[0]]: { name: 'first', membershipId: staffIds[0] },
-    [staffIds[1]]: { name: 'second', membershipId: staffIds[1] },
+    [staffIds[0]]: { name: 'first', membershipId: membershipIds[0] },
+    [staffIds[1]]: { name: 'second', membershipId: membershipIds[1] },
     [legacyUserId]: 'legacy',
   },
   projectReads: Object.fromEntries([
@@ -41,7 +42,7 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
       createHash('sha256').update(value).digest('hex'),
       {
         userId: staffIds[index],
-        membershipId: staffIds[index],
+        membershipId: membershipIds[index],
         projectIds: [sharedProjectId, outsideProjectId, ...(index === 0 ? [privateProjectId] : [])],
       },
     ]),
@@ -277,10 +278,11 @@ describe('staff single sign-on', () => {
       authorize(cookie, { client_id: staffGate, redirect_uri: staffRedirect });
     for (const [index, label] of ['first', 'second'].entries()) {
       const id = staffIds[index]!;
+      const membershipId = membershipIds[index]!;
       const email = `staff-${id}@example.com`;
       await db.insert(user).values({ id, email, name: label, role: 'user', emailVerified: true });
       await db.insert(orgMember).values({
-        id,
+        id: membershipId,
         userId: id,
         organizationId: staffOrgId,
         role: 'member',
@@ -339,12 +341,11 @@ describe('staff single sign-on', () => {
       const assignment = async () =>
         (await staffWorkspaceAssignments()).find((seat) => seat.userId === id);
       expect(await assignment()).toMatchObject({ active: true });
-      await db.delete(orgMember).where(eq(orgMember.id, id));
+      await db.delete(orgMember).where(eq(orgMember.id, membershipId));
       expect(await assignment()).toMatchObject({ active: false });
       expect([401, 403]).toContain((await userinfo()).statusCode);
       expect((await check(label)).statusCode).toBe(403);
       expect((await tool(sharedProjectId)).statusCode).toBe(404);
-      expect(await assignment()).toMatchObject({ active: false });
       await expect(project(sharedProjectId)).rejects.toThrow('invalid API key');
       await agent.close();
       const denied = await refresh(refresh_token, staffGate);
@@ -359,6 +360,7 @@ describe('staff single sign-on', () => {
       });
       expect((await check(label)).statusCode).toBe(403);
       expect((await tool(sharedProjectId)).statusCode).toBe(404);
+      expect(await assignment()).toMatchObject({ active: false });
     }
     const reads = await withOrg(db, staffOrgId, (tx) =>
       tx
