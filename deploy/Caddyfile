@@ -4,6 +4,10 @@
 # /data/caddy/pki/authorities/local/root.crt from the caddy_data volume).
 # Edited? `pnpm run deploy` copies it and reloads Caddy without dropping connections.
 
+{
+	https_port {$HTTPS_PORT:443}
+}
+
 # A site only operators may open (tools without a login of their own): `import gated <upstream>`.
 # Caddy asks the gate (oauth2-proxy, profile gate, docs/sso.md) on every request; without a valid
 # cookie the visitor goes to GATE_PUBLIC_URL to sign in with the app, then comes back.

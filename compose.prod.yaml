@@ -96,6 +96,7 @@ services:
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
       CADDY_TLS: ${CADDY_TLS:?set CADDY_TLS to an ACME e-mail or "internal"}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
       # sites of on-box profiles (deploy/sites/<profile>.caddy, shipped only when enabled)
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
       VAULT_PUBLIC_URL: ${VAULT_PUBLIC_URL:-}
@@ -117,8 +118,8 @@ services:
       # managed staff environment
     ports:
       - "${PUBLISH_IP:-0.0.0.0}:${HTTP_PORT:-80}:80"
-      - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443"
-      - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443/udp"
+      - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"
+      - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:${HTTPS_PORT:-443}/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./sites:/etc/caddy/sites:ro
@@ -126,14 +127,7 @@ services:
       - caddy_config:/config
     # builders: the app builders' own network (below); Caddy and the gate are the only way in.
     # agents: Hermes' network, with Caddy and llm-cli only.
-    networks:
-      default: {}
-      builders:
-        aliases: ["${APP_DOMAIN}"]
-      tests: {}
-      seo: {}
-      agents: {}
-      # managed staff ingress networks
+    networks: [default, builders, tests, seo, agents]
   # One-shot: schema migrations + app role. scripts/deploy.mjs runs it with `docker compose run`
   # BEFORE `up`: within one `up`, Compose recreates api/worker/web before waiting for it, so a
   # failing migration would stop the running release. depends_on below keeps the order anyway.
@@ -989,7 +983,7 @@ services:
       OAUTH2_PROXY_REDIRECT_URL: ${GATE_PUBLIC_URL:-}/oauth2/callback
       OAUTH2_PROXY_COOKIE_SECRET: ${GATE_COOKIE_SECRET:-}
       OAUTH2_PROXY_COOKIE_DOMAINS: .${APP_DOMAIN}
-      OAUTH2_PROXY_WHITELIST_DOMAINS: .${APP_DOMAIN}
+      OAUTH2_PROXY_WHITELIST_DOMAINS: .${APP_DOMAIN},.${APP_DOMAIN}:${HTTPS_PORT:-443}
       OAUTH2_PROXY_EMAIL_DOMAINS: "*"
       OAUTH2_PROXY_SCOPE: openid email profile groups
       OAUTH2_PROXY_OIDC_GROUPS_CLAIM: groups
@@ -1005,6 +999,8 @@ services:
     volumes: [gate_trust:/etc/orgfold-trust:ro]
     depends_on:
       gate-trust: { condition: service_completed_successfully, restart: true }
+    # The issuer retains its public hostname for OIDC and TLS, even on a private Docker network.
+    links: ["caddy:${APP_DOMAIN}"]
     networks: [builders]
 
   # --- App builders (docs/app-builders.md): agents build the company's internal apps. Each is a
