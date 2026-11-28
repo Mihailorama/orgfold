@@ -376,11 +376,11 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
             throw httpError(409, 'The time report changed. Reload it before publishing.');
           snapshot = preview.note;
         }
+        if (snapshot) await putJson(solidtimeKey, { clientId, ...snapshot });
         // Keep the session lock while committing the approval, then dispatch the external write.
         await drizzle({ client: connection, schema }).transaction((tx) =>
           auditPlatform(tx, req, 'solidtime.crm.approved', revision),
         );
-        if (snapshot) await putJson(solidtimeKey, { clientId, ...snapshot });
         const started = await startCrmSync({
           kind: 'solidtime.report',
           eventId,

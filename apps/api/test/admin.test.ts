@@ -43,7 +43,8 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
 const { allowedOrigins, env } = await import('../src/env.ts');
-const { ensureBucket, getJson } = await import('../src/s3.ts');
+const objectStorage = await import('../src/s3.ts');
+const { ensureBucket, getJson } = objectStorage;
 const temporalApi = await import('../src/temporal.ts');
 const { closeTemporal, crmDeliveryStatus, crmEventSeen, crmWorkflowId, temporal } = temporalApi;
 const { syncOperators } = await import('../src/operator-guard.ts');
@@ -368,10 +369,27 @@ describe('stack (docs/admin.md "Stack")', () => {
       expect(JSON.stringify(note)).not.toContain('Hidden');
 
       const next = (await get(op, report)).json().clients[0].crm.revision;
+      const recovered = { ...approval, revision: next };
+      const stage = vi
+        .spyOn(objectStorage, 'putJson')
+        .mockRejectedValueOnce(new Error('fixture staging failed'));
+      try {
+        expect((await post(op, path, recovered)).statusCode).toBe(500);
+      } finally {
+        stage.mockRestore();
+      }
+      const rejected = await withOperatorRead(db, (tx) =>
+        tx
+          .select()
+          .from(auditLog)
+          .where(
+            and(eq(auditLog.action, 'operator.solidtime.crm.approved'), eq(auditLog.target, next)),
+          ),
+      );
+      expect(rejected).toHaveLength(0);
       const dispatch = vi
         .spyOn(temporalApi, 'startCrmSync')
         .mockRejectedValueOnce(new Error('fixture dispatch failed'));
-      const recovered = { ...approval, revision: next };
       try {
         expect((await post(op, path, recovered)).statusCode).toBe(500);
       } finally {
