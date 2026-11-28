@@ -101,6 +101,17 @@ describe('MCP server', () => {
   describe('flag on', () => {
     beforeAll(() => flag(true));
 
+    it('rejects an authenticated HEAD probe without a server error', async () => {
+      const { key } = await (await newOrg()).key(['projects:read']);
+      const probe = (headers: Record<string, string>) =>
+        app.inject({ method: 'HEAD', url: '/mcp', remoteAddress: ip(), headers });
+      expect((await probe({})).statusCode).toBe(401);
+      const res = await probe({ authorization: `Bearer ${key}` });
+      expect(res.statusCode).toBe(405);
+      expect(res.headers.allow).toBe('GET, POST, DELETE');
+      expect(res.body).toBe('');
+    });
+
     it('needs an API key: none, a bad one or a session cookie is 401', async () => {
       const { cookie } = await newOrg();
       for (const headers of [{}, { authorization: 'Bearer sk_nope' }, { cookie }] as Record<

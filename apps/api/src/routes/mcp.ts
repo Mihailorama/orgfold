@@ -162,8 +162,9 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onClose', () => handler.close());
 
   app.route({
-    method: ['GET', 'POST', 'DELETE'],
+    method: ['GET', 'POST', 'DELETE', 'HEAD'],
     url: '/mcp',
+    exposeHeadRoute: false,
     schema: { hide: true },
     // Own counter per key: a tool call also counts once against the REST route's per-key limit.
     config: {
@@ -183,6 +184,10 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
       const identity = staff ?? { userId: `apikey:${key!.id}`, orgId: key!.referenceId };
       if (!(await isEnabled('mcp-server', identity))) {
         return reply.code(404).send({ error: 'not found' });
+      }
+      // ORGFOLD-142: Hermes probes with HEAD, which the MCP transport does not implement.
+      if (req.method === 'HEAD') {
+        return reply.header('allow', 'GET, POST, DELETE').code(405).send();
       }
       const scopes = new Set<ToolScope>(
         staff
