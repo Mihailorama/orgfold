@@ -425,6 +425,7 @@ services:
     restart: unless-stopped
     environment: # nginx's envsubst needs every variable defined, empty is fine
       S3_PUBLIC_ORIGIN: ${S3_PUBLIC_ORIGIN:-}
+      APP_LOGO_ENABLED: ${APP_LOGO_URL:+1}
       SENTRY_PUBLIC_ORIGIN: ${SENTRY_PUBLIC_ORIGIN:-}
       # analytics + survey origins (PostHog, Umami, Formbricks); VITE_* are baked in at build time
       ANALYTICS_ORIGINS: ${ANALYTICS_ORIGINS:-}

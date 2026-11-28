@@ -16,7 +16,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { companyLogoUrl, storageHttpsOrigin } from '../config/company-logo.ts';
+import { companyLogoUrl } from '../config/company-logo.ts';
 // One-command infrastructure setup (docs/setup.md, ADR 0032). Components: config/components.json.
 //   pnpm run infra [-- <env>]                    questions, then bootstrap, deploy, verify
 //   pnpm run infra -- plan [<env>]               (or --dry-run) what would change; changes nothing
@@ -275,12 +275,12 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
         // A managed S3 endpoint can include a path. CSP needs its origin, while the signer
         // must still receive the full endpoint. Keep accepting existing answers files.
         const endpoint = v || env.S3_PUBLIC_ENDPOINT;
-        const origin = endpoint ? storageHttpsOrigin(endpoint) : '';
-        if (origin === undefined) {
+        const parsed = endpoint ? URL.parse(endpoint) : null;
+        if (endpoint && parsed?.protocol !== 'https:') {
           invalid.push(f.key);
           continue;
         }
-        v = origin;
+        v = parsed ? parsed.origin : '';
       }
       if (v === undefined) missing.push(f.key);
       else if (f.validate && !new RegExp(f.validate).test(v)) invalid.push(f.key);

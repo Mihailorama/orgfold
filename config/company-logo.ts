@@ -1,8 +1,3 @@
-export function storageHttpsOrigin(endpoint: string) {
-  const url = URL.parse(endpoint);
-  if (url?.protocol === 'https:' && !url.hostname.includes('*')) return url.origin;
-}
-
 /** ORGFOLD-98: a public asset on the deployment's existing storage origin. */
 export function companyLogoUrl(
   value: string | undefined,
@@ -15,7 +10,8 @@ export function companyLogoUrl(
     url?.protocol !== 'https:' ||
     url.username ||
     url.password ||
-    storageHttpsOrigin(value) !== storageOrigin ||
+    !/^[a-z0-9.-]+$/.test(url.hostname) ||
+    url.origin !== storageOrigin ||
     (appUrl && url.origin === URL.parse(appUrl)?.origin) ||
     url.pathname === '/'
   ) {

@@ -747,7 +747,11 @@ test('ORGFOLD-98: deployment branding uses the configured public storage origin'
   assert.ok(render(a, {}, { secrets }).invalid.includes('APP_LOGO_URL'));
   a.product.logoUrl = '';
   a.components.s3 = { ...connected, S3_PUBLIC_ORIGIN: 'https://*.example.com' };
-  assert.ok(render(a, {}, { secrets }).invalid.includes('S3_PUBLIC_ORIGIN'));
+  const legacyStorage = render(a, {}, { secrets });
+  assert.equal(legacyStorage.env.S3_PUBLIC_ORIGIN, 'https://*.example.com');
+  assert.ok(!legacyStorage.invalid.includes('S3_PUBLIC_ORIGIN'));
+  a.product.logoUrl = 'https://*.example.com/s3/logo.png';
+  assert.ok(render(a, {}, { secrets }).invalid.includes('APP_LOGO_URL'));
 });
 
 test('a setting made by hand for a component (its keys) survives a re-run while it is on', () => {
