@@ -452,7 +452,7 @@ esac`,
       '--format',
       'json',
     ],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', env: { ...process.env, TEMPORAL_DB_PASSWORD: 'fixture-only' } },
   );
   const services = JSON.parse(staged).services;
   for (const name of ['api', 'worker']) {
