@@ -101,20 +101,51 @@ PolyForm Noncommercial license needs a paid license per person for company use. 
 Measured on the demo on 2026-11-23: about 500 MiB right after start, about 710 MiB after a chat
 in the dashboard; the catalog budgets 1 GiB, the container limit is 2 GiB.
 
-### Staff workspace sign-in for a pilot
+### Managed staff workspaces
+
+After installing the base stack, give the seat hosts DNS records on the same server, for example
+`first.agents.example.com` and `second.agents.example.com`. Edit the installation's encrypted
+environment with SOPS. Use the staff organization ID and the current user and membership IDs
+from that organization:
+
+```dotenv
+STAFF_AGENT_DOMAIN=agents.example.com
+STAFF_AGENT_SEATS={"orgId":"<staff-org-id>","seats":{"<first-user-id>":{"name":"first","membershipId":"<first-membership-id>"},"<second-user-id>":{"name":"second","membershipId":"<second-membership-id>"}}}
+SSO_STAFF_AGENT_GATE_SECRET=<generate-with-openssl-rand-hex-32>
+STAFF_AGENT_MODEL_URL=https://model.example.com/v1
+STAFF_AGENT_MODEL=<tool-capable-model>
+STAFF_AGENT_MODEL_KEY_FIRST=<first-inference-key>
+STAFF_AGENT_MODEL_KEY_SECOND=<second-inference-key>
+```
+
+Re-run `pnpm run infra -- <environment>` to deploy. The installer generates the OAuth callbacks,
+sign-in proxies, dashboard routes and named storage. For internal TLS, use the same app CA the
+base install saved on the server and trust it in staff browsers. Use a separate inference
+credential for each seat. For a private Ollama endpoint that accepts any key, give each seat a
+different random value and keep the endpoint on your private network.
+
+To connect a workspace to Orgfold project reads at deploy time, add its grant as described below,
+enable `mcp-server` in `FLAGS_ON` and set `STAFF_AGENT_PROJECT_KEY_FIRST` to the corresponding
+original key. The installer checks the digest against that exact user and membership before
+putting the key in the seat. To retire a seat, revoke the membership and remove its assignment
+and grants from the encrypted configuration before re-running setup. Deactivation and new assignments keep
+the previous volume available for deliberate recovery by the server operator. A new member gets
+a different volume even when you reuse a seat name.
+
+### Staff workspace identity and access
 
 The workspace gate uses the existing Orgfold sign-in. Set `STAFF_AGENT_SEATS` in the encrypted
 deployment environment, for example
 `{"orgId":"<staff-org-id>","seats":{"<user-id>":{"name":"first","membershipId":"<membership-id>"}}}`.
-Configure `SSO_STAFF_AGENT_GATE_SECRET` and list the workspace OAuth callback URLs in
-`SSO_STAFF_AGENT_GATE_REDIRECT_URIS`. The `staff-agent-gate` client gives each assigned
+Set `SSO_STAFF_AGENT_GATE_SECRET`. A deployment with a hand-written gateway also lists its OAuth
+callbacks in `SSO_STAFF_AGENT_GATE_REDIRECT_URIS`. The `staff-agent-gate` client gives each assigned
 member their own `agent-workspace:<seat>` group. Removing a member from the staff organization
 denies the next authorized gateway request, and organization suspension and 2FA apply.
 For a seat configured as a name string in an earlier build, add the membership ID before the
 employee signs in. The API starts with the old configuration and keeps that seat and any old
 project grant without a membership ID disabled.
 
-Use a separate oauth2-proxy and Hermes instance per seat, with a separate cookie secret,
+For a hand-written gateway, use a separate oauth2-proxy and Hermes instance per seat with a separate cookie secret,
 host-only cookies and no published admin port. The proxy uses Orgfold's OIDC issuer and
 `staff-agent-gate` client. Enable `OAUTH2_PROXY_SET_XAUTHREQUEST` and
 `OAUTH2_PROXY_PASS_ACCESS_TOKEN` so Caddy can check the live membership. Add a seat site
@@ -143,8 +174,8 @@ digest and apply the deployment config to revoke only the tool.
 Set up the seat's model provider separately. The tool sends project data to the seat runtime,
 and a configured cloud model may receive that data.
 
-Seat provisioning, write approvals and collaboration across an external shared document or
-channel remain tracked in [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
+Write approvals, collaboration across an external shared document or channel, and testing
+concurrent agent workloads remain tracked in [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
 
 ## Not in the catalog yet
 

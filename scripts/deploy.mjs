@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { latestRelease, registryDigest } from './registry.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
+import { staffDeployment } from './staff-deploy.mjs';
 
 process.chdir(new URL('..', import.meta.url).pathname);
 const USAGE =
@@ -74,7 +75,7 @@ const env = Object.fromEntries(
 );
 const stackRevision = stackConfigRevision(env);
 const configWithoutRevision = secrets.replace(/^STACK_CONFIG_REVISION=.*\n?/gm, '');
-const targetSecrets = stackRevision
+const revisionSecrets = stackRevision
   ? `${configWithoutRevision}${configWithoutRevision.endsWith('\n') ? '' : '\n'}STACK_CONFIG_REVISION=${stackRevision}\n`
   : secrets;
 const cfg = (key, fallback) => {
@@ -220,6 +221,13 @@ until curl -fs -o /dev/null --max-time 5 --resolve "$domain:$port:$ip" "$@" "$ur
     docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt </dev/null > .caddy-root.crt 2>/dev/null || true
   fi
   i=$((i + 1)); [ "$i" -lt 45 ] || { echo "health check failed: $url" >&2; exit 1; }; sleep 2
+done
+for net in $(configured STAFF_RUNTIME_NETWORKS); do
+  i=0
+  until docker compose exec -T caddy wget -q -O /dev/null -T 3 "http://$net-gate:4180/ping" </dev/null; do
+    i=$((i + 1)); [ "$i" -lt 30 ] || { echo "staff gate health check failed: $net" >&2; exit 1; }
+    sleep 2
+  done
 done
 echo "healthy: $url"
 docker compose ps --format 'table {{.Service}}\\t{{.Image}}\\t{{.Status}}' </dev/null
@@ -471,6 +479,22 @@ ${log('rollback')}`);
 }
 
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
+let staff;
+try {
+  staff = staffDeployment(
+    env,
+    env.STAFF_AGENT_DOMAIN ? releaseFile('compose.prod.yaml').toString('utf8') : '',
+  );
+} catch (err) {
+  die(`staff workspace configuration: ${err.message}`);
+}
+const targetSecrets = staff
+  ? `${revisionSecrets.replace(/^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.*\n?/gm, '').trimEnd()}\n${Object.entries(
+      staff.secrets,
+    )
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n')}\n`
+  : revisionSecrets;
 let images;
 try {
   images = existingRelease
@@ -533,10 +557,14 @@ if [ -f release.pending ]; then cp release.pending release.before.pending; fi
 umask 022
 mkdir -p infra/backup/bin
 ${Object.entries(FILES)
-  .map(([to, from]) => put(`${to}.next`, releaseFile(from)))
+  .map(([to, from]) =>
+    put(`${to}.next`, to === 'compose.yaml' && staff ? staff.compose : releaseFile(from)),
+  )
   .join('\n')}
 rm -rf sites.next && mkdir -p sites sites.next
 ${sites.map((p) => put(`sites.next/${p}.caddy`, releaseFile(`deploy/sites/${p}.caddy`))).join('\n')}
+${staff ? put('sites.next/staff-workspaces.caddy', staff.site) : ''}
+${staff && env.CADDY_TLS === 'internal' ? '[ -s .caddy-root.crt ] || { echo "install the base stack first to obtain its internal TLS certificate" >&2; exit 2; }' : ''}
 ${
   existingRelease
     ? `cp release.env release.env.next
@@ -545,6 +573,7 @@ ${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' $
 }
 (umask 077; ${put('secrets.env.next', targetSecrets)})
 (umask 077; cat secrets.env.next release.env.next > .env.next)
+${staff ? 'docker compose -f compose.yaml.next --env-file .env.next config --quiet </dev/null' : ''}
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null
 trap - EXIT
 `;

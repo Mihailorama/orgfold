@@ -10,6 +10,7 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const target = join(root, 'target');
   mkdirSync(target);
+  let staffConfig = '';
   const input = join(root, 'input.env');
   const executable = (name, body) =>
     writeFileSync(join(root, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o700 });
@@ -63,7 +64,7 @@ esac`,
         : `LLM_CLI_CLAUDE_TOKEN=fixture-${domain}\nLLM_CLI_CODEX_AUTH=${Buffer.from(`auth-${domain}`).toString('base64')}\n`;
     writeFileSync(
       input,
-      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=llm-cli${domain === 'new.example.test' ? ',crm' : ''}\nIMAGE_LLM_CLI=stub:test\nBETTER_AUTH_SECRET=fixture-key\nSTACK_MODES=crm:skip\n${login}`,
+      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=llm-cli${domain === 'new.example.test' ? ',crm' : ''}\nIMAGE_LLM_CLI=stub:test\nBETTER_AUTH_SECRET=fixture-key-repeated-in-mock-target\nSTACK_MODES=crm:skip\n${login}${staffConfig}`,
     );
     const nodeArgs = ['scripts/deploy.mjs', 'fixture', ...args];
     const command = holdLock
@@ -235,4 +236,24 @@ esac`,
   assert.match(cleared.stderr, /deploy failed during activation/);
   run('console.example.test', 'a', ['--rollback']);
   assert.equal(read(login), 'owned-by-console');
+  writeFileSync(join(target, '.caddy-root.crt'), 'fixture-ca');
+  staffConfig = [
+    'STAFF_AGENT_DOMAIN=agents.example.test',
+    'STAFF_AGENT_SEATS={"orgId":"org","seats":{"user":{"name":"first","membershipId":"member"}}}',
+    'SSO_STAFF_AGENT_GATE_SECRET=fixture-long-staff-agent-gate-secret',
+    'STAFF_AGENT_MODEL_URL=https://model.example.test/v1',
+    'STAFF_AGENT_MODEL=test-model',
+    'STAFF_AGENT_MODEL_KEY_FIRST=fixture-first-model-key',
+    '',
+  ].join('\n');
+  run('old.example.test', 'd', ['--version', 'v8', '--skip-backup']);
+  assert.match(read('compose.yaml'), /staff-first-agent:/);
+  assert.match(read('sites/staff-workspaces.caddy'), /first\.agents\.example\.test/);
+  assert.match(read('secrets.env'), /^STAFF_RUNTIME_DASHBOARD_FIRST=[a-f0-9]{64}$/m);
+  assert.doesNotMatch(read('compose.yaml'), /fixture-first-model-key/);
+  assert.doesNotMatch(read('release.env'), /STAFF_/);
+  run('old.example.test', 'a', ['--rollback']);
+  assert.doesNotMatch(read('compose.yaml'), /staff-first-agent:/);
+  assert.doesNotMatch(read('secrets.env'), /STAFF_RUNTIME_/);
+  assert.throws(() => read('sites/staff-workspaces.caddy'), { code: 'ENOENT' });
 });

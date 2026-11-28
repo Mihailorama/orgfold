@@ -47,6 +47,7 @@ x-openseo-storage: &openseo-storage
   AWS_SECRET_ACCESS_KEY: ${OPENSEO_STORAGE_SECRET:-}
 
 services:
+  # managed staff services
   # Reverse proxy + automatic HTTPS (ADR 0016). The only service with public ports.
   caddy:
     image: caddy:2.11-alpine
@@ -74,6 +75,7 @@ services:
       WIKI_PUBLIC_URL: ${WIKI_PUBLIC_URL:-}
       # vault site: who may reach Vaultwarden's /admin; everyone else gets 403
       VAULT_ADMIN_IPS: ${VAULT_ADMIN_IPS:-127.0.0.1/32}
+      # managed staff environment
     ports:
       - "${PUBLISH_IP:-0.0.0.0}:${HTTP_PORT:-80}:80"
       - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443"
@@ -1249,6 +1251,7 @@ services:
     networks: [seo]
 
 volumes:
+  # managed staff volumes
   caddy_data:
   caddy_config:
   pgdata:
@@ -1269,6 +1272,7 @@ volumes:
   openseo_web:
 
 networks:
+  # managed staff networks
   default:
   builders:
   tests:
@@ -1276,6 +1280,7 @@ networks:
   agents:
 
 configs:
+  # managed staff configs
   # Hermes' managed config (docs/app-builders.md): the model, which its own settings cannot change.
   # llm-cli answers without streaming, so streaming is off.
   hermes_managed:
