@@ -57,8 +57,9 @@ the account's role to `user`.
 - **Stack**: every available component of `config/components.json` (its `title`), grouped as
   application, base, product tools and team tools, with how it runs here (on this server,
   connected, not added) and whether it answers now: the database and Redis by a query, S3 by
-  `HeadBucket`, an on-box tool by a request to its public address (`install.site`; below 500 is
-  running, a sign-in redirect included), checked on load, every minute and on "Check again".
+  `HeadBucket`, an on-box tool by a request to its public address (`install.site`).
+  A successful response or a redirect with a destination passes the address check.
+  Stack checks on load, every minute and on "Check again".
   Every probe gives up after 3 seconds. A connected database or S3 is checked the same way; mail
   and other connected services say "Not checked here" (`pnpm run infra -- verify` checks them).
   On-box tools are reached at their public address from the API container, so the server must

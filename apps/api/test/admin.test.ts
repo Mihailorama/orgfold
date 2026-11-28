@@ -255,6 +255,39 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(res.body).not.toContain(staffKeyDigest);
   });
 
+  it('treats a missing or failing public route as down and accepts a sign-in redirect', async () => {
+    const previousModes = env.STACK_MODES;
+    const url = 'https://vault.example.com';
+    const fetchSite = vi.fn<typeof fetch>();
+    vi.stubEnv('VAULT_PUBLIC_URL', url);
+    vi.stubGlobal('fetch', fetchSite);
+    env.STACK_MODES = 'vault:install';
+    try {
+      const vaultStatus = async (response: Response) => {
+        fetchSite.mockResolvedValueOnce(response);
+        const result = await get(op, '/api/admin/stack');
+        expect(result.statusCode, result.body).toBe(200);
+        return result.json().components.find((c: { id: string }) => c.id === 'vault').status;
+      };
+      expect(await vaultStatus(new Response(null, { status: 404 }))).toBe('down');
+      expect(await vaultStatus(new Response(null, { status: 503 }))).toBe('down');
+      expect(await vaultStatus(new Response(null, { status: 204 }))).toBe('up');
+      expect(
+        await vaultStatus(new Response(null, { status: 302, headers: { location: '/sign-in' } })),
+      ).toBe('up');
+      expect(await vaultStatus(new Response(null, { status: 302 }))).toBe('down');
+      for (const location of ['https://[', 'javascript:alert(1)']) {
+        expect(await vaultStatus(new Response(null, { status: 302, headers: { location } }))).toBe(
+          'down',
+        );
+      }
+    } finally {
+      env.STACK_MODES = previousModes;
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('keeps Solidtime reporting operator-only and skips an unconfigured report', async () => {
     expect((await get(owner, '/api/admin/stack/solidtime')).statusCode).toBe(403);
     const report = await get(op, '/api/admin/stack/solidtime');

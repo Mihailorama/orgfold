@@ -186,13 +186,23 @@ const ok = (p: Promise<unknown>) =>
     () => 'down' as const,
   );
 
-/** A public site answers (anything below 500, a sign-in redirect included). */
-const site = (url: string) =>
-  ok(
-    fetch(url, { redirect: 'manual' }).then((r) => {
-      if (r.status >= 500) throw new Error(String(r.status));
-    }),
-  );
+/** Check the configured entry point, including a redirect to sign-in. */
+async function site(url: string): Promise<z.infer<typeof Status>> {
+  try {
+    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(3000) });
+    const location = response.headers.get('location');
+    const redirect =
+      location && [301, 302, 303, 307, 308].includes(response.status)
+        ? URL.parse(location, url)
+        : null;
+    await response.body?.cancel().catch(() => {});
+    return response.ok || redirect?.protocol === 'https:' || redirect?.protocol === 'http:'
+      ? 'up'
+      : 'down';
+  } catch {
+    return 'down';
+  }
+}
 
 function check(redis: Redis, id: string, mode: string | null, url: string | null) {
   if (mode === 'skip' || mode === null) return Promise.resolve('unchecked' as const);
