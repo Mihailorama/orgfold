@@ -109,6 +109,14 @@ the account's role to `user`.
   tenant data). It thinks with the model connected on the console's first step (below), or the one
   `AI_STACK_PLAN_*` name; without one it answers "Agent off". Its AI calls are audited under
   `STACK_AI_ORG_ID`, or an "Operator console" organization the worker makes on first use.
+- **Zulip → Stack** ([ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)).
+  In the team's Zulip, add an **Outgoing webhook** bot using the Zulip format and set its endpoint
+  to `https://<app-domain>/api/hooks/zulip`. Connect **Team chat (Zulip)** in Stack or run
+  `pnpm run infra -- add zulip`. Use the webhook token from the bot's `zuliprc`.
+  A mention or direct message returns a link to Stack. The webhook discards the chat text and
+  does not give the bot access to the planner or deploy tools. Stack still checks the operator's
+  account and approval. `pnpm run infra -- verify` checks the receiver locally. Mention the bot
+  from Zulip to confirm delivery. [Zulip outgoing webhooks](https://zulip.com/help/outgoing-webhooks)
 - **Connect a model** (the console's first step, then "Model" on the Stack page): until a model is
   connected, `/admin` opens on this step, as an agent's setup starts (`Skip for now` hides it for
   the browser session). The operator picks a vendor (one card with its logo each: OpenAI,

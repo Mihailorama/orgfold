@@ -186,10 +186,32 @@ export function keepRawJson(app: Parameters<FastifyPluginAsyncZod>[0]) {
   return (req: object) => rawBodies.get(req) ?? Buffer.alloc(0);
 }
 
-/** POST /api/hooks/{chatwoot,github,plane}. Encapsulated: its raw-body JSON parser stays here. */
+/** Team and service desk webhooks. Encapsulated: the raw-body JSON parser stays here. */
 export const supportHookRoutes: FastifyPluginAsyncZod = async (app) => {
   const raw = keepRawJson(app);
   const limits = { rateLimit: { max: 120, timeWindow: '1 minute' } };
+  app.post(
+    '/zulip',
+    {
+      config: limits,
+      schema: {
+        hide: true,
+        body: z.object({
+          token: z.string().max(128),
+          trigger: z.enum(['mention', 'direct_message', 'private_message']),
+        }),
+        response: { 200: z.object({ content: z.string() }), 401: ErrorBody, 404: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const token = env.ZULIP_WEBHOOK_TOKEN;
+      if (!token) return reply.code(404).send({ error: 'not found' });
+      if (!sameString(req.body.token, token)) return reply.code(401).send({ error: 'unauthorized' });
+      const stack = new URL('/admin/stack', env.BETTER_AUTH_URL);
+      return { content: `Open [Orgfold Stack](${stack}) to plan a change.` };
+    },
+  );
+
   // Per Telegram user, answered with 200: an error status makes Telegram redeliver the update.
   const perTelegramUser = app.createRateLimit({
     max: 5,

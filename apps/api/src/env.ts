@@ -142,6 +142,10 @@ const schema = z
       .regex(/^https:\/\/tawk\.to\/chat\/[a-zA-Z0-9]+\/[a-zA-Z0-9]+\/?$/)
       .optional(),
     TAWK_WEBHOOK_SECRET: z.string().min(16).optional(),
+    ZULIP_WEBHOOK_TOKEN: z
+      .string()
+      .regex(/^[a-zA-Z0-9]{16,128}$/)
+      .optional(),
     /** HMAC token of the Chatwoot website inbox (identity validation of logged-in users). */
     CHATWOOT_HMAC_TOKEN: z.string().optional(),
     /** Secret of the GitHub `issues` webhook (return path: closed issue -> conversation note). */

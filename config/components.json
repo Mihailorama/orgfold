@@ -532,6 +532,25 @@
       }
     },
     {
+      "id": "zulip",
+      "title": "Team chat (Zulip)",
+      "tier": "optional",
+      "description": "Send a link to Stack when staff mention the outgoing webhook bot (docs/admin.md)",
+      "processor": false,
+      "modes": ["connect", "skip"],
+      "connect": [
+        {
+          "key": "ZULIP_WEBHOOK_TOKEN",
+          "prompt": "Zulip outgoing webhook token from zuliprc",
+          "secret": true,
+          "validate": "^[a-zA-Z0-9]{16,128}$"
+        }
+      ],
+      "verify": {
+        "connect": "docker compose exec -T api node --input-type=module -e 'const r = await fetch(\"http://127.0.0.1:3000/api/hooks/zulip\", {method:\"POST\", headers:{\"content-type\":\"application/json\"}, body:JSON.stringify({token:process.env.ZULIP_WEBHOOK_TOKEN, trigger:\"mention\"}), signal:AbortSignal.timeout(3000)}); if (!r.ok || !(await r.json()).content?.includes(\"/admin/stack\")) process.exit(1)'"
+      }
+    },
+    {
       "id": "support",
       "title": "Service desk (Chatwoot)",
       "tier": "optional",
