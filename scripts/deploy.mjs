@@ -605,7 +605,13 @@ try {
 }
 const runtime = Object.assign(
   {},
-  companyMail,
+  // Compose reads this dotenv file before interpolating the service's environment.
+  Object.fromEntries(
+    Object.entries(companyMail).map(([key, value]) => [
+      key,
+      JSON.stringify(value.replaceAll('$', () => '$$')),
+    ]),
+  ),
   staff?.secrets,
   env.STAFF_AGENT_SEATS ? { STAFF_RUNTIME_OWNERS_VERSION: '1' } : {},
   Object.fromEntries(staffKeys.map(([hash, owner]) => [`STAFF_RUNTIME_KEY_${hash}`, owner])),

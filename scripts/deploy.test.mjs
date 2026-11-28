@@ -408,18 +408,32 @@ esac`,
   run('old.example.test', 'a', ['--version', 'v1', '--skip-backup']);
   assert.match(
     read('secrets.env'),
-    /^SOLIDTIME_MAIL_URL=smtp:\/\/fixture:original@smtp.example.test:587\?require_tls=true$/m,
+    /^SOLIDTIME_MAIL_URL="smtp:\/\/fixture:original@smtp.example.test:587\?require_tls=true"$/m,
   );
   staffConfig = staffConfig
     .replace('fixture:original', 'fixture:rotated')
     .replace('Orbit <mail', 'New Orbit <mail');
   run('old.example.test', 'b', ['--version', 'v2', '--skip-backup']);
   assert.match(read('secrets.env'), /^SOLIDTIME_MAIL_URL=.*rotated.*$/m);
-  assert.match(read('secrets.env'), /^SOLIDTIME_MAIL_FROM_NAME=New Orbit$/m);
+  assert.match(read('secrets.env'), /^SOLIDTIME_MAIL_FROM_NAME="New Orbit"$/m);
   assert.doesNotMatch(read('secrets.env'), /fixture:original/);
+  staffConfig = staffConfig.replace(
+    /^MAIL_FROM=.*$/m,
+    "MAIL_FROM=Support $TEAM <'help@example.test>",
+  );
+  run('old.example.test', 'd', ['--version', 'v3', '--skip-backup']);
+  const parser = join(root, 'mail-env-check.yaml');
+  writeFileSync(parser, 'services:\n  fixture:\n    image: local:fixture\n');
+  const interpolated = execFileSync(
+    'docker',
+    ['compose', '-f', parser, '--env-file', join(target, 'secrets.env'), 'config', '--environment'],
+    { encoding: 'utf8', env: { ...process.env, TEAM: 'do not interpolate' } },
+  );
+  assert.match(interpolated, /^SOLIDTIME_MAIL_FROM_ADDRESS='help@example\.test$/m);
+  assert.match(interpolated, /^SOLIDTIME_MAIL_FROM_NAME=Support \$TEAM$/m);
   staffConfig =
     installedMail +
     'SOLIDTIME_MAILER=smtp\nSOLIDTIME_MAIL_URL=smtp://stale-copy@smtp.example.test\n';
-  run('old.example.test', 'c', ['--version', 'v3', '--skip-backup']);
+  run('old.example.test', 'c', ['--version', 'v4', '--skip-backup']);
   assert.doesNotMatch(read('secrets.env'), /^SOLIDTIME_MAIL/m);
 });
