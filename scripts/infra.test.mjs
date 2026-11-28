@@ -502,8 +502,8 @@ test("values from the Stack page's connect card: secrets stay out of the answers
   assert.equal(a.components.crm.TWENTY_API_KEY, undefined);
   assert.deepEqual(secrets, { TWENTY_API_KEY: 'local-dev-key' });
   assert.deepEqual(validateAnswers(a), []);
-  const passed = { TWENTY_API_KEY: 'from-env' }; // INFRA_TWENTY_API_KEY wins
-  takeEntered(a, passed, entered);
+  const passed = { TWENTY_API_KEY: 'from-env' };
+  assert.throws(() => takeEntered(a, passed, entered), /differs from the approved value/);
   assert.equal(passed.TWENTY_API_KEY, 'from-env');
 });
 

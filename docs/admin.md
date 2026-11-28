@@ -95,7 +95,7 @@ the account's role to `user`.
   (WEBHOOK_ENCRYPTION_KEYS, bound to plan, component and field), and the page shows only a
   secret's last 4 characters; values changed after approval send the plan back to approval. They never reach the agent, and a request that looks like it carries
   a key (known key shapes, a URL with a password) is refused before it does. Apply takes them
-  (secrets join the run's secrets, never the answers file; `INFRA_<KEY>` still wins) and clears
+  (secrets join the run's secrets, never the answers file, and overrides require new approval) and clears
   them when it marks the plan applied.
   A connect card, and the Add dialog of a component that can be connected, list "No account yet?"
   services with a free or cheap tier (`offers` in config/components.json: name, pricing page, the

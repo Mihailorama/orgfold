@@ -662,7 +662,7 @@ function vaultPush(a, env, generated) {
   }
 }
 
-async function ask(a, current, secrets, only, fixed) {
+async function ask(a, current, secrets, only, fixed, entered) {
   const p = await import('@clack/prompts');
   const ok = (v) => {
     if (!p.isCancel(v)) return v;
@@ -692,6 +692,7 @@ async function ask(a, current, secrets, only, fixed) {
     if (ca.mode !== 'connect') return;
     if (c.offers?.length) p.log.info(offersText(c.offers));
     for (const f of (c.connect ?? []).flatMap((f) => expandField(f, ca))) {
+      if (entered?.[c.id]?.[f.key] !== undefined) continue;
       if (!f.secret) {
         const list = choices(f.key, ca);
         const label = (value) => ({ value, label: PROVIDER_LABEL[value] ?? value });
@@ -823,7 +824,7 @@ export const offersText = (offers) =>
 
 /**
  * Values entered in the Stack page's connect cards: secrets join the run's secrets (never the
- * answers file), plain values replace saved answers. INFRA_<KEY> and --secrets-stdin still win.
+ * answers file), plain values replace saved answers. Existing approvals cannot be overridden.
  */
 export function takeEntered(a, secrets, entered) {
   for (const [id, values] of Object.entries(entered ?? {})) {
@@ -832,8 +833,11 @@ export function takeEntered(a, secrets, entered) {
     for (const f of fields(c, a.components[id])) {
       const v = values[f.key];
       if (v === undefined) continue;
-      if (f.secret) secrets[f.key] ??= v;
-      else a.components[id][f.key] = v;
+      if (f.secret) {
+        if (secrets[f.key] !== undefined && secrets[f.key] !== v)
+          die(`${f.key} differs from the approved value; update the Stack plan and approve again`);
+        secrets[f.key] = v;
+      } else a.components[id][f.key] = v;
     }
   }
 }
@@ -910,18 +914,26 @@ async function main() {
   }
   let fixed;
   let expectedApproval;
+  let approvedValues;
   if (planId) {
     const got = stackPlan(current, planId, 'get');
     fixed = checkPlan(got, current.STACK_MODES);
     if (typeof fixed === 'string') die(`plan ${planId}: ${fixed}`);
+    if (got.liveModes !== undefined) {
+      const live = checkPlan(got, got.liveModes);
+      if (typeof live === 'string') die(`plan ${planId}: target reports ${live}`);
+    }
     expectedApproval = got.revision;
+    approvedValues = got.connect;
     for (const [id, mode] of Object.entries(fixed)) {
       a.components[id] ??= {};
       a.components[id].mode = mode;
     }
     takeEntered(a, secrets, got.connect);
   }
-  const confirm = interactive ? await ask(a, current, secrets, only, fixed) : undefined;
+  const confirm = interactive
+    ? await ask(a, current, secrets, only, fixed, approvedValues)
+    : undefined;
   const errors = validateAnswers(a);
   if (errors.length) die(`${file}:\n  ${errors.join('\n  ')}`);
   const source =
@@ -955,8 +967,8 @@ async function main() {
   if (attempt) {
     if (!/^[0-9a-f]{64}$/.test(expectedApproval ?? ''))
       die('the server does not support verified apply claims; upgrade Orgfold first');
-    stackPlan(current, planId, 'claim', attempt, expectedApproval);
     console.log(`Stack plan ${planId}, apply attempt ${attempt}`);
+    stackPlan(current, planId, 'claim', attempt, expectedApproval);
   }
   let safeToRelease = false;
   try {

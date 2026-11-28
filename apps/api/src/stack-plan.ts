@@ -23,7 +23,16 @@ if (
 }
 const revision = (p: typeof stackPlans.$inferSelect) =>
   createHash('sha256')
-    .update(JSON.stringify([p.approvedAt, p.approvedBy, p.stackVersion, p.actions, p.connect]))
+    .update(
+      JSON.stringify([
+        p.approvedAt,
+        p.approvedBy,
+        p.stackVersion,
+        p.actions,
+        p.connect,
+        process.env.STACK_MODES ?? '',
+      ]),
+    )
     .digest('hex');
 
 const plan = await db
@@ -89,5 +98,13 @@ const connect = Object.fromEntries(
   ]),
 );
 process.stdout.write(
-  `${JSON.stringify({ status: plan.applyRunId ? 'applying' : plan.status, actions: plan.actions, stackVersion: plan.stackVersion, connect, revision: revision(plan) })}\n`,
+  `${JSON.stringify({
+    status: plan.applyRunId ? 'applying' : plan.status,
+    applyRunId: plan.applyRunId,
+    actions: plan.actions,
+    stackVersion: plan.stackVersion,
+    liveModes: process.env.STACK_MODES ?? '',
+    connect,
+    revision: revision(plan),
+  })}\n`,
 );
