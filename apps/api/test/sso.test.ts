@@ -362,7 +362,8 @@ describe('staff single sign-on', () => {
       ]);
       const project = (id: string) =>
         agent.callTool({ name: 'get_company_project', arguments: { id } });
-      expect((await project(sharedProjectId)).structuredContent).toEqual({
+      const brief = StaffProject.parse((await project(sharedProjectId)).structuredContent);
+      expect(brief).toMatchObject({
         id: sharedProjectId,
         name: 'Shared product brief',
         description: index === 0 ? null : publishedUpdate,
@@ -380,17 +381,19 @@ describe('staff single sign-on', () => {
         (await app.inject({ url: draftList, headers: { cookie: employee.cookie, origin } }))
           .statusCode,
       ).toBe(403);
-      const propose = (project: string, description: string) =>
+      const propose = (project: string, description: string, revision = brief.revision) =>
         agent.callTool({
           name: 'propose_company_project_update',
-          arguments: { id: project, description },
+          arguments: { id: project, description, revision },
         });
       let beforeRevocation: string | undefined;
       if (index === 0) {
         expect((await propose(privateProjectId, publishedUpdate)).isError).toBe(true);
         expect((await propose(outsideProjectId, publishedUpdate)).isError).toBe(true);
-        const draftId = async (text: string) =>
-          StaffDraftReceipt.parse((await propose(sharedProjectId, text)).structuredContent).id;
+        const draftId = async (text: string, revision?: string) =>
+          StaffDraftReceipt.parse(
+            (await propose(sharedProjectId, text, revision)).structuredContent,
+          ).id;
         const approved = await draftId(publishedUpdate);
         const stale = await draftId('Different result');
         expect(
@@ -414,13 +417,18 @@ describe('staff single sign-on', () => {
           publishedUpdate,
         );
         expect((await publish(stale)).statusCode).toBe(409);
-        beforeRevocation = await draftId('After withdrawal');
+        expect((await propose(sharedProjectId, 'Uses the stale brief')).isError).toBe(true);
+        expect(
+          (await app.inject({ url: draftList, headers: { cookie: owner.cookie, origin } })).json(),
+        ).toEqual([]);
+        const current = StaffProject.parse((await project(sharedProjectId)).structuredContent);
+        beforeRevocation = await draftId('After withdrawal', current.revision);
       } else {
         const denied = await app.inject({
           method: 'POST',
           url: `/api/staff-agents/projects/${sharedProjectId}/drafts`,
           headers: { authorization: `Bearer ${projectTokens[index]}` },
-          payload: { description: 'No draft grant' },
+          payload: { description: 'No draft grant', revision: brief.revision },
         });
         expect(denied.statusCode).toBe(404);
       }

@@ -94,7 +94,9 @@ function StaffDrafts({ project }: { project: Project }) {
           const stale = item.previousDescription !== project.description;
           return (
             <div key={item.id} className="space-y-2 rounded-lg border p-3">
-              <p className="whitespace-pre-wrap break-words text-sm">{item.description}</p>
+              <p className="ph-no-capture ph-no-record whitespace-pre-wrap break-words text-sm">
+                {item.description}
+              </p>
               <p className="text-xs text-muted-foreground">{formatDate(item.createdAt)}</p>
               {stale ? (
                 <p className="text-sm text-muted-foreground">
@@ -121,7 +123,7 @@ function StaffDrafts({ project }: { project: Project }) {
         }}
         title="Publish this draft?"
         description={
-          <span className="block max-h-60 overflow-auto whitespace-pre-wrap break-words">
+          <span className="ph-no-capture ph-no-record block max-h-60 overflow-auto whitespace-pre-wrap break-words">
             {draft?.description}
           </span>
         }

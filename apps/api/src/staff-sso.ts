@@ -22,9 +22,17 @@ export const StaffProject = z.object({
   id: z.uuid(),
   name: z.string(),
   description: z.string().nullable(),
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
 });
-export const StaffDraftInput = z.object({ description: z.string().trim().min(1).max(2000) });
+export const StaffDraftInput = z.object({
+  description: z.string().trim().min(1).max(2000),
+  revision: StaffProject.shape.revision,
+});
 export const StaffDraftReceipt = z.object({ id: z.uuid() });
+const projectRevision = (id: string, description: string | null) =>
+  createHash('sha256')
+    .update(JSON.stringify([id, description]))
+    .digest('hex');
 
 const config = z.object({
   orgId: z.string().min(1),
@@ -107,8 +115,14 @@ export async function staffWorkspaceAssignments() {
   });
 }
 
-async function activeStaffMemberships(tx: typeof db | Tx, orgId: string, membershipIds: string[]) {
-  const memberships = await tx
+async function activeStaffMemberships(
+  tx: typeof db | Tx,
+  orgId: string,
+  membershipIds: string[],
+  lock = false,
+) {
+  if (!membershipIds.length) return new Map<string, string>();
+  const query = tx
     .select({ id: member.id, userId: member.userId })
     .from(member)
     .innerJoin(organization, eq(member.organizationId, organization.id))
@@ -122,6 +136,9 @@ async function activeStaffMemberships(tx: typeof db | Tx, orgId: string, members
         or(eq(organization.requireTwoFactor, false), eq(user.twoFactorEnabled, true)),
       ),
     );
+  const memberships = await (lock
+    ? query.for('share', { of: [member, organization, user] })
+    : query);
   return new Map(memberships.map((row) => [row.id, row.userId]));
 }
 
@@ -130,8 +147,11 @@ async function hasStaffMembership(
   orgId: string,
   membershipId: string,
   userId: string,
+  lock = false,
 ) {
-  return (await activeStaffMemberships(tx, orgId, [membershipId])).get(membershipId) === userId;
+  return (
+    (await activeStaffMemberships(tx, orgId, [membershipId], lock)).get(membershipId) === userId
+  );
 }
 
 function staffProjectGrant(token: string) {
@@ -172,25 +192,32 @@ export async function readStaffProject(token: string, projectId: string) {
       action: 'staff_agent.project.read',
       target: project.id,
     });
-    return project;
+    return { ...project, revision: projectRevision(project.id, project.description) };
   });
 }
 
 export async function proposeStaffProjectDraft(
   token: string,
   projectId: string,
-  description: string,
+  { description, revision }: z.infer<typeof StaffDraftInput>,
 ) {
   const grant = staffProjectGrant(token);
   if (!grant?.draftProjectIds.includes(projectId)) return null;
 
   return withOrg(db, grant.orgId, async (tx) => {
-    if (!(await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId))) return null;
+    if (!(await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId, true)))
+      return null;
     const [project] = await tx
       .select({ description: projects.description })
       .from(projects)
       .where(eq(projects.id, projectId));
     if (!project) return null;
+    if (
+      projectRevision(projectId, project.description) !== revision ||
+      project.description === description
+    ) {
+      return { conflict: true } as const;
+    }
     const [draft] = await tx
       .insert(staffProjectDrafts)
       .values({
@@ -218,10 +245,26 @@ export async function staffDraftAuthorized(tx: Tx, draft: typeof staffProjectDra
     grant?.orgId === draft.orgId &&
     grant.userId === draft.authorId &&
     grant.draftProjectIds.includes(draft.projectId) &&
-    (await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId))
+    (await hasStaffMembership(tx, grant.orgId, grant.membershipId, grant.userId, true))
   );
 }
 
+export async function activeStaffDraftGrants(tx: Tx, orgId: string, projectId: string) {
+  if (staff?.orgId !== orgId) return [];
+  const grants = Object.entries(staff.projectReads).filter(
+    ([, grant]) =>
+      staff.seats[grant.userId]?.membershipId === grant.membershipId &&
+      grant.draftProjectIds.includes(projectId),
+  );
+  const active = await activeStaffMemberships(
+    tx,
+    orgId,
+    grants.map(([, grant]) => grant.membershipId),
+  );
+  return grants
+    .filter(([, grant]) => active.get(grant.membershipId) === grant.userId)
+    .map(([digest]) => digest);
+}
 export async function staffAgentClaims(user: { id: string } | null | undefined) {
   const seat =
     user && staff && Object.hasOwn(staff.seats, user.id) ? staff.seats[user.id] : undefined;

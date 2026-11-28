@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { aiCalls, attachments, projects, staffProjectDrafts, type Tx } from '@app/db';
-import { and, count, desc, eq, getTableColumns, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { requireEntitlement } from '../billing/entitlements.ts';
 import { publishEvent } from '../events.ts';
 import { presignDownload, presignUpload } from '../s3.ts';
-import { staffDraftAuthorized } from '../staff-sso.ts';
+import { activeStaffDraftGrants, staffDraftAuthorized } from '../staff-sso.ts';
 import { startProjectCreated } from '../temporal.ts';
 import { access, httpError, requireRole, withTenant } from '../tenant.ts';
 
@@ -174,6 +174,8 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) =>
       withTenant(req, async (tx) => {
         const d = staffProjectDrafts;
+        const active = await activeStaffDraftGrants(tx, req.tenant.orgId, req.params.id);
+        if (!active.length) return [];
         const drafts = await tx
           .select({
             id: d.id,
@@ -182,7 +184,15 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
             createdAt: d.createdAt,
           })
           .from(d)
-          .where(and(eq(d.projectId, req.params.id), isNull(d.publishedAt)))
+          .innerJoin(projects, eq(projects.id, d.projectId))
+          .where(
+            and(
+              eq(d.projectId, req.params.id),
+              isNull(d.publishedAt),
+              inArray(d.grantDigest, active),
+              sql`${d.previousDescription} IS NOT DISTINCT FROM ${projects.description}`,
+            ),
+          )
           .orderBy(desc(d.createdAt))
           .limit(20);
         return drafts.map(toDto);

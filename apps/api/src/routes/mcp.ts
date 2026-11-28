@@ -75,7 +75,7 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
         'propose_company_project_update',
         {
           description:
-            'Draft an exact project-description update for the company owner to review and publish.',
+            'Draft a project-description update for the owner. Pass the revision from get_company_project.',
           inputSchema: Id.extend(StaffDraftInput.shape),
           outputSchema: StaffDraftReceipt,
           annotations: {
@@ -85,13 +85,13 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
             openWorldHint: false,
           },
         },
-        ({ id, description }) =>
+        ({ id, description, revision }) =>
           rest(
             req,
             'propose_company_project_update',
             'POST',
             `/api/staff-agents/projects/${id}/drafts`,
-            { description },
+            { description, revision },
           ),
       );
     }

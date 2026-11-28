@@ -422,6 +422,18 @@ export async function buildApp() {
   app.post(
     '/api/staff-agents/projects/:projectId/drafts',
     {
+      config: {
+        rateLimit: {
+          max: env.API_KEY_RATE_LIMIT_PER_MINUTE,
+          timeWindow: '1 minute',
+          keyGenerator: (req) => {
+            const token = bearerToken(req);
+            return token
+              ? `staff-draft:${createHash('sha256').update(token).digest('hex')}`
+              : req.ip;
+          },
+        },
+      },
       schema: {
         hide: true,
         params: z.object({ projectId: z.uuid() }),
@@ -430,18 +442,19 @@ export async function buildApp() {
           201: StaffDraftReceipt,
           401: z.object({ error: z.string() }),
           404: z.object({ error: z.string() }),
+          409: z.object({ error: z.string() }),
         },
       },
     },
     async (req, reply) => {
       const token = bearerToken(req);
       if (!token) return reply.code(401).send({ error: 'unauthorized' });
-      const draft = await proposeStaffProjectDraft(
-        token,
-        req.params.projectId,
-        req.body.description,
-      );
-      return draft ? reply.code(201).send(draft) : reply.code(404).send({ error: 'not found' });
+      const draft = await proposeStaffProjectDraft(token, req.params.projectId, req.body);
+      if (!draft) return reply.code(404).send({ error: 'not found' });
+      if ('conflict' in draft) {
+        return reply.code(409).send({ error: 'Read the latest project before proposing a change' });
+      }
+      return reply.code(201).send(draft);
     },
   );
   await app.register(referralRoutes, { prefix: '/api/referrals' });
