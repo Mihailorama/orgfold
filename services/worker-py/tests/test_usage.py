@@ -2,6 +2,7 @@
 and stripe-mock. Plans: the API's test fixture (`payg` meters llm_cost_micros, `growth`
 api_calls, `starter` is flat)."""
 
+import asyncio
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,7 @@ from typing import Any
 import asyncpg
 import httpx2
 import pytest
+from temporalio import activity
 from temporalio.client import Client
 from temporalio.worker import Worker
 
@@ -134,13 +136,19 @@ async def test_a_failing_org_does_not_hold_up_the_others(pool: asyncpg.Pool) -> 
         await spend(pool, org, "0.01", hour + timedelta(minutes=1))
     meters = FakeMeters(failing=frozenset({f"cus_{bad}"}))
     acts = UsageActivities(pool, PLANS, {"stripe": meters})
+    assert {bad, good}.issubset(await acts.usage_orgs())
+
+    @activity.defn(name="usage_orgs")
+    async def fixture_orgs() -> list[str]:
+        return [bad, good]
+
     client = await Client.connect(settings.TEMPORAL_ADDRESS, namespace=settings.TEMPORAL_NAMESPACE)
     queue = f"test-{uuid.uuid4()}"
     async with Worker(
         client,
         task_queue=queue,
         workflows=[UsageReportWorkflow],
-        activities=[acts.usage_orgs, acts.report_org_usage],
+        activities=[fixture_orgs, acts.report_org_usage],
     ):
         result: dict[str, Any] = await client.execute_workflow(
             UsageReportWorkflow.run, id=f"usage-{uuid.uuid4()}", task_queue=queue
@@ -150,6 +158,46 @@ async def test_a_failing_org_does_not_hold_up_the_others(pool: asyncpg.Pool) -> 
     for org, mark in ((bad, hour), (good, hour + HOUR)):
         [sub] = await in_org(pool, org, "select usage_reported_until from subscriptions")
         assert sub["usage_reported_until"] == mark  # the bad org retries from its own mark
+
+
+async def test_usage_workflow_limits_pending_activities() -> None:
+    release = asyncio.Event()
+
+    @activity.defn(name="usage_orgs")
+    async def fixture_orgs() -> list[str]:
+        return [str(i) for i in range(65)]
+
+    @activity.defn(name="report_org_usage")
+    async def report(org: str) -> int:
+        await release.wait()
+        return int(org in {"0", "64"})
+
+    client = await Client.connect(settings.TEMPORAL_ADDRESS, namespace=settings.TEMPORAL_NAMESPACE)
+    queue = f"test-{uuid.uuid4()}"
+    async with Worker(
+        client,
+        task_queue=queue,
+        workflows=[UsageReportWorkflow],
+        activities=[fixture_orgs, report],
+    ):
+        handle = await client.start_workflow(
+            UsageReportWorkflow.run, id=f"usage-{uuid.uuid4()}", task_queue=queue
+        )
+        pending_count = 0
+        try:
+            async with asyncio.timeout(15):
+                while pending_count == 0:
+                    description = await handle.describe()
+                    pending_count = sum(
+                        item.activity_type.name == "report_org_usage"
+                        for item in description.raw_description.pending_activities
+                    )
+                    if pending_count == 0:
+                        await asyncio.sleep(0.05)
+        finally:
+            release.set()
+        assert await handle.result() == {"orgs": 65, "events": 2, "failed": 0}
+    assert pending_count == 64
 
 
 async def test_stripe_meter_events_against_stripe_mock() -> None:

@@ -278,18 +278,21 @@ class UsageReportWorkflow:
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=RetryPolicy(maximum_attempts=3),
         )
-        results = await asyncio.gather(
-            *(
-                workflow.execute_activity_method(
+        # Keep this workflow below Temporal's pending activity limit, including during retries.
+        limit = asyncio.Semaphore(
+            64 if workflow.patched("usage-report-bounded-fanout") else len(orgs)
+        )
+
+        async def report(org: str) -> int:
+            async with limit:
+                return await workflow.execute_activity_method(
                     UsageActivities.report_org_usage,
                     org,
                     start_to_close_timeout=timedelta(minutes=5),
                     retry_policy=RetryPolicy(maximum_attempts=3),
                 )
-                for org in orgs
-            ),
-            return_exceptions=True,
-        )
+
+        results = await asyncio.gather(*(report(org) for org in orgs), return_exceptions=True)
         failed = sum(isinstance(r, BaseException) for r in results)
         events = sum(r for r in results if isinstance(r, int))
         return {"orgs": len(orgs), "events": events, "failed": failed}
