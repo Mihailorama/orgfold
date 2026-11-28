@@ -95,6 +95,16 @@ configuration and make the configured attachments and AI content buckets availab
 credentials. `S3_BUCKET` holds attachments and privacy exports. `AI_CONTENT_BUCKET` holds AI
 request and response objects. See [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/).
 
+For **Supabase**, choose **Connect** for Postgres and S3. Put Orgfold in a dedicated database
+that is outside the schemas and database served by the Supabase Data API. Use direct Postgres
+connections for migrations, the app and Temporal. The migration role needs to create and grant
+roles and own the app schema. Use a separate restricted app login, and give the Temporal setup
+role permission to create its persistence databases. Keep the storage API on its own database
+configuration. Use the full S3 protocol endpoint and S3 credentials from Supabase Storage.
+Orgfold continues to manage its own application accounts.
+[Supabase database connections](https://supabase.com/docs/guides/database/connecting-to-postgres)
+and [Supabase S3 protocol](https://supabase.com/docs/guides/self-hosting/self-hosted-s3).
+
 Everything else (backups to off-site S3, Temporal UI, PII redaction, llm-cli, booking, Chatwoot,
 Stripe, Langfuse, error tracking) is listed in [config/components.json](../config/components.json)
 and comes later through `pnpm run infra -- add <component>` (docs/TODO.md). The plan shows the RAM
