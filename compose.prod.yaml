@@ -59,6 +59,12 @@ x-solidtime: &solidtime-service
     FILESYSTEM_DISK: local
     PUBLIC_FILESYSTEM_DISK: public
 
+x-solidtime-mail: &solidtime-mail
+  MAIL_MAILER: ${SOLIDTIME_MAILER:-array}
+  MAIL_URL: ${SOLIDTIME_MAIL_URL:-}
+  MAIL_FROM_ADDRESS: ${SOLIDTIME_MAIL_FROM_ADDRESS:-hello@example.com}
+  MAIL_FROM_NAME: ${SOLIDTIME_MAIL_FROM_NAME:-Solidtime}
+
 # ReportPortal services' shared settings (profile reportportal, below).
 x-rp-env: &rp-env
   RP_DB_HOST: rp-postgres
@@ -839,7 +845,7 @@ services:
     <<: *solidtime-service
     mem_limit: 640m
     environment:
-      <<: *solidtime-env
+      <<: [*solidtime-mail, *solidtime-env]
       CONTAINER_MODE: http
     # The vendor supervisor binds the embedded Caddy admin API to every interface.
     command:
@@ -859,7 +865,7 @@ services:
     <<: *solidtime-service
     mem_limit: 256m
     environment:
-      <<: *solidtime-env
+      <<: [*solidtime-mail, *solidtime-env]
       CONTAINER_MODE: scheduler
     healthcheck:
       test: ["CMD", "healthcheck"]
@@ -870,7 +876,7 @@ services:
     <<: *solidtime-service
     mem_limit: 256m
     environment:
-      <<: *solidtime-env
+      <<: [*solidtime-mail, *solidtime-env]
       CONTAINER_MODE: worker
       WORKER_COMMAND: php /var/www/html/artisan queue:work
     healthcheck:

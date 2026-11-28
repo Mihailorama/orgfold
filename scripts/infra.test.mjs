@@ -99,6 +99,47 @@ test('ORGFOLD-99: Solidtime install requires the private Postgres and operator g
   }
 });
 
+test('ORGFOLD-98: installed Solidtime reuses the company mail profile without weakening TLS', () => {
+  const a = answers();
+  a.product = { name: 'Orbit' };
+  a.components.solidtime = { mode: 'install' };
+  a.components.gate = { mode: 'install' };
+  const input = {
+    ...secrets,
+    SMTP_URL: 'smtp://fixture:p%24ss@smtp.example.test:587?verify_peer=0&auto_tls=false',
+  };
+  const out = render(a, {}, { secrets: input });
+  assert.deepEqual(out.invalid, []);
+  assert.equal(out.env.SOLIDTIME_MAILER, 'smtp');
+  assert.equal(out.env.SOLIDTIME_MAIL_FROM_ADDRESS, 'no-reply@example.com');
+  assert.equal(out.env.SOLIDTIME_MAIL_FROM_NAME, 'Workspace');
+  assert.equal(
+    out.env.SOLIDTIME_MAIL_URL,
+    'smtp://fixture:p%24ss@smtp.example.test:587?require_tls=true',
+  );
+  const implicit = render(a, out.env, {
+    secrets: { ...input, SMTP_URL: 'smtps://fixture:credential@smtp.example.test' },
+  });
+  assert.equal(
+    implicit.env.SOLIDTIME_MAIL_URL,
+    'smtp://fixture:credential@smtp.example.test:465?scheme=smtps',
+  );
+  const development = render(a, out.env, {
+    secrets: { ...input, SMTP_URL: 'smtp://mailpit:1025?tls=none' },
+  });
+  assert.equal(development.env.SOLIDTIME_MAIL_URL, 'smtp://mailpit:1025?auto_tls=false');
+  const unsafe = render(a, out.env, {
+    secrets: { ...input, SMTP_URL: 'smtp://fixture:credential@smtp.example.test?tls=none' },
+  });
+  assert.ok(unsafe.invalid.includes('SMTP_URL'));
+  assert.equal(unsafe.env.SOLIDTIME_MAIL_URL, undefined);
+  a.components.smtp = { mode: 'skip' };
+  assert.equal(render(a, out.env, { secrets }).env.SOLIDTIME_MAIL_URL, undefined);
+  a.components.smtp = answers().components.smtp;
+  a.components.solidtime = { mode: 'connect', SOLIDTIME_URL: 'https://time.example.test' };
+  assert.equal(render(a, out.env, { secrets }).env.SOLIDTIME_MAIL_URL, undefined);
+});
+
 test('ORGFOLD-99: Solidtime credentials stay with the instance that issued them', () => {
   const installed = answers();
   installed.components.solidtime = { mode: 'install' };
