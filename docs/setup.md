@@ -223,7 +223,9 @@ Ubuntu container with sshd, root with a password, cloud-init's sshd drop-in and 
 checkout and Mailpit. It runs `infra --answers ci.answers.json --yes` with `CADDY_TLS=internal`
 (Postgres, S3, Umami and the vault installed, SMTP connected), runs it again (nothing changes,
 the env file is not rewritten), runs `infra verify`, and checks from outside that only key login
-is offered, the firewall is on and HTTPS answers. Not covered: `ssh-copy-id` with a typed
+is offered, the firewall is on and HTTPS answers. Set `INFRA_E2E_SOURCE_BUILD=1` to build on
+the server and `INFRA_E2E_DEFER_SMTP=1` to verify the first owner's single-use sign-in in place
+of the test email. Not covered: `ssh-copy-id` with a typed
 password, real ACME certificates and DNS, the interactive questions, the vault push, the LLM
 check against a real provider, macOS as the operator machine.
 
