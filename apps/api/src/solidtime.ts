@@ -13,6 +13,16 @@ const namePage = z.object({
   data: z.array(named),
   links: z.object({ next: z.string().nullable() }),
 });
+const installedOrigin = 'http://solidtime:8000';
+
+export async function installedSolidtimeReady() {
+  const response = await fetch(`${installedOrigin}/health-check/up`, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(3000),
+  });
+  await response.body?.cancel();
+  if (!response.ok) throw new Error('Solidtime is unavailable');
+}
 
 const reportRow = named.extend({
   id: z.uuid().nullable(),
@@ -29,6 +39,15 @@ export const SolidtimeReport = z.object({
 function httpsOrigin(origin: string | undefined) {
   const url = origin ? URL.parse(origin) : null;
   return url?.protocol === 'https:' && !url.username && !url.password ? url : null;
+}
+
+export function hasSolidtimeReport(
+  origin: string | undefined,
+  token: string | undefined,
+  orgId: string | undefined,
+  installed = false,
+) {
+  return Boolean((installed || httpsOrigin(origin)) && token && z.uuid().safeParse(orgId).success);
 }
 
 /** ORGFOLD-99: read-only verification of the connected Solidtime credentials. */
@@ -58,8 +77,9 @@ export async function solidtimeReport(
   token: string | undefined,
   orgId: string | undefined,
   now = new Date(),
+  installed = false,
 ): Promise<z.infer<typeof SolidtimeReport> | null> {
-  const url = httpsOrigin(origin);
+  const url = installed ? new URL(installedOrigin) : httpsOrigin(origin);
   if (!url || !token || !z.uuid().safeParse(orgId).success) return null;
 
   const endDay = new Date(now);
@@ -70,8 +90,7 @@ export async function solidtimeReport(
   const start = timestamp(startDay);
   const end = timestamp(endDay);
   const prefix = `/api/v1/organizations/${orgId}`;
-  const signal = AbortSignal.timeout(5000);
-  const get = async (path: string, query: Record<string, string>) => {
+  const get = async (path: string, query: Record<string, string>, signal: AbortSignal) => {
     const target = new URL(prefix + path, url);
     target.search = new URLSearchParams(query).toString();
     const response = await fetch(target, {
@@ -87,8 +106,12 @@ export async function solidtimeReport(
   };
   const getNames = async (path: string, ids: Set<string>) => {
     const names = new Map<string, string>();
+    const signal = AbortSignal.timeout(3000);
     for (let page = 1; ids.size && page <= 50; page++) {
-      const batch = namePage.parse(await get(path, { page: String(page) }));
+      const batch = await get(path, { page: String(page) }, signal)
+        .then((result) => namePage.parse(result))
+        .catch(() => null);
+      if (!batch) break;
       for (const { id, name } of batch.data) {
         if (ids.delete(id)) names.set(id, name);
       }
@@ -98,13 +121,11 @@ export async function solidtimeReport(
   };
 
   const { data } = aggregate.parse(
-    await get('/time-entries/aggregate', {
-      group: 'client',
-      sub_group: 'project',
-      active: 'false',
-      start,
-      end,
-    }),
+    await get(
+      '/time-entries/aggregate',
+      { group: 'client', sub_group: 'project', active: 'false', start, end },
+      AbortSignal.timeout(5000),
+    ),
   );
   const clients = data.grouped_data ?? [];
   const ids = (rows: z.infer<typeof group>[]) =>
@@ -115,7 +136,7 @@ export async function solidtimeReport(
   ]);
   const row = ({ key, seconds }: z.infer<typeof group>, names: Map<string, string>) => ({
     id: key,
-    name: key ? (names.get(key) ?? key) : null,
+    name: key ? (names.get(key) ?? null) : null,
     seconds,
   });
   return {

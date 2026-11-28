@@ -166,16 +166,27 @@ restore the file from git or a backup (and the age key), or rebuild it from the 
 
 ## Connect time tracking and internal IT support
 
-With [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/), Stack can connect to an
-existing Solidtime instance and GLPI portal. Both appear with links in the company stack.
+With [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/), Stack can install Solidtime
+or connect to an existing Solidtime instance and GLPI portal.
 
 - **Solidtime:** choose **Time tracking (Solidtime)** or run `pnpm run infra -- add solidtime`.
-  Enter the instance's HTTPS origin and a personal API token from Solidtime's profile settings.
+  For **Connect**, enter the instance's HTTPS origin and a personal API token from its profile
+  settings.
   `pnpm run infra -- verify` checks that the account can authenticate. For the report in
   **Stack → Hours by client and project**, set `SOLIDTIME_REPORT_ORG_ID` to the Solidtime
   organization UUID in the encrypted environment and re-run setup. Use an account that can see all
   entries in that organization. The report includes completed entries whose start is in the last
   30 complete UTC days. The report is read-only. [Solidtime API access](https://docs.solidtime.io/user-guide/access-api)
+- **Solidtime self-hosted:** select **Install** with the on-box Postgres and operator sign-in gate
+  enabled. The installer runs the upstream HTTP, scheduler and queue containers and creates a
+  separate database and role on the shared Postgres server. Open the configured
+  `time.<app-domain>` host from Stack. The perimeter uses Orgfold operator sign-in, and Solidtime
+  keeps its own account and session. The upstream native OIDC extension is in its
+  [On-Premise Business plan](https://github.com/solidtime-io/solidtime/releases/tag/v0.23.0).
+  Keep the `solidtime_storage` volume with your database backups. It contains the application
+  key, Passport signing keys and local files. The operator can create a personal-access client
+  once from the Solidtime container, then put their token and organization UUID in the encrypted
+  deployment environment. [Solidtime Docker guide](https://docs.solidtime.io/self-hosting/guides/docker)
 - **GLPI:** choose **Internal IT service desk (GLPI)** or run `pnpm run infra -- add glpi`.
   Enter the existing portal's HTTPS URL. Verification checks whether the portal responds.
   Staff open it from Stack and sign in with their GLPI accounts. [GLPI ticketing](https://www.glpi-project.org/en/ticketing-tool/)

@@ -21,6 +21,35 @@ x-logging: &logging
     max-size: 10m
     max-file: "5"
 
+# Shared settings for the unmodified Solidtime HTTP, scheduler and queue containers.
+x-solidtime: &solidtime-service
+  profiles: [solidtime]
+  image: solidtime/solidtime:0.23.0@sha256:e4fdb5349350dc19429237373ef1fd8c3e9896bc176db7bb9bfa795d04843e7d
+  logging: *logging
+  restart: unless-stopped
+  user: "1000:1000"
+  working_dir: /var/www/html
+  volumes: [solidtime_storage:/var/www/html/storage]
+  entrypoint: [sh, -ec, 'export APP_KEY="$$(cat storage/.orgfold-app-key)"; exec start-container "$$@"', solidtime]
+  depends_on:
+    solidtime-migrate: { condition: service_completed_successfully }
+  environment: &solidtime-env
+    APP_ENV: production
+    APP_DEBUG: "false"
+    APP_URL: ${SOLIDTIME_URL:-}
+    APP_FORCE_HTTPS: "true"
+    LOG_CHANNEL: stderr_daily
+    LOG_LEVEL: warning
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres
+    DB_DATABASE: solidtime
+    DB_USERNAME: solidtime
+    DB_PASSWORD: ${SOLIDTIME_DB_PASSWORD:-}
+    MAIL_MAILER: array
+    QUEUE_CONNECTION: database
+    FILESYSTEM_DISK: local
+    PUBLIC_FILESYSTEM_DISK: public
+
 # ReportPortal services' shared settings (profile reportportal, below).
 x-rp-env: &rp-env
   RP_DB_HOST: rp-postgres
@@ -73,6 +102,7 @@ services:
       REPORTPORTAL_PUBLIC_URL: ${REPORTPORTAL_PUBLIC_URL:-}
       OPENSEO_PUBLIC_URL: ${OPENSEO_PUBLIC_URL:-}
       WIKI_PUBLIC_URL: ${WIKI_PUBLIC_URL:-}
+      SOLIDTIME_URL: ${SOLIDTIME_URL:-}
       # vault site: who may reach Vaultwarden's /admin; everyone else gets 403
       VAULT_ADMIN_IPS: ${VAULT_ADMIN_IPS:-127.0.0.1/32}
       # managed staff environment
@@ -742,6 +772,98 @@ services:
       redis: { condition: service_healthy }
       s3: { condition: service_healthy, required: false }
 
+  # ORGFOLD-99: keep the application and Passport keys in the same durable storage as Solidtime.
+  solidtime-db:
+    profiles: [solidtime]
+    image: postgres:17-alpine
+    logging: *logging
+    mem_limit: 64m
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: app
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      DB_PASSWORD: ${SOLIDTIME_DB_PASSWORD:-}
+      DB_NAME: solidtime
+    entrypoint: ["/bin/sh", "/db-init.sh"]
+    volumes: ["./db-init.sh:/db-init.sh:ro"]
+    depends_on:
+      postgres: { condition: service_healthy }
+  solidtime-migrate:
+    <<: *solidtime-service
+    mem_limit: 512m
+    restart: "no"
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        umask 077
+        key=storage/.orgfold-app-key
+        if [ ! -s "$$key" ] || [ ! -s storage/oauth-private.key ] || [ ! -s storage/oauth-public.key ]; then
+          php -r '
+            $$db = new PDO("pgsql:host=".getenv("DB_HOST").";dbname=".getenv("DB_DATABASE"),
+              getenv("DB_USERNAME"), getenv("DB_PASSWORD"));
+            $$q = $$db->prepare("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=?");
+            $$q->execute(["migrations"]);
+            exit((int) $$q->fetchColumn() === 0 ? 0 : 1);
+          ' || { echo "Solidtime has a database but its application or Passport keys are missing; restore solidtime_storage" >&2; exit 1; }
+        fi
+        if [ ! -s "$$key" ]; then
+          php -r 'echo "base64:".base64_encode(random_bytes(32)), PHP_EOL;' > "$$key.next"
+          mv "$$key.next" "$$key"
+        fi
+        export APP_KEY="$$(cat "$$key")"
+        if [ ! -s storage/oauth-private.key ] && [ ! -s storage/oauth-public.key ]; then
+          php artisan passport:keys --no-interaction
+        fi
+        test -s storage/oauth-private.key && test -s storage/oauth-public.key
+        php artisan migrate --force --no-interaction
+    depends_on:
+      solidtime-db: { condition: service_completed_successfully }
+  solidtime:
+    <<: *solidtime-service
+    mem_limit: 640m
+    environment:
+      <<: *solidtime-env
+      CONTAINER_MODE: http
+    # The vendor supervisor binds the embedded Caddy admin API to every interface.
+    command:
+      - sh
+      - -ec
+      - |
+        php artisan storage:link
+        php artisan optimize:clear
+        php artisan optimize
+        exec php artisan octane:frankenphp --host=0.0.0.0 --port=8000 --admin-host=127.0.0.1 --admin-port=2019 --log-level=WARN --caddyfile=/var/www/html/docker/prod/deployment/octane/FrankenPHP/Caddyfile
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8000/health-check/up"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
+  solidtime-scheduler:
+    <<: *solidtime-service
+    mem_limit: 256m
+    environment:
+      <<: *solidtime-env
+      CONTAINER_MODE: scheduler
+    healthcheck:
+      test: ["CMD", "healthcheck"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
+  solidtime-queue:
+    <<: *solidtime-service
+    mem_limit: 256m
+    environment:
+      <<: *solidtime-env
+      CONTAINER_MODE: worker
+      WORKER_COMMAND: php /var/www/html/artisan queue:work
+    healthcheck:
+      test: ["CMD", "healthcheck"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
+
   # --- profile vault: Vaultwarden (AGPL-3.0, unmodified) as the team's secrets vault for humans
   # and coding agents (docs/secrets.md). Its database lives on the app's Postgres server (create
   # role + database `vaultwarden`: vault-db), so the backups cover it. Reachable only
@@ -1259,6 +1381,7 @@ volumes:
   s3data:
   vault_data:
   twenty_data:
+  solidtime_storage:
   openhands_state:
   openhands_projects:
   hermes_data:

@@ -33,6 +33,7 @@ it('reads completed time by client and project, with bounded same-origin name lo
   const project = 'fccccccc-cccc-4ccc-accc-cccccccccccc';
   const origin = 'https://time.example.test';
   const prefix = `/api/v1/organizations/${org}`;
+  let directoryUnavailable = false;
   const fetch = vi.fn(async (url: URL) => {
     expect(url.origin).toBe(origin);
     switch (url.pathname) {
@@ -55,6 +56,7 @@ it('reads completed time by client and project, with bounded same-origin name lo
           },
         });
       case `${prefix}/clients`:
+        if (directoryUnavailable) return new Response('unavailable', { status: 503 });
         return url.searchParams.get('page') === '1'
           ? Response.json({ data: [], links: { next: 'https://untrusted.example/page/2' } })
           : Response.json({ data: [{ id: client, name: 'Customer' }], links: { next: null } });
@@ -90,6 +92,14 @@ it('reads completed time by client and project, with bounded same-origin name lo
       ],
     });
     expect(fetch).toHaveBeenCalledTimes(4);
+    directoryUnavailable = true;
+    await expect(read(org)).resolves.toMatchObject({
+      seconds: 5400,
+      clients: [
+        { id: client, name: null, seconds: 3600 },
+        { id: null, seconds: 1800 },
+      ],
+    });
     fetch.mockResolvedValueOnce(new Response('not authorized', { status: 403 }));
     await expect(read(org)).rejects.toThrow();
   } finally {

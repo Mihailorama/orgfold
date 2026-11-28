@@ -70,6 +70,7 @@ type Stack = {
   reported: boolean;
   checkedAt: string;
   components: Component[];
+  solidtimeReportConfigured?: boolean;
   staffWorkspaces?: {
     name: string;
     userId: string;
@@ -188,7 +189,9 @@ function StackBody({ stack }: { stack: Stack }) {
       </Section>
 
       {stack.reported && <SetupChecklist profile={stack.profile} />}
-      {used.some(({ id }) => id === 'solidtime') && <SolidtimeHours />}
+      {used.some(({ id }) => id === 'solidtime') && (
+        <SolidtimeHours configured={stack.solidtimeReportConfigured === true} />
+      )}
       <ModelBlock />
       {stack.staffWorkspaces?.length ? (
         <Section
@@ -264,42 +267,67 @@ type TimeReport = {
 const hours = (seconds: number) =>
   `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(seconds / 3600)} h`;
 
-function SolidtimeHours() {
-  const report = useQuery({
-    queryKey: ['admin', 'stack', 'solidtime'],
-    queryFn: () => api<TimeReport>('/api/admin/stack/solidtime'),
-    enabled: false,
-    retry: false,
-  });
+function SolidtimeHours({ configured }: { configured: boolean }) {
+  const { data: session, isPending } = authClient.useSession();
+  if (isPending || !session) return null;
+  return <SolidtimeHoursForSession key={session.session.id} configured={configured} />;
+}
+
+function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
+  const [report, setReport] = useState<TimeReport>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  async function load() {
+    setLoading(true);
+    setError('');
+    setReport(undefined);
+    try {
+      setReport(await api<TimeReport>('/api/admin/stack/solidtime'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load hours');
+    } finally {
+      setLoading(false);
+    }
+  }
   return (
     <Section
       title="Hours by client and project"
       description="Completed Solidtime entries from the last 30 complete UTC days."
     >
-      <Button variant="outline" onClick={() => report.refetch()} disabled={report.isFetching}>
-        {report.isFetching ? 'Loading hours…' : 'Load hours'}
-      </Button>
-      {report.isError ? (
+      {configured ? (
+        <Button variant="outline" onClick={load} disabled={loading}>
+          {loading ? 'Loading hours…' : 'Load hours'}
+        </Button>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Add the Solidtime organization ID and API token in the installer settings to load hours.
+        </p>
+      )}
+      {error && configured ? (
         <p role="alert" className="text-sm">
-          {report.error.message}
+          {error}
         </p>
       ) : null}
-      {report.data && !report.isError && (
-        <div className="ph-no-capture ph-no-record space-y-3 text-sm">
+      {report && configured && (
+        <div className="ph-no-capture ph-no-record ym-hide-content space-y-3 text-sm">
           <p className="text-muted-foreground">
-            From {report.data.start.slice(0, 10)} to before {report.data.end.slice(0, 10)} ·{' '}
-            {hours(report.data.seconds)}
+            From {report.start.slice(0, 10)} to before {report.end.slice(0, 10)} ·{' '}
+            {hours(report.seconds)}
           </p>
-          {report.data.clients.length ? (
+          {report.clients.length ? (
             <ul className="space-y-2">
-              {report.data.clients.map((client) => (
+              {report.clients.map((client) => (
                 <li key={client.id ?? 'unassigned'} className="break-words">
-                  <span className="font-medium">{client.name ?? 'No client'}</span> ·{' '}
-                  {hours(client.seconds)}
+                  <span className="font-medium">
+                    {client.name ?? (client.id ? `Unlisted client (${client.id})` : 'No client')}
+                  </span>{' '}
+                  · {hours(client.seconds)}
                   <ul className="list-disc ps-5 text-muted-foreground">
                     {client.projects.map((project) => (
                       <li key={project.id ?? 'unassigned'}>
-                        {project.name ?? 'No project'} · {hours(project.seconds)}
+                        {project.name ??
+                          (project.id ? `Unlisted project (${project.id})` : 'No project')}{' '}
+                        · {hours(project.seconds)}
                       </li>
                     ))}
                   </ul>

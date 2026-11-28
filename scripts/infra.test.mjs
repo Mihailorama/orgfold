@@ -78,6 +78,27 @@ test('ORGFOLD-99: path-based S3 endpoints keep the signing path separate from th
   assert.equal(env.S3_PUBLIC_ORIGIN, 'https://storage.example.test');
 });
 
+test('ORGFOLD-99: Solidtime install requires the private Postgres and operator gate', () => {
+  const a = answers();
+  a.components.solidtime = { mode: 'install' };
+  assert.match(validateAnswers(a).join('\n'), /gate.*install/);
+  a.components.gate = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const { env } = render(a, {}, { secrets });
+  assert.equal(env.SOLIDTIME_URL, 'https://time.app.example.com');
+  assert.match(env.SOLIDTIME_DB_PASSWORD, /^[a-f0-9]{48}$/);
+  assert.ok(env.COMPOSE_PROFILES.split(',').includes('solidtime'));
+  const configured = {
+    ...env,
+    SOLIDTIME_REPORT_ORG_ID: 'fixture-org',
+    SOLIDTIME_API_TOKEN: 'fixture-token',
+  };
+  const rerun = render(a, configured, { secrets }).env;
+  for (const key of ['SOLIDTIME_DB_PASSWORD', 'SOLIDTIME_REPORT_ORG_ID', 'SOLIDTIME_API_TOKEN']) {
+    assert.equal(rerun[key], configured[key]);
+  }
+});
+
 test('ORGFOLD-142: Hermes uses a separate model credential that survives a repeated setup', () => {
   const a = answers();
   const { env } = render(a, {}, { secrets });

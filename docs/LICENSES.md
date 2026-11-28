@@ -42,6 +42,7 @@ on an image that is not. Their primary software licenses:
 | `nginx`                                            | OpenSEO's proxy (`openseo` profile)                             | BSD-2-Clause                |
 | `twentycrm/twenty`                                 | CRM: people, companies, deals (`crm` profile)                   | AGPL-3.0 + app exception    |
 | `docmost/docmost`                                  | team wiki and docs (`docmost` profile)                          | AGPL-3.0 + `ee/` commercial |
+| `solidtime/solidtime`                              | time tracking (`solidtime` profile)                             | AGPL-3.0-or-later           |
 | `caldiy` (built from calcom/cal.diy)               | booking: "Book a demo" (`booking` profile)                      | MIT                         |
 | `vaultwarden/server`                               | secrets vault for humans and agents (`vault` profile)           | AGPL-3.0                    |
 | `quay.io/oauth2-proxy/oauth2-proxy`                | staff sign-in gate for tools without a login (`gate` profile)   | MIT                         |

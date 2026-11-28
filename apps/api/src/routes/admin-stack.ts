@@ -7,7 +7,13 @@ import { db } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
 import { s3Reachable } from '../s3.ts';
-import { SolidtimeReport, solidtimeReady, solidtimeReport } from '../solidtime.ts';
+import {
+  hasSolidtimeReport,
+  installedSolidtimeReady,
+  SolidtimeReport,
+  solidtimeReady,
+  solidtimeReport,
+} from '../solidtime.ts';
 import { catalog, connectFields } from '../stack-catalog.ts';
 import { staffWorkspaceAssignments } from '../staff-sso.ts';
 import { startStackPlan } from '../temporal.ts';
@@ -102,6 +108,7 @@ const Stack = z.object({
   reported: z.boolean(),
   checkedAt: z.string(),
   components: z.array(Component),
+  solidtimeReportConfigured: z.boolean().optional(),
   staffWorkspaces: z.array(
     z.object({
       name: z.string(),
@@ -173,6 +180,7 @@ function check(redis: Redis, id: string, mode: string | null, url: string | null
   if (id === 'core') return ok(Promise.all([db.execute(sql`select 1`), redis.ping()]));
   if (id === 'postgres') return ok(db.execute(sql`select 1`));
   if (id === 's3') return ok(s3Reachable());
+  if (id === 'solidtime' && mode === 'install') return ok(installedSolidtimeReady());
   if (id === 'solidtime')
     return solidtimeReady(url ?? undefined, process.env.SOLIDTIME_API_TOKEN).then((ready) =>
       ready ? ('up' as const) : ('down' as const),
@@ -233,6 +241,16 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         reported: modes.size > 0,
         checkedAt: new Date().toISOString(),
         components,
+        ...(modes.get('solidtime') === 'connect' || modes.get('solidtime') === 'install'
+          ? {
+              solidtimeReportConfigured: hasSolidtimeReport(
+                process.env.SOLIDTIME_URL,
+                process.env.SOLIDTIME_API_TOKEN,
+                process.env.SOLIDTIME_REPORT_ORG_ID,
+                modes.get('solidtime') === 'install',
+              ),
+            }
+          : {}),
         staffWorkspaces: await staffWorkspaceAssignments(),
       };
     },
@@ -253,6 +271,8 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         process.env.SOLIDTIME_URL,
         process.env.SOLIDTIME_API_TOKEN,
         process.env.SOLIDTIME_REPORT_ORG_ID,
+        undefined,
+        mode === 'install',
       ).catch(() => {
         throw httpError(502, 'Solidtime could not return the time report');
       });

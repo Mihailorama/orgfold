@@ -469,10 +469,18 @@
       "id": "solidtime",
       "title": "Time tracking (Solidtime)",
       "tier": "optional",
-      "description": "Connect the Solidtime instance the company uses for time tracking (docs/setup.md)",
-      "modes": ["connect", "skip"],
-      "keys": ["SOLIDTIME_REPORT_ORG_ID"],
+      "description": "Time tracking and hours by client and project (docs/setup.md)",
+      "modes": ["install", "connect", "skip"],
+      "keys": ["SOLIDTIME_REPORT_ORG_ID", "SOLIDTIME_API_TOKEN"],
       "connectSite": "SOLIDTIME_URL",
+      "install": {
+        "profile": "solidtime",
+        "site": "SOLIDTIME_URL",
+        "ramMiB": 1152,
+        "env": { "SOLIDTIME_URL": "https://time.{domain}", "SOLIDTIME_DB_PASSWORD": "{hex:24}" },
+        "rotate": ["SOLIDTIME_DB_PASSWORD"]
+      },
+      "requires": { "install": ["postgres:install", "gate:install"] },
       "connect": [
         {
           "key": "SOLIDTIME_URL",
@@ -487,7 +495,10 @@
           "validate": "^[a-zA-Z0-9._-]+$"
         }
       ],
-      "verify": { "connect": "docker compose exec -T api node apps/api/src/solidtime.ts" }
+      "verify": {
+        "install": "docker compose exec -T solidtime curl -fsS -o /dev/null http://localhost:8000/health-check/up",
+        "connect": "docker compose exec -T api node apps/api/src/solidtime.ts"
+      }
     },
     {
       "id": "glpi",
