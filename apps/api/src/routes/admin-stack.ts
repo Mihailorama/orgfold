@@ -241,7 +241,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       const modes = parseModes(env.STACK_MODES);
       const version = process.env.STACK_RELEASE_VERSION;
       const release =
-        version === 'pinned'
+        !version || version === 'pinned'
           ? /(?:^|@)(sha256:[a-f0-9]{64})$/.exec(process.env.STACK_API_IMAGE ?? '')?.[1]
           : version;
       const components = await Promise.all(

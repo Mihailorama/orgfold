@@ -287,6 +287,10 @@ describe('stack (docs/admin.md "Stack")', () => {
       const pinned = await get(op, '/api/admin/stack');
       expect(pinned.statusCode, pinned.body).toBe(200);
       expect(pinned.json().releaseVersion).toBe(digest);
+      vi.stubEnv('STACK_RELEASE_VERSION', '');
+      const digestOnly = await get(op, '/api/admin/stack');
+      expect(digestOnly.statusCode, digestOnly.body).toBe(200);
+      expect(digestOnly.json().releaseVersion).toBe(digest);
     } finally {
       vi.unstubAllEnvs();
     }

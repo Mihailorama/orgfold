@@ -99,7 +99,8 @@ ctx=$work/ctx
 mkdir -p "$ctx"
 journal=packages/db/migrations/meta/_journal.json
 base=$(jq '.entries | length' "$journal") # migrations in this checkout (v1)
-add_migration() { # <from image> <to tag> <tag of migration> <sql>
+add_migration() ( # <from image> <to tag> <tag of migration> <sql>
+  umask 077
   local now
   now=$(date +%s%3N)
   printf '%s\n' "$4" >"$ctx/$3.sql"
@@ -110,7 +111,7 @@ add_migration() { # <from image> <to tag> <tag of migration> <sql>
   printf 'FROM %s\nCOPY --chmod=0644 %s.sql /app/packages/db/migrations/\nCOPY --chmod=0644 _journal.json /app/%s\n' \
     "$1" "$3" "$journal" >"$ctx/Dockerfile"
   docker build -q -t "$2" "$ctx" >/dev/null
-}
+)
 add_migration "$REPO/api:v1" "$REPO/api:v2" 0002_rehearsal_expand \
   'ALTER TABLE "projects" ADD COLUMN "rehearsal_note" text;'
 add_migration "$REPO/api:v2" "$REPO/api:v3" 0003_rehearsal_broken \
