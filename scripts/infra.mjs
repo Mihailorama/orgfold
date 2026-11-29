@@ -967,16 +967,22 @@ function runBackup(cmd, envFile) {
   const host = process.env.DEPLOY_HOST ?? current.DEPLOY_HOST;
   const project = process.env.COMPOSE_PROJECT_NAME ?? current.COMPOSE_PROJECT_NAME;
   const path = process.env.DEPLOY_PATH ?? current.DEPLOY_PATH ?? (project && `/opt/${project}`);
-  if (!current.COMPOSE_FILE?.split(':').includes('compose.backup.yaml') || !host || !path) {
+  if (
+    !current.COMPOSE_FILE?.split(':').includes('compose.backup.yaml') ||
+    !host ||
+    !project ||
+    !path
+  ) {
     die('configure the backup overlay on this installation first (docs/backups.md)');
   }
-  const exec = 'docker compose exec -T backup';
+  const exec = `docker compose --env-file .env --project-name ${q(project)} exec -T backup`;
   const compatible = `${exec} printenv STACK_BACKUP_OPERATIONS | grep -qx 1`;
   const action =
     cmd === 'backup'
       ? `${exec} /backup/bin/backup.sh full && ${exec} /backup/bin/objects.sh backup`
       : `${exec} /backup/bin/restore-check.sh`;
-  const run = `${compatible} || {
+  const run = `unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+${compatible} || {
   echo "Start the updated backup sidecar before running this command (docs/backups.md)" >&2
   exit 1
 }

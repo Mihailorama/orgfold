@@ -781,7 +781,13 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
   );
   writeFileSync(
     join(dir, 'docker'),
-    '#!/bin/sh\nif [ "$5" = printenv ]; then echo 1; else printf "%s\\n" "$PWD" "$*" > "$BACKUP_DOCKER_LOG"; fi\n',
+    `#!/bin/sh
+if [ -n "$COMPOSE_FILE$COMPOSE_ENV_FILES$COMPOSE_PROJECT_NAME" ]; then exit 1; fi
+case "$*" in
+  *' printenv '*) echo 1 ;;
+  *) printf "%s\\n" "$PWD" "$*" > "$BACKUP_DOCKER_LOG" ;;
+esac
+`,
     { mode: 0o700 },
   );
   const run = (command, status = '0', overrides = {}) =>
@@ -797,7 +803,8 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
         ...overrides,
       },
     });
-  const destination = 'DEPLOY_HOST=deploy@fixture\nDEPLOY_PATH=/opt/my stack\n';
+  const destination =
+    'DEPLOY_HOST=deploy@fixture\nDEPLOY_PATH=/opt/my stack\nCOMPOSE_PROJECT_NAME=ops-fixture\n';
   const missing = run('backup', '0', { DEPLOY_HOST: 'local' });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /not found: use this installation's encrypted environment/);
@@ -815,7 +822,7 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
   assert.match(remote, /printenv STACK_BACKUP_OPERATIONS/);
   assert.match(
     remote,
-    /backup\.sh full && docker compose exec -T backup \/backup\/bin\/objects\.sh backup/,
+    /backup\.sh full && docker compose --env-file \.env --project-name .* exec -T backup \/backup\/bin\/objects\.sh backup/,
   );
   const locked = run('verify-backup', '5', {
     DEPLOY_HOST: 'deploy@staging',
@@ -835,12 +842,18 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
   assert.equal(defaultPath.status, 0, defaultPath.stderr);
   const defaultRemote = readFileSync(sshLog, 'utf8');
   assert.match(defaultRemote, /cd '\/opt\/ops-fixture'/);
-  const local = run('verify-backup', '0', { DEPLOY_HOST: 'local', DEPLOY_PATH: dir });
+  const local = run('verify-backup', '0', {
+    DEPLOY_HOST: 'local',
+    DEPLOY_PATH: dir,
+    COMPOSE_FILE: 'unrelated.yaml',
+    COMPOSE_ENV_FILES: 'unrelated.env',
+    COMPOSE_PROJECT_NAME: 'local-fixture',
+  });
   assert.equal(local.status, 0, local.stderr);
   assert.equal(readFileSync(sshLog, 'utf8'), defaultRemote);
   assert.equal(
     readFileSync(dockerLog, 'utf8'),
-    `${dir}\ncompose exec -T backup /backup/bin/restore-check.sh\n`,
+    `${dir}\ncompose --env-file .env --project-name local-fixture exec -T backup /backup/bin/restore-check.sh\n`,
   );
 });
 
