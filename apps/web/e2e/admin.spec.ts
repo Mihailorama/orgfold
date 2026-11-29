@@ -138,10 +138,11 @@ test('Stack prepares plans and provides setup instructions for the active organi
   await signUp(page, process.env.E2E_STACK_OPERATOR_EMAIL!, 'Support');
   await page.goto('/settings/security');
   await enableTotp(page);
-  await page.goto('/admin/stack');
+  await page.goto('/admin');
   await page.getByRole('button', { name: 'Skip for now' }).click();
 
   // Stack: how each component runs (STACK_MODES), live checks, and the command to add one.
+  await page.getByRole('link', { name: 'Stack' }).first().click();
   await expect(page.getByRole('heading', { name: 'Stack', exact: true })).toBeVisible();
   await expectAccessibleInBothThemes(page, 'admin-stack');
   await expect(page.getByRole('button', { name: 'Make a plan' })).toBeDisabled();
