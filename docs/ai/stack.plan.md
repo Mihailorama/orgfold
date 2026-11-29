@@ -21,7 +21,8 @@
   page under "Plan a change". An action outside the catalog, an unsupported mode, an action on
   the base (core, database, S3, mail), or conflicting modes for one component rejects the entire
   draft. The reply must be a single JSON object with unique keys. Duplicate actions and
-  settings already in effect are omitted (worker/stack.py).
+  settings already in effect are omitted. The golden evaluation uses the worker's parser
+  and requires every response to meet this contract (`worker/stack_draft.py`).
   [ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
 - Human oversight: an operator approves the plan with a sign-in of the last 10 minutes (email
   code and TOTP); `pnpm run infra -- apply <id>` on their machine checks it again (approved, same

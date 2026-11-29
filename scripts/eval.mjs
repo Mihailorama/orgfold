@@ -12,7 +12,7 @@
 //                            path (`python -m worker.complete`, keys from .env). Local only, never
 //                            in CI.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { adapters, runCli } from '../services/llm-cli/src/cli.ts';
 
@@ -140,6 +140,8 @@ for (const purpose of dirs) {
   }
   // Written next to the original so relative file:// paths resolve the same way.
   writeFileSync(`${dir}/.effective.json`, JSON.stringify(config, null, 2));
+  const resultsFile = `${dir}/.out/results.json`;
+  rmSync(resultsFile, { force: true });
   const uid = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
   try {
     execFileSync(
@@ -165,17 +167,21 @@ for (const purpose of dirs) {
         '--no-write',
         '--no-table',
         '-o',
-        `${dir}/.out/results.json`,
+        resultsFile,
       ],
       { stdio: ['ignore', 'inherit', 'inherit'] },
     );
   } catch {
     // Promptfoo exits non-zero when any test fails; the gate below decides.
   }
-  const results = JSON.parse(readFileSync(`${dir}/.out/results.json`, 'utf8')).results.results;
+  if (!existsSync(resultsFile)) throw new Error(`eval ${purpose}: Promptfoo produced no report`);
+  const results = JSON.parse(readFileSync(resultsFile, 'utf8')).results.results;
   const score = results.reduce((s, r) => s + (r.score ?? 0), 0) / Math.max(results.length, 1);
   const passed = results.filter((r) => r.success).length;
-  const ok = results.length > 0 && score >= gate.minScore;
+  const missingMetrics = (gate.requiredMetrics ?? []).filter((metric) =>
+    results.some((result) => result.namedScores?.[metric] !== 1),
+  );
+  const ok = results.length > 0 && score >= gate.minScore && missingMetrics.length === 0;
   const mode = real
     ? `real: ${models[0].id}, judge ${judgeModel.id}`
     : fake
@@ -185,6 +191,8 @@ for (const purpose of dirs) {
     `eval ${purpose}: prompt ${gate.prompt.id} v${gate.prompt.version}, ${passed}/${results.length} passed,` +
       ` mean score ${score.toFixed(3)} (gate ${gate.minScore}) -> ${ok ? 'ok' : 'FAIL'} [${mode}]`,
   );
+  if (missingMetrics.length)
+    console.error(`eval ${purpose}: required assertions failed: ${missingMetrics.join(', ')}`);
   failed ||= !ok;
 }
 process.exit(failed ? 1 : 0);

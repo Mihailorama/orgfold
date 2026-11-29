@@ -8,10 +8,9 @@ through workflow arguments.
 """
 
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import asyncpg
 from temporalio import activity
@@ -19,6 +18,7 @@ from temporalio import activity
 from worker import prompts
 from worker.activities import ModelChoice
 from worker.ai import Gateway, Message, ModelNotAllowed
+from worker.stack_draft import parse_plan
 from worker.tracker import obj
 
 PURPOSE = "stack.plan"
@@ -70,54 +70,6 @@ def plan_input(catalog: list[dict[str, Any]], modes: dict[str, str], request: st
         f"How each component runs now:\n{json.dumps(now)}\n\n"
         f"Request:\n{request}"
     )
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("duplicate JSON fields")
-    return fields
-
-
-def _reject_constant(_: str) -> None:
-    raise ValueError("non-finite JSON number")
-
-
-def parse_plan(
-    text: str, catalog: list[dict[str, Any]], modes: dict[str, str]
-) -> tuple[str, list[dict[str, str]]] | None:
-    """Parse a complete catalog plan, omitting duplicate and unchanged actions."""
-    fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", text.strip(), re.IGNORECASE | re.DOTALL)
-    try:
-        get = obj(
-            json.loads(
-                fenced.group(1) if fenced else text,
-                object_pairs_hook=_unique_object,
-                parse_constant=_reject_constant,
-            )
-        )
-    except ValueError:
-        return None
-    reply = get.get("reply")
-    if not isinstance(reply, str) or not reply.strip():
-        return None
-    by_id = {c["id"]: c for c in catalog}
-    raw: object = get.get("actions")
-    if not isinstance(raw, list):
-        return None
-    seen: dict[str, str] = {}
-    for item in cast(list[Any], raw):
-        a = obj(item)
-        component, mode = str(a.get("component")), str(a.get("mode"))
-        c = by_id.get(component)
-        if c is None or mode not in c["modes"] or seen.setdefault(component, mode) != mode:
-            return None
-    actions = [
-        {"component": component, "mode": mode}
-        for component, mode in seen.items()
-        if modes.get(component, "skip") != mode
-    ]
-    return reply.strip()[:2000], actions
 
 
 class StackActivities:

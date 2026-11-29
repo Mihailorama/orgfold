@@ -13,7 +13,8 @@ from worker import settings
 from worker.activities import ModelChoice
 from worker.ai import AllowedModel, Completion, Gateway, Message
 from worker.s3 import S3
-from worker.stack import StackActivities, StackPlan, load_catalog, parse_modes, parse_plan
+from worker.stack import StackActivities, StackPlan, load_catalog, parse_modes
+from worker.stack_draft import parse_plan
 
 CATALOG = load_catalog(settings.COMPONENTS_FILE)
 MODES = "core:install,postgres:install,s3:install,smtp:connect,crm:skip,vault:install"
