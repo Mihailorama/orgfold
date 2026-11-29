@@ -76,6 +76,11 @@ the account's role to `user`.
   one", "Remove from the stack"), which makes a ready plan of that one action without the agent
   (like a marketplace's Install), and the `pnpm run infra -- add <id>` command as the other way
   (SAASSTARTER-98).
+- **Stack, Backups** lists SSH commands for installations that use the backup overlay.
+  Run `pnpm run infra -- backup [environment]` from the management checkout to back up Postgres
+  and copy application objects. Run `pnpm run infra -- verify-backup [environment]` to restore
+  Postgres to a temporary instance and compare it with the source. See [Backups and restore](backups.md).
+  [ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
 - **Stack, Plan a change**: the operator writes what the company needs; the planning agent
   (purpose `stack.plan`, docs/ai/stack.plan.md, worker/stack.py) answers with a reply and a plan
   made only of catalog actions (a component and one of its modes) outside the base: the app, the

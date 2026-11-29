@@ -42,6 +42,10 @@ x-pgbackrest: &pgbackrest
   PGBACKREST_LOG_LEVEL_CONSOLE: info
 
 services:
+  api:
+    environment:
+      STACK_BACKUPS_ENABLED: "1"
+
   # Same server, now with continuous WAL archiving. archive_timeout bounds the data loss window
   # (RPO) on a quiet server; a busy one fills 16 MB segments sooner. Archiving waits for the
   # sidecar's marker (written after stanza-create): until then the command fails at once and

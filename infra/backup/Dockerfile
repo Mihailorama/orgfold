@@ -21,6 +21,7 @@ RUN apk add --no-cache --virtual .build build-base curl \
 # `postgresql18` package; those binaries land in /usr/bin and are unused (PATH and our scripts
 # use the image's PostgreSQL 17 in /usr/local/bin).
 FROM postgres AS backup
+ENV STACK_BACKUP_OPERATIONS=1
 RUN apk add --no-cache pgbackrest rclone supercronic curl jq openssl \
   && install -d -o postgres -g postgres /var/lib/restore-check
 # --chmod: the deploy ships these files without their executable bit (scripts/deploy.mjs)

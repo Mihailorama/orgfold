@@ -78,6 +78,7 @@ type OrganizationIntegration = {
 type Stack = {
   profile: { name: string; address: string; mailFrom: string | null; paymentsConnected: boolean };
   reported: boolean;
+  backupsConfigured: boolean;
   checkedAt: string;
   components: Component[];
   organizationIntegrations?: OrganizationIntegration[];
@@ -199,6 +200,25 @@ function StackBody({ stack }: { stack: Stack }) {
       </Section>
 
       {stack.reported && <SetupChecklist profile={stack.profile} />}
+      {stack.backupsConfigured && (
+        <section aria-label="Backups">
+          <Section
+            title="Backups"
+            description="Run these commands from the checkout you use to manage this server. Add your environment name for a non-production installation."
+          >
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <p className="text-sm">Back up Postgres and the application's object storage.</p>
+                <Command command="pnpm run infra -- backup" wrap />
+              </div>
+              <div className="space-y-2">
+                <p className="text-sm">Restore Postgres to a temporary instance and verify it.</p>
+                <Command command="pnpm run infra -- verify-backup" wrap />
+              </div>
+            </div>
+          </Section>
+        </section>
+      )}
       {stack.organizationIntegrations?.length ? (
         <OrganizationIntegrations integrations={stack.organizationIntegrations} />
       ) : null}

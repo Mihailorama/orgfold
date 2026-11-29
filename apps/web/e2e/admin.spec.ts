@@ -219,6 +219,8 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   expect(cleared.ok()).toBe(true);
   await page.goto('/admin/stack');
   await expect(integrations.getByRole('link', { name: 'Select an organization' })).toBeVisible();
+  const backups = page.getByRole('region', { name: 'Backups' });
+  await expect(backups).toHaveCount(0);
 
   // The installed wiki has a separate first-owner step. An external wiki has its own setup.
   let wikiMode: 'install' | 'connect' = 'install';
@@ -228,11 +230,17 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
     const components = stack.components.map((component: { id: string }) =>
       component.id === 'wiki' ? { ...component, mode: wikiMode } : component,
     );
-    await route.fulfill({ response, json: { ...stack, components } });
+    await route.fulfill({ response, json: { ...stack, components, backupsConfigured: true } });
   });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  await expect(backups).toBeVisible();
+  await expect(backups.getByText('pnpm run infra -- backup', { exact: true })).toBeVisible();
+  await backups.getByRole('button', { name: 'Copy' }).last().click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('pnpm run infra -- verify-backup');
   const setup = page.getByText('Set up wiki owner', { exact: true });
   await expect(setup).toBeVisible();
   await setup.focus();

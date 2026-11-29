@@ -757,6 +757,70 @@ test('an absent flag has no value: verify without --org bills no organization', 
   assert.equal(option(['verify', '--org', 'org_1'], '--org'), 'org_1');
 });
 
+test('ORGFOLD-98: setup preserves the manually managed backup overlay', () => {
+  const configured = {
+    COMPOSE_FILE: 'compose.yaml:compose.backup.yaml',
+    BACKUP_S3_BUCKET: 'backup-fixture',
+    BACKUP_ENCRYPTION_PASSPHRASE: 'fixture-password',
+  };
+  const { env } = render(answers(), configured, { secrets });
+  for (const [key, value] of Object.entries(configured)) assert.equal(env[key], value);
+});
+
+test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sidecar', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-backup-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'fixture.env');
+  const sshLog = join(dir, 'ssh.log');
+  writeFileSync(answersFile, '{"env":"fixture"}');
+  writeFileSync(join(dir, 'sops'), '#!/bin/sh\ncat "$DEPLOY_ENV_FILE"\n', { mode: 0o700 });
+  writeFileSync(
+    join(dir, 'ssh'),
+    '#!/bin/sh\n[ "$1" = -V ] && exit 0\nprintf "%s\\n" "$@" > "$BACKUP_SSH_LOG"\nexit "$BACKUP_SSH_STATUS"\n',
+    { mode: 0o700 },
+  );
+  const run = (command, status = '0', overrides = {}) =>
+    spawnSync(process.execPath, ['scripts/infra.mjs', command, '--answers', answersFile], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: envFile,
+        SOPS_AGE_RECIPIENTS: 'fixture',
+        BACKUP_SSH_LOG: sshLog,
+        BACKUP_SSH_STATUS: status,
+        ...overrides,
+      },
+    });
+  const destination = 'DEPLOY_HOST=deploy@fixture\nDEPLOY_PATH=/opt/my stack\n';
+  writeFileSync(envFile, destination);
+  const unconfigured = run('backup');
+  assert.equal(unconfigured.status, 1);
+  assert.match(unconfigured.stderr, /configure the backup overlay/);
+  assert.throws(() => readFileSync(sshLog), { code: 'ENOENT' });
+  writeFileSync(envFile, `${destination}COMPOSE_FILE=compose.yaml:compose.backup.yaml\n`);
+  const backup = run('backup');
+  assert.equal(backup.status, 0, backup.stderr);
+  const remote = readFileSync(sshLog, 'utf8');
+  assert.match(remote, /deploy@fixture\ncd '\/opt\/my stack' && flock -n -E 5 \.deploy\.lock/);
+  assert.match(remote, /printenv STACK_BACKUP_OPERATIONS/);
+  assert.match(
+    remote,
+    /backup\.sh full && docker compose exec -T backup \/backup\/bin\/objects\.sh backup/,
+  );
+  const locked = run('verify-backup', '5', {
+    DEPLOY_HOST: 'deploy@staging',
+    DEPLOY_PATH: '/opt/staging',
+  });
+  assert.equal(locked.status, 1);
+  assert.match(locked.stderr, /another operation holds the installation lock/);
+  const check = readFileSync(sshLog, 'utf8');
+  assert.match(check, /deploy@staging\ncd '\/opt\/staging'/);
+  assert.match(check, /backup \/backup\/bin\/restore-check\.sh/);
+  assert.doesNotMatch(check, /\/backup\/bin\/restore\.sh/);
+});
+
 test('ORGFOLD-98: an init-wiki dry run never reads owner credentials or invokes SSH', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-wiki-dry-run-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

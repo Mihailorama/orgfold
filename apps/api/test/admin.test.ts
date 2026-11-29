@@ -265,6 +265,22 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(res.body).not.toContain(staffKeyDigest);
   });
 
+  it('reports the configured backup overlay only to operators', async () => {
+    vi.stubEnv('STACK_BACKUPS_ENABLED', '1');
+    try {
+      expect((await get(owner, '/api/admin/stack')).statusCode).toBe(403);
+      const enabled = await get(op, '/api/admin/stack');
+      expect(enabled.statusCode, enabled.body).toBe(200);
+      expect(enabled.json().backupsConfigured).toBe(true);
+      vi.stubEnv('STACK_BACKUPS_ENABLED', '0');
+      const disabled = await get(op, '/api/admin/stack');
+      expect(disabled.statusCode, disabled.body).toBe(200);
+      expect(disabled.json().backupsConfigured).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('treats a missing or failing public route as down and accepts a sign-in redirect', async () => {
     const previousModes = env.STACK_MODES;
     const url = 'https://vault.example.com';

@@ -110,6 +110,7 @@ const Stack = z.object({
     paymentsConnected: z.boolean(),
   }),
   reported: z.boolean(),
+  backupsConfigured: z.boolean(),
   checkedAt: z.string(),
   components: z.array(Component),
   organizationIntegrations: z.array(
@@ -276,6 +277,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           paymentsConnected: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
         },
         reported: modes.size > 0,
+        backupsConfigured: process.env.STACK_BACKUPS_ENABLED === '1',
         checkedAt: new Date().toISOString(),
         components,
         organizationIntegrations,

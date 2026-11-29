@@ -146,6 +146,17 @@ Alert thresholds in `infra/otel/alerts.yml` assume these schedules; change both 
 
 ## Commands
 
+From the checkout used to manage a remote installation, run `pnpm run infra -- backup` for a
+full Postgres backup and an app bucket copy. Run `pnpm run infra -- verify-backup` to compare a
+scratch Postgres restore with the source. Append the environment name when it differs from
+`production`. Stack displays both commands when the server uses the overlay.
+
+After updating an existing installation to a release with these commands, refresh the backup
+sidecar from its deploy directory with
+`flock .deploy.lock docker compose up -d --build --no-deps --wait backup`. The
+updated sidecar serializes manual and scheduled runs that use the same scratch directory or
+object repository.
+
 ```sh
 pnpm run backup:now                       # full backup now (-- --type diff|incr for smaller ones)
 pnpm run restore                          # latest state -> NEW instance on :5433 (RESTORE_POSTGRES_PORT)

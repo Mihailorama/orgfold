@@ -22,6 +22,8 @@ import { companyLogoUrl } from '../config/company-logo.ts';
 //   pnpm run infra -- plan [<env>]               (or --dry-run) what would change; changes nothing
 //   pnpm run infra -- add <component> [<env>]    ask about one component, then apply
 //   pnpm run infra -- verify [<env>] [--org <id>]  health probe + each component's check
+//   pnpm run infra -- backup [<env>]             back up Postgres and app objects
+//   pnpm run infra -- verify-backup [<env>]      restore Postgres to a scratch copy and verify
 //   pnpm run infra -- init-wiki [<env>] < owner.json  create Docmost's first owner over SSH
 // Options: --answers <file> (default deploy/setup/<env>.answers.json; <env> default production),
 // --yes (no questions: connect secrets from INFRA_<KEY> variables, or KEY=value lines on stdin
@@ -251,6 +253,8 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   const owned = new Set();
   const profiles = [];
   for (const c of catalog) {
+    // ORGFOLD-98: the backup overlay is configured outside the wizard. Keep its settings.
+    if (c.id === 'backups') continue;
     const mode = modeOf(a, c);
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
@@ -844,7 +848,9 @@ async function ask(a, current, secrets, only, approvedPlan) {
  */
 export function command(words) {
   const rest = [...words];
-  const i = rest.findIndex((w) => ['plan', 'add', 'verify', 'apply', 'init-wiki'].includes(w));
+  const i = rest.findIndex((w) =>
+    ['plan', 'add', 'verify', 'apply', 'init-wiki', 'backup', 'verify-backup'].includes(w),
+  );
   const cmd = i < 0 ? 'setup' : rest.splice(i, 1)[0];
   const only = cmd === 'add' ? rest.splice(i, 1)[0] : undefined;
   const planId = cmd === 'apply' ? rest.splice(i, 1)[0] : undefined;
@@ -964,8 +970,11 @@ async function main() {
     argv.filter((x, i) => !x.startsWith('--') && !VALUED.includes(argv[i - 1])),
   );
   const dry = cmd === 'plan' || argv.includes('--dry-run');
+  const backup = cmd === 'backup' || cmd === 'verify-backup';
   if (cmd === 'init-wiki' && dry) die('init-wiki cannot be run with --dry-run');
-  const interactive = !argv.includes('--yes') && !['verify', 'init-wiki'].includes(cmd) && !dry;
+  if (backup && dry) die(`${cmd} cannot be run with --dry-run`);
+  const interactive =
+    !backup && !argv.includes('--yes') && !['verify', 'init-wiki'].includes(cmd) && !dry;
   const envName = words[0] ?? 'production';
   const file = argv.includes('--answers')
     ? opt('--answers')
@@ -1005,6 +1014,29 @@ async function main() {
     if (err) die(err);
   }
   const current = decrypt(envFile);
+  if (backup) {
+    const host = process.env.DEPLOY_HOST ?? current.DEPLOY_HOST;
+    const path = process.env.DEPLOY_PATH ?? current.DEPLOY_PATH;
+    if (!current.COMPOSE_FILE?.split(':').includes('compose.backup.yaml') || !host || !path) {
+      die('configure the backup overlay on this installation first (docs/backups.md)');
+    }
+    const exec = 'docker compose exec -T backup';
+    const compatible = `${exec} printenv STACK_BACKUP_OPERATIONS | grep -qx 1`;
+    const action =
+      cmd === 'backup'
+        ? `${exec} /backup/bin/backup.sh full && ${exec} /backup/bin/objects.sh backup`
+        : `${exec} /backup/bin/restore-check.sh`;
+    const run = `${compatible} || {
+      echo "Start the updated backup sidecar before running this command (docs/backups.md)" >&2
+      exit 1
+    }
+    ${action}`;
+    const result = ssh(host, `cd ${q(path)} && flock -n -E 5 .deploy.lock sh -c ${q(run)}`);
+    if (result.status === 5)
+      die('another operation holds the installation lock; retry after it finishes');
+    if (result.status !== 0) die(`${cmd} failed on the target; inspect the output above`);
+    return;
+  }
   if (cmd === 'verify')
     return verify(a, current, { org: opt('--org'), mail: argv.includes('--mail') });
   if (cmd === 'init-wiki') {

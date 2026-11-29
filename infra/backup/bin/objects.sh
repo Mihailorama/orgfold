@@ -4,6 +4,9 @@
 #          move to vault:<bucket>/versions/<run time>, kept BACKUP_OBJECTS_RETENTION_DAYS days.
 # restore: copy vault:<bucket>/current into the app bucket (adds/overwrites, never deletes).
 . /backup/bin/lib.sh
+# Serialize scheduled copies and operator runs against the same repository.
+exec 9>/var/lib/restore-check/.objects.lock
+flock 9
 rclone_env
 cmd=${1:?usage: objects.sh backup|restore}
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -16,9 +19,13 @@ for b in $BACKUP_APP_BUCKETS; do
       || { log "ERROR: restoring bucket $b failed"; rc=1; }
     continue
   fi
-  if ! rclone lsf "app:$b" --max-depth 1 >/dev/null 2>&1; then
+  listed=0
+  rclone lsf "app:$b" --max-depth 1 >/dev/null || listed=$?
+  if [ "$listed" = 3 ] || [ "$listed" = 4 ]; then
     log "bucket $b does not exist: nothing to back up"
-  elif rclone sync "app:$b" "vault:$b/current" --backup-dir "vault:$b/versions/$stamp"; then
+    continue
+  fi
+  if [ "$listed" = 0 ] && rclone sync "app:$b" "vault:$b/current" --backup-dir "vault:$b/versions/$stamp"; then
     for d in $(rclone lsf --dirs-only "vault:$b/versions" 2>/dev/null); do
       [ "$(echo "$d" | tr -dc 0-9)" -ge "$cutoff" ] || rclone purge "vault:$b/versions/${d%/}"
     done
