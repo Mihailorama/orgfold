@@ -168,6 +168,9 @@ async def test_dry_run_without_credentials(pool: asyncpg.Pool, files: S3) -> Non
         pool=pool, crm=None, config=CONFIG, plans=PLANS, chatwoot=None, files=files, booking_url=""
     )
     assert await acts.sync(CrmEvent(kind="user.created", eventId="user:x", userId="x")) == "dry-run"
+    with pytest.raises(ApplicationError, match="CRM is not configured") as error:
+        await acts.sync(CrmEvent(kind="tawk.chat", eventId="tawk:x"))
+    assert error.value.non_retryable
 
 
 async def test_signup_and_org_create_person_and_company_once(pool: asyncpg.Pool, files: S3) -> None:

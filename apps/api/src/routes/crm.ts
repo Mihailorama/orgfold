@@ -4,8 +4,8 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { db } from '../db.ts';
 import { env } from '../env.ts';
-import { putJson } from '../s3.ts';
-import { crmEventSeen, startCrmSync } from '../temporal.ts';
+import { getJson, putJson } from '../s3.ts';
+import { crmDeliveryStatus, startCrmSync } from '../temporal.ts';
 import { header, hmacHex, hookResponses, keepRawJson, sameString } from './support.ts';
 
 /**
@@ -49,6 +49,7 @@ const TawkEvent = z.object({
   property: z.object({ id: z.string().max(100) }).optional(),
   message: z.object({ sender: z.object({ type: z.string() }).optional() }).optional(),
 });
+const StoredTawkLead = z.object({ email: z.email() });
 
 /** POST /api/hooks/calcom. Encapsulated for its raw-body JSON parser. */
 export const crmHookRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -124,8 +125,18 @@ export const crmHookRoutes: FastifyPluginAsyncZod = async (app) => {
       return db.transaction(async (tx) => {
         // Old workers deleted the payload. Serialize duplicate staging across API replicas.
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${eventId}, 0))`);
-        if (await crmEventSeen(eventId)) return { action: 'duplicate' as const };
-        await putJson(supportKey, { email: email.data }, { once: true });
+        const delivery = await crmDeliveryStatus(eventId);
+        if (delivery) {
+          // Retry only the retained original. A cleared or expired payload stays cleared.
+          if (
+            delivery !== 'failed' ||
+            !StoredTawkLead.safeParse(await getJson(env.S3_BUCKET, supportKey)).success
+          ) {
+            return { action: 'duplicate' as const };
+          }
+        } else {
+          await putJson(supportKey, { email: email.data }, { once: true });
+        }
         const started = await startCrmSync({ kind: 'tawk.chat', eventId, supportKey });
         return { action: started ? ('started' as const) : ('duplicate' as const) };
       });

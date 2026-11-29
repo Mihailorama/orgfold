@@ -155,6 +155,13 @@ describe('tawk.to visitor chat -> CRM', () => {
       { ...event, time: '2020-01-01T00:00:00.000Z' },
     ])
       expect((await send(value)).json()).toEqual({ action: 'ignored' });
+    const otherProperty = createHash('sha256')
+      .update(`otherProperty:${event.chatId}`)
+      .digest('hex');
+    await notStarted(`tawk:${otherProperty}`);
+    expect(
+      await getJson(env.S3_BUCKET, `crm-support/${event.time.slice(0, 10)}/${otherProperty}.json`),
+    ).toBeNull();
     const deliveries = await Promise.all([send(event), send(event, 'concurrent-unsigned-id')]);
     expect(deliveries.map((res) => res.json().action).sort()).toEqual(['duplicate', 'started']);
     const hash = createHash('sha256').update(`fixtureProperty:${event.chatId}`).digest('hex');
@@ -201,6 +208,42 @@ describe('tawk.to visitor chat -> CRM', () => {
     });
     expect((await replay!).json()).toEqual({ action: 'duplicate' });
     expect(await getJson(env.S3_BUCKET, legacyKey)).toBeNull();
+  });
+
+  it('restarts a failed tawk delivery only while its original payload remains', async () => {
+    const event = {
+      event: 'chat:start',
+      chatId: randomUUID(),
+      time: new Date().toISOString(),
+      property: { id: 'fixtureProperty' },
+      visitor: { email: 'original@example.com' },
+      message: { sender: { type: 'visitor' } },
+    };
+    const send = (value: typeof event) => {
+      const body = JSON.stringify(value);
+      return post('/api/hooks/tawk', body, {
+        'x-tawk-signature': createHmac('sha1', secrets.TAWK_WEBHOOK_SECRET)
+          .update(body)
+          .digest('hex'),
+      });
+    };
+    const hash = createHash('sha256').update(`fixtureProperty:${event.chatId}`).digest('hex');
+    const eventId = `tawk:${hash}`;
+    const key = `crm-support/${event.time.slice(0, 10)}/${hash}.json`;
+    const workflow = (await temporal()).workflow.getHandle(crmWorkflowId(eventId));
+
+    expect((await send(event)).json()).toEqual({ action: 'started' });
+    await workflow.terminate('fixture delivery failed');
+    const replay = { ...event, visitor: { email: 'redelivery@example.com' } };
+    const results = await Promise.all([send(replay), send(replay)]);
+    expect(results.map((result) => result.json().action).sort()).toEqual(['duplicate', 'started']);
+    expect((await workflow.describe()).status.name).toBe('RUNNING');
+    expect(await getJson(env.S3_BUCKET, key)).toEqual({ email: 'original@example.com' });
+
+    await putJson(key, {}); // a receipt can survive a worker crash after successful delivery
+    await workflow.terminate('fixture ended after delivery');
+    expect((await send(replay)).json()).toEqual({ action: 'duplicate' });
+    expect(await getJson(env.S3_BUCKET, key)).toEqual({});
   });
 });
 

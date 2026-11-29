@@ -319,7 +319,7 @@ class CrmActivities:
     async def sync(self, e: CrmEvent) -> str:
         """Applies one source event to the CRM; safe to retry (see the module docstring)."""
         if self.crm is None:
-            if e.kind == "solidtime.report":
+            if e.kind in ("solidtime.report", "tawk.chat"):
                 raise ApplicationError("CRM is not configured", non_retryable=True)
             log.info("dry run: TWENTY_API_URL/TWENTY_API_KEY unset, %s %s", e.kind, e.eventId)
             return "dry-run"

@@ -158,7 +158,12 @@ export async function crmDeliveryStatus(eventId: string) {
 export const crmEventSeen = async (eventId: string) => (await crmDeliveryStatus(eventId)) !== null;
 /** The worker writes to the CRM, or only logs without TWENTY_API_URL/KEY (dry run). */
 export const startCrmSync = (e: CrmEvent) =>
-  startOnce('CrmSyncWorkflow', crmWorkflowId(e.eventId), e, e.kind === 'solidtime.report');
+  startOnce(
+    'CrmSyncWorkflow',
+    crmWorkflowId(e.eventId),
+    e,
+    e.kind === 'solidtime.report' || e.kind === 'tawk.chat',
+  );
 
 /**
  * Contract with services/worker-py (worker/tracker.py): a redacted tracker item whose title and
