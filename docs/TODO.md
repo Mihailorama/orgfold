@@ -24,6 +24,9 @@
   ([ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/), recorded 2026-11-28).
   Managed Hermes workspaces have per-seat identity, private state, and explicit project and table
   grants (`docs/app-builders.md`). The separate operator-only Hermes deployment shares state.
+  At `7107ffb`, a native Hermes script job read a shared project. The owner then removed its
+  seat's membership. The next tool request in the same run and the next due run both received
+  HTTP 401. The other seat retained access and the denied requests added no successful read audit.
   The private Qwen3.5 0.8B CPU provider on dev1 completed zero of ten synthetic tool workflows
   in the provider preflight. On the same host, Qwen3.5 2B with a five-vCPU, 8 GiB container
   limit and a reported 65,536-token context passed one control workflow in 128 seconds.
