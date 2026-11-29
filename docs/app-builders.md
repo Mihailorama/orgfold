@@ -194,13 +194,20 @@ For a pilot with a shared table, upload a UTF-8 CSV or TSV (up to 8 KiB) to the 
 **Files**. Use **Copy table ID** and add that ID to `tableIds` on each intended seat's existing grant.
 Keep the project in `projectIds`. Apply the encrypted deployment settings again. The staff
 organization owner can see configured project and table grants under **Members → Staff workspace
-access**. Operators see the same inventory in Stack. `read_company_table` accepts the project and
-table IDs, reads the file from private S3-compatible storage and returns bounded text to Hermes.
-An employee can ask Hermes to find the project by name using `find_company_sources`; access
-to a project does not list any table unless the seat also has that table's grant.
-Every read checks current membership and records the table ID in the audit log. The table contents
-reach the seat's configured model when it uses the tool. Use the existing owner-reviewed draft
-to publish a result based on the project brief and the table.
+access**. Operators see the same inventory in Stack. `read_company_table` takes a project ID and
+either a table ID or an exact filename such as `metrics.csv`. It reads the file from private
+S3-compatible storage and returns bounded text to Hermes. `find_company_sources` searches projects
+by name and lists only tables explicitly granted to the seat. If multiple granted tables in a
+project have the same filename, use the table ID.
+Each table read checks current membership and records the table ID in the audit log on success.
+The table contents reach the seat's configured model when it uses the tool.
+
+For a first team task, put a target in the launch project brief and the current count in
+`metrics.csv`. Grant both staff seats access to the project and table. Ask the first agent to find
+the launch project by name, read its brief and `metrics.csv`, and report how many approvals are
+still needed. Have it propose the result as a draft on a project where it has draft permission.
+The owner can review and publish the proposal. The second seat can read the published result if
+it has read access to that project.
 
 Live external document or channel connectors and workload validation remain tracked in
 [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
