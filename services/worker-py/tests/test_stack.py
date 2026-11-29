@@ -3,6 +3,8 @@
 import json
 import uuid
 from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 import asyncpg
@@ -81,6 +83,18 @@ def test_parse_plan_does_not_offer_an_incomplete_plan_to_the_operator(invalid: d
 )
 def test_parse_plan_rejects_ambiguous_json(answer: str):
     assert parse_plan(answer, CATALOG, parse_modes(MODES)) is None
+
+
+def test_golden_assertion_rejects_a_response_the_worker_cannot_use():
+    folder = Path(__file__).resolve().parents[3] / "evals/stack.plan"
+    config = json.loads((folder / "promptfooconfig.json").read_text())
+    assertion = next(a for a in config["defaultTest"]["assert"] if a["metric"] == "plan_contract")
+    assert assertion["type"] == "python" and "plan_contract" in config["gate"]["requiredMetrics"]
+    check = run_path(str(folder / assertion["value"].removeprefix("file://")))["get_assert"]
+    case = json.loads((folder / "dataset.jsonl").read_text().splitlines()[0])["vars"]
+    output = case["recorded_output"]
+    assert check(output, {"vars": case}) is True
+    assert check(f"Proposed changes: {output}", {"vars": case}) is False
 
 
 @pytest.fixture(scope="session")

@@ -12,8 +12,17 @@
 //                            path (`python -m worker.complete`, keys from .env). Local only, never
 //                            in CI.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
+import { basename } from 'node:path';
 import { adapters, runCli } from '../services/llm-cli/src/cli.ts';
 
 for (const file of ['.env', '.env.example']) {
@@ -113,6 +122,7 @@ for (const purpose of dirs) {
   config.defaultTest.options.rubricPrompt = judge;
   config.providers = ['file://../replay.mjs'];
   mkdirSync(`${dir}/.out`, { recursive: true });
+  const runDir = mkdtempSync(`${dir}/.out/run-`);
   if (fake) {
     config.defaultTest.options.provider = 'file://../fake-judge.mjs';
   } else {
@@ -128,8 +138,8 @@ for (const purpose of dirs) {
       const v = verdict(await complete(judgeModel, 'You are a strict grader.', rendered));
       c.vars = { ...c.vars, recorded_output: output, judge_score: v.score, judge_reason: v.reason };
     }
-    writeFileSync(`${dir}/.out/real.jsonl`, cases.map((c) => JSON.stringify(c)).join('\n'));
-    config.tests = 'file://.out/real.jsonl';
+    writeFileSync(`${runDir}/real.jsonl`, cases.map((c) => JSON.stringify(c)).join('\n'));
+    config.tests = `file://.out/${basename(runDir)}/real.jsonl`;
     config.defaultTest.assert.push({
       type: 'javascript',
       metric: 'judge',
@@ -139,9 +149,9 @@ for (const purpose of dirs) {
     });
   }
   // Written next to the original so relative file:// paths resolve the same way.
-  writeFileSync(`${dir}/.effective.json`, JSON.stringify(config, null, 2));
-  const resultsFile = `${dir}/.out/results.json`;
-  rmSync(resultsFile, { force: true });
+  const configFile = `${dir}/.effective-${basename(runDir)}.json`;
+  writeFileSync(configFile, JSON.stringify(config, null, 2));
+  const resultsFile = `${runDir}/results.json`;
   const uid = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
   try {
     execFileSync(
@@ -162,7 +172,7 @@ for (const purpose of dirs) {
         'promptfoo',
         'eval',
         '-c',
-        `${dir}/.effective.json`,
+        configFile,
         '--no-cache',
         '--no-write',
         '--no-table',
@@ -173,6 +183,8 @@ for (const purpose of dirs) {
     );
   } catch {
     // Promptfoo exits non-zero when any test fails; the gate below decides.
+  } finally {
+    rmSync(configFile, { force: true });
   }
   if (!existsSync(resultsFile)) throw new Error(`eval ${purpose}: Promptfoo produced no report`);
   const results = JSON.parse(readFileSync(resultsFile, 'utf8')).results.results;
