@@ -244,7 +244,15 @@ still needed. Have it propose the result as a draft on a project where it has dr
 The owner can review and publish the proposal. The second seat can read the published result if
 it has read access to that project.
 
-Live external document or channel connectors and workload validation remain tracked in
+For the capacity check, open all ten dashboards as ordinary staff members on a disposable
+installation. Use the same synthetic brief and table, run the read-and-calculate task from each
+dashboard, and record how many return the correct answer and the time from send to answer. Check
+that one employee can read the published result while the first employee's private workspace
+stays inaccessible. Record the release revision, the Orgfold and inference host configurations,
+the model, and the observed failures. For paid inference, use a dedicated test project with a
+spending limit set before the run and stop or remove the test endpoints after the run.
+
+Live external document or channel connectors and ten-seat workload validation remain tracked in
 [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
 
 ## Not in the catalog yet

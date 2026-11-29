@@ -48,8 +48,10 @@
   the second member retained access. That run exercised dashboard HTTP endpoints.
   On the same revision, ten native Hermes sessions shared the one-slot CPU provider. Four found
   the project, two read its brief and one read its CSV. No session returned a result within
-  16 minutes. Use dev1 for deployment and access checks. Measure the ten-seat dashboard
-  workload on a GPU-backed provider before advertising capacity.
+  16 minutes. A later Chromium rehearsal verified that Hermes stored the submitted prompt
+  through HTTPS and OIDC. The run stopped before a model answer. Use dev1 for deployment and
+  access checks. Measure the ten-seat dashboard workload with a tool-capable provider API or
+  a separate GPU host before advertising capacity.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after
