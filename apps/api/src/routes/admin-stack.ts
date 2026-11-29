@@ -102,6 +102,7 @@ const Component = z.object({
   status: Status,
   offers: z.array(Offer),
 });
+const ReleaseVersion = z.string().regex(/^\w[\w.-]{0,127}$/);
 const Stack = z.object({
   profile: z.object({
     name: z.string(),
@@ -110,6 +111,7 @@ const Stack = z.object({
     paymentsConnected: z.boolean(),
   }),
   reported: z.boolean(),
+  releaseVersion: ReleaseVersion.nullable(),
   backupsConfigured: z.boolean(),
   checkedAt: z.string(),
   components: z.array(Component),
@@ -277,6 +279,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           paymentsConnected: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
         },
         reported: modes.size > 0,
+        releaseVersion: ReleaseVersion.safeParse(process.env.STACK_RELEASE_VERSION).data ?? null,
         backupsConfigured: process.env.STACK_BACKUPS_ENABLED === '1',
         checkedAt: new Date().toISOString(),
         components,

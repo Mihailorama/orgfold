@@ -265,17 +265,22 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(res.body).not.toContain(staffKeyDigest);
   });
 
-  it('reports the configured backup overlay only to operators', async () => {
+  it('reports the running release and configured backup overlay only to operators', async () => {
     vi.stubEnv('STACK_BACKUPS_ENABLED', '1');
+    vi.stubEnv('STACK_RELEASE_VERSION', 'v1.2.3-preview');
     try {
       expect((await get(owner, '/api/admin/stack')).statusCode).toBe(403);
       const enabled = await get(op, '/api/admin/stack');
       expect(enabled.statusCode, enabled.body).toBe(200);
-      expect(enabled.json().backupsConfigured).toBe(true);
+      expect(enabled.json()).toMatchObject({
+        backupsConfigured: true,
+        releaseVersion: 'v1.2.3-preview',
+      });
       vi.stubEnv('STACK_BACKUPS_ENABLED', '0');
+      vi.stubEnv('STACK_RELEASE_VERSION', 'invalid release');
       const disabled = await get(op, '/api/admin/stack');
       expect(disabled.statusCode, disabled.body).toBe(200);
-      expect(disabled.json().backupsConfigured).toBe(false);
+      expect(disabled.json()).toMatchObject({ backupsConfigured: false, releaseVersion: null });
     } finally {
       vi.unstubAllEnvs();
     }

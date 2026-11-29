@@ -78,6 +78,7 @@ type OrganizationIntegration = {
 type Stack = {
   profile: { name: string; address: string; mailFrom: string | null; paymentsConnected: boolean };
   reported: boolean;
+  releaseVersion?: string | null;
   backupsConfigured: boolean;
   checkedAt: string;
   components: Component[];
@@ -200,6 +201,7 @@ function StackBody({ stack }: { stack: Stack }) {
       </Section>
 
       {stack.reported && <SetupChecklist profile={stack.profile} />}
+      {(stack.reported || stack.releaseVersion) && <StackRelease version={stack.releaseVersion} />}
       {stack.backupsConfigured && (
         <section aria-label="Backups">
           <Section
@@ -263,6 +265,40 @@ function StackBody({ stack }: { stack: Stack }) {
         </section>
       )}
     </>
+  );
+}
+
+// ORGFOLD-98: the release still goes through the operator's SSH deployment.
+function StackRelease({ version }: { version?: string | null }) {
+  return (
+    <section aria-label="Release">
+      <Section
+        title="Release"
+        description="Review updates from the checkout you use to manage this server."
+      >
+        <div className="space-y-3 text-sm">
+          <p>
+            Running release{' '}
+            {version ? <code className="break-all">{version}</code> : <span>unreported</span>}
+          </p>
+          <details className="space-y-3">
+            <summary className="w-fit cursor-pointer font-medium">Update this installation</summary>
+            <p className="text-muted-foreground">
+              Check out the intended version before updating a source installation. Append the
+              environment name for a non-production installation.
+            </p>
+            <div className="space-y-2">
+              <p>Review the plan</p>
+              <Command command="pnpm run infra -- plan" wrap />
+              <p>Apply the update</p>
+              <Command command="pnpm run infra" wrap />
+              <p>Check the updated stack</p>
+              <Command command="pnpm run infra -- verify" wrap />
+            </div>
+          </details>
+        </div>
+      </Section>
+    </section>
   );
 }
 

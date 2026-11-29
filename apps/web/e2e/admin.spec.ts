@@ -230,11 +230,22 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
     const components = stack.components.map((component: { id: string }) =>
       component.id === 'wiki' ? { ...component, mode: wikiMode } : component,
     );
-    await route.fulfill({ response, json: { ...stack, components, backupsConfigured: true } });
+    await route.fulfill({
+      response,
+      json: { ...stack, components, backupsConfigured: true, releaseVersion: 'v1.2.3-preview' },
+    });
   });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  const release = page.getByRole('region', { name: 'Release' });
+  await expect(release.getByText('v1.2.3-preview', { exact: true })).toBeVisible();
+  await release.getByText('Update this installation', { exact: true }).click();
+  await expect(release.getByText('pnpm run infra -- verify', { exact: true })).toBeVisible();
+  await release.getByRole('button', { name: 'Copy' }).first().click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('pnpm run infra -- plan');
   await expect(backups).toBeVisible();
   await expect(backups.getByText('pnpm run infra -- backup', { exact: true })).toBeVisible();
   await backups.getByRole('button', { name: 'Copy' }).last().click();

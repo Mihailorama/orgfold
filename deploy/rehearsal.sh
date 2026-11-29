@@ -40,6 +40,7 @@ expect_api() {
   want=$(digest_of "api:$1")
   [ "$got" = "$want" ] || { echo "FAIL: api runs $got, expected $1 ($want)" >&2; exit 1; }
   echo "OK: api runs $1 ($want)"
+  expect_eq "$(in_server docker compose exec -T api printenv STACK_RELEASE_VERSION)" "$1" "running release reported to Stack"
 }
 expect_eq() { [ "$1" = "$2" ] || { echo "FAIL: $3: got '$1', want '$2'" >&2; exit 1; }; echo "OK: $3 = $2"; }
 probe() {
