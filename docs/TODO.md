@@ -9,8 +9,10 @@
   Connection changes invalidate plans even when component modes match. At `cd05453`, a clean
   Compose installation on Contabo dev1 verified TOTP approval, Docmost activation, rejection
   of repeated apply, and rollback after the GLPI connection check failed. Rollback kept the
-  app images and restored the verified settings. Verify the same flow for a multi-action
-  plan drafted by the agent, including an authenticated external connector.
+  app images and restored the verified settings. On dev1 at `1c0d7ca`, the planner used a live
+  Codex completion to draft a two-action plan. After 2FA approval, the installer connected a
+  separate native Twenty instance, installed Docmost, verified both, and refused a repeat apply.
+  Public cloud connectors and off-site production restore still need acceptance checks.
 - **Hermes on a subscription runs without tools** (ORGFOLD-122) (docs/app-builders.md). llm-cli
   answers text only (`services/llm-cli/src/server.ts` ignores `tools`, rejects `tool` messages and
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.
