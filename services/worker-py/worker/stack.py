@@ -72,17 +72,24 @@ def plan_input(catalog: list[dict[str, Any]], modes: dict[str, str], request: st
     )
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON fields")
+    return fields
+
+
 def parse_plan(
     text: str, catalog: list[dict[str, Any]], modes: dict[str, str]
 ) -> tuple[str, list[dict[str, str]]] | None:
     """Parse a complete catalog plan, omitting duplicate and unchanged actions."""
-    match = re.search(r"\{.*\}", text, re.DOTALL)
+    fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", text.strip(), re.IGNORECASE | re.DOTALL)
     try:
-        get = obj(json.loads(match.group(0)) if match else None)
-    except json.JSONDecodeError:
+        get = obj(json.loads(fenced.group(1) if fenced else text, object_pairs_hook=_unique_object))
+    except ValueError:
         return None
-    reply = str(get.get("reply") or "").strip()[:2000]
-    if not reply:
+    reply = get.get("reply")
+    if not isinstance(reply, str) or not reply.strip():
         return None
     by_id = {c["id"]: c for c in catalog}
     raw: object = get.get("actions")
@@ -100,7 +107,7 @@ def parse_plan(
         for component, mode in seen.items()
         if modes.get(component, "skip") != mode
     ]
-    return reply, actions
+    return reply.strip()[:2000], actions
 
 
 class StackActivities:

@@ -30,7 +30,7 @@ def test_parse_plan_keeps_only_catalog_actions_that_change_something():
             ],
         }
     )
-    assert parse_plan(f"Sure:\n{text}", CATALOG, parse_modes(MODES)) == (
+    assert parse_plan(f"```json\n{text}\n```", CATALOG, parse_modes(MODES)) == (
         "Plan.",
         [{"component": "crm", "mode": "install"}],
     )
@@ -63,6 +63,21 @@ def test_parse_plan_does_not_offer_an_incomplete_plan_to_the_operator(invalid: d
             ],
         }
     )
+    assert parse_plan(answer, CATALOG, parse_modes(MODES)) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"reply":"Both.","actions":[{"component":"docmost","mode":"install"}],'
+        '"actions":[{"component":"crm","mode":"connect"}]}',
+        '[{"reply":"Connect CRM.","actions":[{"component":"crm","mode":"connect"}]}]',
+        '{"reply":{"text":"Connect CRM."},"actions":[{"component":"crm","mode":"connect"}]}',
+        '{"reply":"Both.","actions":[{"component":"docmost","component":"crm","mode":"connect"}]}',
+        'Sure: {"reply":"Connect CRM.","actions":[{"component":"crm","mode":"connect"}]}',
+    ],
+)
+def test_parse_plan_rejects_ambiguous_json(answer: str):
     assert parse_plan(answer, CATALOG, parse_modes(MODES)) is None
 
 
