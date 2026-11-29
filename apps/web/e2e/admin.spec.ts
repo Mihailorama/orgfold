@@ -191,6 +191,7 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe('pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json');
   await page.setViewportSize(desktop);
+  await wiki.scrollIntoViewIfNeeded();
   await expectAccessibleInBothThemes(page, 'admin-wiki-owner');
   await setup.click();
   await expect(wiki).toHaveCount(0);

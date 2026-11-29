@@ -559,12 +559,17 @@ function WikiOwnerSetup() {
       </summary>
       <section className="mt-2 space-y-2" aria-label="Wiki owner setup">
         <p className="text-sm text-muted-foreground">
-          On the machine you used to install Orgfold, pass private JSON with{' '}
-          <code>workspaceName</code>,<code>name</code>, <code>email</code>, and{' '}
-          <code>password</code>. Replace <code>production</code>
-          and the file path with yours, then sign in to the wiki with the new account.
+          Run this on the machine you used to install Orgfold. Pass private JSON with{' '}
+          <code>workspaceName</code>, <code>name</code>, <code>email</code>, and{' '}
+          <code>password</code>.
         </p>
-        <Command command="pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json" />
+        <p className="text-sm text-muted-foreground">
+          Use your environment name and file path. After the command runs, sign in to the wiki.
+        </p>
+        <Command
+          command="pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json"
+          wrap
+        />
       </section>
     </details>
   );
@@ -663,10 +668,12 @@ function ChangeDialog({ c, titleOf, reported }: RowProps & { c: Component }) {
   );
 }
 
-function Command({ command }: { command: string }) {
+function Command({ command, wrap = false }: { command: string; wrap?: boolean }) {
   return (
     <div className="flex items-center gap-2 rounded-md border bg-muted px-3 py-2">
-      <code className="min-w-0 flex-1 truncate text-sm">{command}</code>
+      <code className={cn('min-w-0 flex-1 text-sm', wrap ? 'wrap-anywhere' : 'truncate')}>
+        {command}
+      </code>
       <Button
         variant="ghost"
         size="sm"
