@@ -102,6 +102,23 @@ def test_unconfigured_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
         (403, {"private": "upstream-value"}, 1, "Check the key's Read permission and team scope"),
         (429, {"private": "upstream-value"}, 1, "Linear rate limit reached"),
         (200, {"errors": [{"message": "upstream-value"}]}, 1, "Check the team UUID"),
+        (
+            200,
+            {"data": {"viewer": {"id": True}, "team": {"id": "fixture-team", "key": "APP"}}},
+            1,
+            "Check the team UUID",
+        ),
+        (
+            200,
+            {
+                "data": {
+                    "viewer": {"id": "fixture-user"},
+                    "team": {"id": "fixture-team", "key": ["APP"]},
+                }
+            },
+            1,
+            "Check the team UUID",
+        ),
         (302, {"private": "upstream-value"}, 1, "Check the team UUID"),
     ],
 )

@@ -406,9 +406,16 @@ class Linear:
                 id=self.team,
             )
             viewer, team = obj(data.get("viewer")), obj(data.get("team"))
-            if team.get("id") != self.team or not team.get("key") or not viewer.get("id"):
+            viewer_id, team_key = viewer.get("id"), team.get("key")
+            if not (
+                team.get("id") == self.team
+                and isinstance(viewer_id, str)
+                and viewer_id.strip()
+                and isinstance(team_key, str)
+                and team_key.strip()
+            ):
                 raise TrackerError("Linear API: configured team is unavailable")
-            self._identity = (str(viewer["id"]), str(team["key"]))
+            self._identity = (viewer_id, team_key)
         return self._identity
 
     def _scope(self, **fields: object) -> dict[str, object]:
