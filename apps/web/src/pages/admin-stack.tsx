@@ -899,7 +899,7 @@ function PlanSection({
             id="stack-request"
             value={request}
             onChange={(e) => setRequest(e.target.value)}
-            placeholder="For example: we need a CRM for the sales team"
+            placeholder="For example: install a team wiki and connect our existing password vault"
             maxLength={2000}
           />
           <Button type="submit" disabled={request.trim().length < 3 || make.isPending}>
