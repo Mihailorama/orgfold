@@ -28,7 +28,9 @@
   seat's membership. The next tool request in the same run and the next due run both received
   HTTP 401. The other seat retained access and the denied requests added no successful read audit.
   The private Qwen3.5 0.8B CPU provider on dev1 completed zero of ten synthetic tool workflows
-  in the provider preflight. On the same host, Qwen3.5 2B with a five-vCPU, 8 GiB container
+  in the initial provider preflight. With `reasoning_effort=none`, the 0.8B control finished in
+  220 seconds and one of ten concurrent workflows completed. The other nine exceeded the
+  120-second per-request timeout. On the same host, Qwen3.5 2B with a five-vCPU, 8 GiB container
   limit and a reported 65,536-token context passed one control workflow in 128 seconds.
   All ten concurrent workflows hit the 120-second timeout on their first or second request.
   With `reasoning_effort=none` on the same provider and hardware, the control finished in
