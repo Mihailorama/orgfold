@@ -87,8 +87,8 @@ const LOGINS = {
   codex: { key: 'LLM_CLI_CODEX_AUTH', file: 'codex-1.auth.json' },
 };
 const PROVIDER_LABEL = {
-  claude_cli: 'Claude subscription (Pro or Max)',
-  codex_cli: 'ChatGPT subscription (Codex)',
+  claude_cli: 'Claude CLI subscription (text and structured replies)',
+  codex_cli: 'ChatGPT CLI subscription (text and structured replies)',
   anthropic: 'Anthropic API key',
   openai: 'OpenAI API key',
   gemini: 'Google Gemini API key',
@@ -160,7 +160,11 @@ export function expandField(f, ca) {
     ...('apiKeyEnv' in p ? [{ ...f, key: `${env}_API_KEY` }] : []),
   ];
 }
-const fields = (c, ca) => (c.connect ?? []).flatMap((f) => expandField(f, ca ?? {}));
+// ORGFOLD-142: @apiKey depends on the provider selected earlier in the same wizard.
+export function* connectionFields(c, ca) {
+  for (const field of c.connect ?? []) yield* expandField(field, ca);
+}
+const fields = (c, ca) => connectionFields(c, ca ?? {});
 
 export function validateAnswers(a) {
   const errors = [];
@@ -779,7 +783,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
     } else ca.mode = ok(await p.select({ message, options, initialValue }));
     if (ca.mode !== 'connect') return;
     if (c.offers?.length) p.log.info(offersText(c.offers));
-    for (const f of (c.connect ?? []).flatMap((f) => expandField(f, ca))) {
+    for (const f of connectionFields(c, ca)) {
       if (!f.secret) {
         const list = choices(f.key, ca);
         const label = (value) => ({ value, label: PROVIDER_LABEL[value] ?? value });

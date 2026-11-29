@@ -12,6 +12,7 @@ import {
   catalog,
   checkPlan,
   command,
+  connectionFields,
   expandField,
   freshEnvError,
   option,
@@ -673,6 +674,26 @@ test('@apiKey follows the env names of config/ai-models.json', () => {
   const config = readFileSync(new URL('../infra/llm-cli/config.json', import.meta.url), 'utf8');
   for (const file of ['claude-1.token', 'codex-1.auth.json'])
     assert.ok(config.includes(file), file);
+});
+
+test('ORGFOLD-142: a first model setup asks for the selected provider connection', () => {
+  const component = catalog.find(({ id }) => id === 'llm');
+  for (const [provider, expected] of [
+    ['anthropic', ['ANTHROPIC_API_KEY']],
+    ['claude_cli', ['LLM_CLI_CLAUDE_TOKEN']],
+    ['vllm', ['VLLM_BASE_URL', 'VLLM_API_KEY']],
+    ['ollama', ['OLLAMA_BASE_URL']],
+  ]) {
+    const answers = {};
+    const connection = [];
+    for (const field of connectionFields(component, answers)) {
+      if (field.key === 'AI_PROJECT_SUMMARY_PROVIDER') answers[field.key] = provider;
+      if (field.key !== 'AI_CONTOUR' && !field.key.startsWith('AI_PROJECT_SUMMARY_')) {
+        connection.push(field.key);
+      }
+    }
+    assert.deepEqual(connection, expected, provider);
+  }
 });
 
 test('llm-cli always runs for the console sign-ins; a model set here runs the stack agent', () => {
