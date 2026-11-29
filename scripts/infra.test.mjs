@@ -346,7 +346,7 @@ case "$command" in
   *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
-  *'tar -xf'*) sh -c "$command";;
+  *'tar -'*'-C "$scratch"'*) sh -c "$command";;
   *'sh -s')
     script=$(cat)
     echo "$script" >> "$ORGFOLD_TEST_DIR/remote-scripts"
@@ -360,6 +360,7 @@ esac`,
     `for arg do tag=$arg; done
 case "$*" in
   build*) test -f apps/api/Dockerfile && test ! -e .git
+          test "$(ls -ld packages/db/src/migrate.ts | cut -c8)" = r
           test -f "$DEPLOY_PATH/.source-build.lock"
           if flock -n "$DEPLOY_PATH/.source-build.lock" true; then exit 1; fi
           previous=

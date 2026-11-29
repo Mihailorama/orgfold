@@ -466,7 +466,7 @@ function buildSource(commit) {
   const scratch = mkdtempSync(join(tmpdir(), 'orgfold-source-'));
   try {
     const archive = join(scratch, 'source.tar');
-    execFileSync('git', ['archive', '--format=tar', '-o', archive, commit]);
+    execFileSync('git', ['-c', 'tar.umask=0022', 'archive', '--format=tar', '-o', archive, commit]);
     const input = openSync(archive, 'r');
     try {
       const dockerfiles = {
@@ -494,7 +494,9 @@ function buildSource(commit) {
             ? `--build-arg VITE_RELEASE=${q(commit)} --build-arg VITE_SENTRY_RELEASE=${q(commit)} ${webArgs}`
             : `--build-arg GIT_SHA=${q(commit)}`;
         // ORGFOLD-134: keep the same image for a setup retry with the same build inputs.
-        const buildId = createHash('sha256').update(JSON.stringify([dir, args])).digest('hex');
+        const buildId = createHash('sha256')
+          .update(JSON.stringify([dir, args]))
+          .digest('hex');
         const tag = q(`orgfold-source:${commit}-${buildId}-${name}`);
         const inspect = `docker image inspect --format '{{.Id}}' ${tag}`;
         return `if ! id=$(${inspect} 2>/dev/null); then
@@ -508,7 +510,8 @@ exec 9>.source-build.lock
 flock 9
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-tar -xf - -C "$scratch"
+# Preserve the Git archive's modes so non-root users can read files copied into images.
+tar -xpf - -C "$scratch"
 cd "$scratch"
 ${builds.join('\n')}`;
       const local = host === 'local';
