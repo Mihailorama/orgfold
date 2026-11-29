@@ -63,9 +63,13 @@ dc exec -T server sh -c 'cat >/root/.ssh/authorized_keys && chmod 600 /root/.ssh
 
 if [ "${INFRA_E2E_SOURCE_BUILD:-0}" != 1 ]; then
   step "release images from this checkout -> registry"
-  docker build -q -f apps/api/Dockerfile --build-arg GIT_SHA=e2e -t "$reg/api:e2e" . >/dev/null
-  docker build -q -f services/worker-py/Dockerfile --build-arg GIT_SHA=e2e -t "$reg/worker:e2e" . >/dev/null
-  docker build -q -f apps/web/Dockerfile --build-arg VITE_RELEASE=e2e -t "$reg/web:e2e" . >/dev/null
+  # Use committed file modes just like the source installer. COPY from a private checkout can
+  # leave the non-root image user unable to read the application or its migration scripts.
+  git -c tar.umask=0022 archive --format=tar HEAD >"$work/source.tar"
+  docker build -q -f apps/api/Dockerfile --build-arg GIT_SHA=e2e -t "$reg/api:e2e" - <"$work/source.tar" >/dev/null
+  docker build -q -f services/worker-py/Dockerfile --build-arg GIT_SHA=e2e -t "$reg/worker:e2e" - <"$work/source.tar" >/dev/null
+  docker build -q -f apps/web/Dockerfile --build-arg VITE_RELEASE=e2e -t "$reg/web:e2e" - <"$work/source.tar" >/dev/null
+  docker run --rm --network none --entrypoint sh "$reg/api:e2e" -ec 'test -r packages/db/src/migrate.ts'
   for i in api worker web; do docker push -q "$reg/$i:e2e" >/dev/null; done
 fi
 
