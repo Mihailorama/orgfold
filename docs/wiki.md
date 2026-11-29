@@ -37,8 +37,8 @@ Tracker: ORGFOLD-121.
 
 Docmost keeps its own login (email and password). SSO (SAML, OIDC, LDAP) and two-factor are in its
 paid Business edition ([pricing](https://docmost.com/pricing), checked 2026-11-23), so it is not
-wired to the app's sign-in (docs/sso.md). Only the operator with access to the deployment can
-create the first owner. Pass a private JSON file with `workspaceName`, `name`, `email` and
+wired to the app's sign-in (docs/sso.md). On the installed wiki's Stack card, **Set up wiki owner**
+shows the operator command. Pass a private JSON file with `workspaceName`, `name`, `email` and
 `password` (at least eight characters) on stdin, then sign in on the wiki:
 
 ```sh

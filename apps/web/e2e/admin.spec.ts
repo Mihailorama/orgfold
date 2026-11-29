@@ -165,4 +165,36 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   expect(cleared.ok()).toBe(true);
   await page.goto('/admin/stack');
   await expect(integrations.getByRole('link', { name: 'Select an organization' })).toBeVisible();
+
+  // The installed wiki has a separate first-owner step. An external wiki has its own setup.
+  let wikiMode: 'install' | 'connect' = 'install';
+  await page.route('**/api/admin/stack', async (route) => {
+    const response = await route.fetch();
+    const stack = await response.json();
+    const components = stack.components.map((component: { id: string }) =>
+      component.id === 'wiki' ? { ...component, mode: wikiMode } : component,
+    );
+    await route.fulfill({ response, json: { ...stack, components } });
+  });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  const setup = page.getByText('Set up wiki owner', { exact: true });
+  await expect(setup).toBeVisible();
+  await setup.focus();
+  await page.keyboard.press('Enter');
+  const wiki = page.getByRole('region', { name: 'Wiki owner setup' });
+  await expect(wiki).toBeVisible();
+  expect(await wiki.evaluate((section) => section.scrollWidth <= section.clientWidth)).toBe(true);
+  await wiki.getByRole('button', { name: 'Copy' }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json');
+  await page.setViewportSize(desktop);
+  await expectAccessibleInBothThemes(page, 'admin-wiki-owner');
+  await setup.click();
+  await expect(wiki).toHaveCount(0);
+  wikiMode = 'connect';
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect(setup).toHaveCount(0);
 });

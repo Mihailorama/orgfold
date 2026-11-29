@@ -546,7 +546,27 @@ function Row({ c, ...props }: RowProps & { c: Component }) {
         )}
         {c.id !== 'core' && <ChangeDialog c={c} {...props} />}
       </div>
+      {c.id === 'wiki' && c.mode === 'install' && <WikiOwnerSetup />}
     </div>
+  );
+}
+
+function WikiOwnerSetup() {
+  return (
+    <details className="min-w-0 basis-full sm:pl-13">
+      <summary className="w-fit cursor-pointer rounded-sm py-1 text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">
+        Set up wiki owner
+      </summary>
+      <section className="mt-2 space-y-2" aria-label="Wiki owner setup">
+        <p className="text-sm text-muted-foreground">
+          On the machine you used to install Orgfold, pass private JSON with{' '}
+          <code>workspaceName</code>,<code>name</code>, <code>email</code>, and{' '}
+          <code>password</code>. Replace <code>production</code>
+          and the file path with yours, then sign in to the wiki with the new account.
+        </p>
+        <Command command="pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json" />
+      </section>
+    </details>
   );
 }
 
