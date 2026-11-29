@@ -187,11 +187,120 @@ test('org admin creates an API key and a webhook endpoint', async ({ page }) => 
 
   await page.getByRole('link', { name: 'Webhooks' }).click();
   await page.getByRole('button', { name: 'Add endpoint' }).click();
-  await page.getByLabel('URL').fill('https://hooks.example.com/in');
+  const url = page.getByLabel('URL');
+  await url.fill('https://hooks.example.com/in');
+  const duringSessionRefresh = async (check: () => Promise<void>) => {
+    let started = false;
+    let resume = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    await page.route(
+      '**/api/auth/get-session**',
+      async (route) => {
+        started = true;
+        await waiting;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await expect
+        .poll(
+          async () => {
+            await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+            return started;
+          },
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+      await check();
+    } finally {
+      resume();
+    }
+  };
+  await duringSessionRefresh(() => expect(url).toHaveValue('https://hooks.example.com/in'));
   await page.getByLabel('project.created').check();
   await page.getByRole('button', { name: 'Add endpoint' }).last().click();
-  await expect(page.getByRole('textbox', { name: 'Signing secret' })).toHaveValue(/^whsec_/);
+  const signingSecret = page.getByRole('textbox', { name: 'Signing secret' });
+  await expect(signingSecret).toHaveValue(/^whsec_/);
+  await duringSessionRefresh(() => expect(signingSecret).toHaveValue(/^whsec_/));
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByText('https://hooks.example.com/in')).toBeVisible();
   await expect(page.getByText('No deliveries yet.')).toBeVisible();
+
+  // An open page can be the first place that learns the organization now requires 2FA.
+  await page.route(
+    '**/api/webhooks/endpoints/*/rotate-secret',
+    (route) =>
+      route.fulfill({ status: 403, json: { error: 'two-factor authentication required' } }),
+    {
+      times: 1,
+    },
+  );
+  await page.getByRole('button', { name: 'Actions for https://hooks.example.com/in' }).click();
+  await page.getByRole('menuitem', { name: 'Rotate secret' }).click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Could not load webhooks' }),
+  ).toContainText('two-factor authentication required');
+  await expect(page.getByText('https://hooks.example.com/in')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Check access again' }).click();
+  await expect(page.getByText('https://hooks.example.com/in')).toBeVisible();
+
+  const created = await page.request.post('/api/auth/organization/create', {
+    headers: { origin: new URL(page.url()).origin },
+    data: {
+      name: 'Second workspace',
+      slug: randomUUID(),
+      keepCurrentActiveOrganization: true,
+    },
+  });
+  expect(created.ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByText('https://hooks.example.com/in')).toBeVisible();
+
+  // While the new tenant's read is in flight, the previous tenant's endpoints must disappear.
+  let resume = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/api/webhooks/endpoints', async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  try {
+    await page.getByRole('button', { name: /Switch organization: Compilers/ }).click();
+    await page.getByRole('menuitem', { name: 'Second workspace' }).click();
+    await expect(
+      page.getByRole('button', { name: /Switch organization: Second workspace/ }),
+    ).toBeVisible();
+    await expect(page.getByText('https://hooks.example.com/in')).toHaveCount(0);
+  } finally {
+    resume();
+  }
+  await expect(page.getByRole('heading', { name: 'No endpoints yet' })).toBeVisible();
+  await page.unroute('**/api/webhooks/endpoints');
+
+  let refuse = () => {};
+  const denied = new Promise<void>((resolve) => {
+    refuse = resolve;
+  });
+  await page.route('**/api/webhooks/endpoints', async (route) => {
+    await denied;
+    await route.fulfill({ status: 403, json: { error: 'forbidden' } });
+  });
+  try {
+    await page.getByRole('button', { name: /Switch organization: Second workspace/ }).click();
+    await page.getByRole('menuitem', { name: 'Compilers' }).click();
+    await expect(
+      page.getByRole('button', { name: /Switch organization: Compilers/ }),
+    ).toBeVisible();
+    await expect(page.getByText('https://hooks.example.com/in')).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Connect n8n' }).filter({ visible: true }),
+    ).toHaveCount(0);
+  } finally {
+    refuse();
+  }
+  await expect(page.getByText('Only organization admins can manage webhooks.')).toBeVisible();
 });

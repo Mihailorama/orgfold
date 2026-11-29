@@ -79,6 +79,9 @@ In n8n, add a POST **Webhook** node and enable **Raw Body**. Publish the workflo
 **Production URL**. Select **Connect n8n** in your organization's Webhooks settings, paste the
 URL and select the events to send. [n8n Webhook node](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/).
 
+In Stack, **Organization integrations → Open Webhooks** opens these settings for the current
+organization when you are an owner or admin.
+
 Store the signing secret shown by Orgfold in the receiver's secret storage. Verify the
 Standard Webhooks signature against the original request body and headers before parsing JSON
 or running actions. Configure the response after that check. Return 2xx for a verified

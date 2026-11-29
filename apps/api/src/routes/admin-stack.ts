@@ -18,7 +18,7 @@ import {
   solidtimeReady,
   solidtimeReport,
 } from '../solidtime.ts';
-import { catalog, connectFields } from '../stack-catalog.ts';
+import { catalog, connectFields, organizationIntegrations } from '../stack-catalog.ts';
 import { StaffWorkspace, staffWorkspaceAssignments } from '../staff-sso.ts';
 import { crmDeliveryStatus, startCrmSync, startStackPlan } from '../temporal.ts';
 import { httpError } from '../tenant.ts';
@@ -112,6 +112,14 @@ const Stack = z.object({
   reported: z.boolean(),
   checkedAt: z.string(),
   components: z.array(Component),
+  organizationIntegrations: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      description: z.string(),
+      setup: z.literal('/settings/webhooks'),
+    }),
+  ),
   solidtimeReportConfigured: z.boolean().optional(),
   staffWorkspaces: z.array(StaffWorkspace),
 });
@@ -270,6 +278,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         reported: modes.size > 0,
         checkedAt: new Date().toISOString(),
         components,
+        organizationIntegrations,
         ...(modes.get('solidtime') === 'connect' || modes.get('solidtime') === 'install'
           ? {
               solidtimeReportConfigured: hasSolidtimeReport(

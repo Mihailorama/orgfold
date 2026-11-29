@@ -66,6 +66,9 @@ the account's role to `user`.
   reach its own public IP (true on ordinary VPS hosts); "Open" is offered for those tools. The
   company block shows the installation name and mark, the app's address and `MAIL_FROM`. The
   same mark appears on the sign-in page and the operator console.
+  **Organization integrations** links to the current organization's settings for tools such as
+  [n8n](public-api.md#connect-an-n8n-workflow) when the operator also administers that organization.
+  [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
   How each component
   runs comes from `STACK_MODES`, which `pnpm run infra` writes (no secrets); a server set up
   before it was added shows a note to run setup (which also deploys the newest release). The page changes nothing on the servers:

@@ -3,7 +3,7 @@
 // (`pnpm run infra -- add <id>`, or `apply <id>` for a plan made and approved here), which shows
 // the plan and changes nothing until approved.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { authClient } from '@/lib/auth';
@@ -68,11 +69,18 @@ type Field = {
   default: string | null;
   entered: string | null;
 };
+type OrganizationIntegration = {
+  id: string;
+  title: string;
+  description: string;
+  setup: '/settings/webhooks';
+};
 type Stack = {
   profile: { name: string; address: string; mailFrom: string | null; paymentsConnected: boolean };
   reported: boolean;
   checkedAt: string;
   components: Component[];
+  organizationIntegrations?: OrganizationIntegration[];
   solidtimeReportConfigured?: boolean;
   staffWorkspaces?: StaffWorkspace[];
 };
@@ -191,6 +199,9 @@ function StackBody({ stack }: { stack: Stack }) {
       </Section>
 
       {stack.reported && <SetupChecklist profile={stack.profile} />}
+      {stack.organizationIntegrations?.length ? (
+        <OrganizationIntegrations integrations={stack.organizationIntegrations} />
+      ) : null}
       {used.some(({ id }) => id === 'solidtime') && (
         <SolidtimeHours configured={stack.solidtimeReportConfigured === true} />
       )}
@@ -232,6 +243,72 @@ function StackBody({ stack }: { stack: Stack }) {
         </section>
       )}
     </>
+  );
+}
+
+function OrganizationIntegrations({ integrations }: { integrations: OrganizationIntegration[] }) {
+  const organization = authClient.useActiveOrganization();
+  const membership = authClient.useActiveMember();
+  const session = authClient.useSession();
+  const active = organization.data;
+  const member = membership.data;
+  const activeId = session.data?.session.activeOrganizationId;
+  const checking =
+    session.isPending ||
+    session.isRefetching ||
+    (activeId && [organization, membership].some((q) => q.isPending || q.isRefetching));
+  const unavailable = session.error || (activeId && (organization.error || membership.error));
+  const canConfigure =
+    !checking &&
+    !unavailable &&
+    active &&
+    activeId === active.id &&
+    member?.organizationId === active.id &&
+    member.userId === session.data?.user.id &&
+    member.role.split(',').some((role) => ['admin', 'owner'].includes(role.trim()));
+
+  return (
+    <section className="space-y-3" aria-labelledby="stack-org-integrations">
+      <h2 id="stack-org-integrations" className="text-lg font-semibold">
+        Organization integrations
+      </h2>
+      {checking ? (
+        <Skeleton className="h-5 w-32" />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {canConfigure ? (
+            <>Configure for {active.name}.</>
+          ) : unavailable ? (
+            'Could not confirm organization access. Reload Stack to try again.'
+          ) : (
+            <>
+              <Link to="/" className="underline">
+                Select an organization
+              </Link>{' '}
+              you administer to configure these integrations.
+            </>
+          )}
+        </p>
+      )}
+      <Card className="py-0">
+        <ul className="divide-y">
+          {integrations.map((integration) => (
+            <li key={integration.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <Mark title={integration.title} />
+              <div className="min-w-0 flex-1 basis-56 space-y-0.5">
+                <p className="font-medium">{integration.title}</p>
+                <p className="text-sm text-muted-foreground">{integration.description}</p>
+              </div>
+              {canConfigure && (
+                <Button asChild variant="outline" size="sm">
+                  <Link to={integration.setup}>Open Webhooks</Link>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </section>
   );
 }
 

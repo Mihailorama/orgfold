@@ -864,5 +864,13 @@
         "ramMiB": 4096
       }
     }
+  ],
+  "organizationIntegrations": [
+    {
+      "id": "n8n",
+      "title": "Workflow automation (n8n)",
+      "description": "Send organization events to a workflow you already run.",
+      "setup": "/settings/webhooks"
+    }
   ]
 }

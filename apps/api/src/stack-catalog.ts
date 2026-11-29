@@ -22,13 +22,19 @@ type Catalog = {
     }[];
     offers?: { name: string; url: string; free: string; checked: string }[];
   }[];
+  organizationIntegrations?: {
+    id: string;
+    title: string;
+    description: string;
+    setup: '/settings/webhooks';
+  }[];
 };
 
-export const catalog = (
-  JSON.parse(
-    readFileSync(new URL('../../../config/components.json', import.meta.url), 'utf8'),
-  ) as Catalog
-).components.filter((c) => c.available !== false);
+const config = JSON.parse(
+  readFileSync(new URL('../../../config/components.json', import.meta.url), 'utf8'),
+) as Catalog;
+export const catalog = config.components.filter((c) => c.available !== false);
+export const organizationIntegrations = config.organizationIntegrations ?? [];
 
 // The dedicated model settings handle the interdependent provider and credentials fields.
 export const connectFields = (id: string) => {

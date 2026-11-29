@@ -232,6 +232,7 @@ describe('stack (docs/admin.md "Stack")', () => {
       reported: boolean;
       profile: { name: string };
       components: { id: string; mode: string | null; status: string; group: string }[];
+      organizationIntegrations: unknown;
       staffWorkspaces: unknown;
     };
     expect(body.reported).toBe(true); // STACK_MODES from .env.example
@@ -242,6 +243,15 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(by.smtp).toMatchObject({ mode: 'connect', status: 'unchecked' });
     expect(by.crm).toMatchObject({ mode: 'skip', status: 'unchecked', group: 'product' });
     expect(by.backups).toBeUndefined(); // not available yet in config/components.json
+    expect(by.n8n).toBeUndefined(); // each organization manages its own webhook destinations
+    expect(body.organizationIntegrations).toEqual([
+      {
+        id: 'n8n',
+        title: 'Workflow automation (n8n)',
+        description: 'Send organization events to a workflow you already run.',
+        setup: '/settings/webhooks',
+      },
+    ]);
     expect(by.vault).toMatchObject({ description: expect.stringMatching(/\(Vaultwarden\)$/) });
     expect(body.components.some((c) => /docs\//.test(JSON.stringify(c)))).toBe(false);
     expect(body.staffWorkspaces).toEqual([
@@ -494,6 +504,7 @@ describe('stack (docs/admin.md "Stack")', () => {
       { component: 'core', mode: 'skip' },
       { component: 'crm', mode: 'nope' },
       { component: 'nope', mode: 'install' },
+      { component: 'n8n', mode: 'connect' },
     ]) {
       expect((await post(op, '/api/admin/stack/plans', bad)).statusCode).toBe(400);
     }

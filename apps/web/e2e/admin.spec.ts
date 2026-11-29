@@ -103,4 +103,66 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   await card.getByRole('button', { name: 'Save' }).click();
   const actions = page.getByRole('list', { name: 'Actions' }).filter({ has: card });
   await expect(actions.getByText('Ready to connect')).toBeVisible();
+
+  const integrations = page.getByRole('region', { name: 'Organization integrations' });
+  await expect(integrations.getByText('Workflow automation (n8n)')).toBeVisible();
+  await expect(integrations.getByText('Configure for Support.')).toBeVisible();
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(integrations.getByRole('link', { name: 'Open Webhooks' })).toBeVisible();
+  expect(await integrations.evaluate((section) => section.scrollWidth <= section.clientWidth)).toBe(
+    true,
+  );
+  await page.setViewportSize(desktop);
+  const endpoints = page.waitForResponse(
+    (res) =>
+      res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/webhooks/endpoints',
+  );
+  await integrations.getByRole('link', { name: 'Open Webhooks' }).click();
+  expect((await endpoints).ok()).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Webhooks', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Connect n8n' }).click();
+  await expect(page.getByRole('dialog', { name: 'Connect n8n' })).toBeVisible();
+
+  // Simulate the previous organization and membership arriving after the session switched.
+  const origin = new URL(page.url()).origin;
+  const previousOrg = await page.request.get('/api/auth/organization/get-full-organization');
+  const previousMember = await page.request.get('/api/auth/organization/get-active-member');
+  expect(previousOrg.ok()).toBe(true);
+  expect(previousMember.ok()).toBe(true);
+  const secondOrg = await page.request.post('/api/auth/organization/create', {
+    headers: { origin },
+    data: { name: 'Second workspace', slug: randomUUID() },
+  });
+  expect(secondOrg.ok()).toBe(true);
+  const secondId = (await secondOrg.json()).id;
+  const switched = await page.request.post('/api/auth/organization/set-active', {
+    headers: { origin },
+    data: { organizationId: secondId },
+  });
+  expect(switched.ok()).toBe(true);
+  const session = await page.request.get('/api/auth/get-session');
+  expect(session.ok()).toBe(true);
+  expect((await session.json()).session.activeOrganizationId).toBe(secondId);
+  const staleOrg = await previousOrg.json();
+  const staleMember = await previousMember.json();
+  await page.route('**/api/auth/organization/get-full-organization**', (route) =>
+    route.fulfill({ json: staleOrg }),
+  );
+  await page.route('**/api/auth/organization/get-active-member**', (route) =>
+    route.fulfill({ json: staleMember }),
+  );
+  await page.goto('/admin/stack');
+  await expect(integrations.getByRole('link', { name: 'Select an organization' })).toBeVisible();
+  await expect(integrations.getByRole('link', { name: 'Open Webhooks' })).toHaveCount(0);
+
+  await page.unroute('**/api/auth/organization/get-full-organization**');
+  await page.unroute('**/api/auth/organization/get-active-member**');
+  const cleared = await page.request.post('/api/auth/organization/set-active', {
+    headers: { origin },
+    data: { organizationId: null },
+  });
+  expect(cleared.ok()).toBe(true);
+  await page.goto('/admin/stack');
+  await expect(integrations.getByRole('link', { name: 'Select an organization' })).toBeVisible();
 });
