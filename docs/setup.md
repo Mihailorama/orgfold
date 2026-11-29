@@ -115,6 +115,49 @@ Orgfold continues to manage its own application accounts.
 [Supabase database connections](https://supabase.com/docs/guides/database/connecting-to-postgres)
 and [Supabase S3 protocol](https://supabase.com/docs/guides/self-hosting/self-hosted-s3).
 
+### Browser uploads through a self-hosted Supabase gateway
+
+The worker's S3 check uses server credentials. After connecting storage, upload a small file from a
+project and download it again. The browser sends a cross-origin `OPTIONS` request before it can
+`PUT` to the signed URL. If your gateway returns 404 on that request, add CORS at the gateway
+serving `S3_PUBLIC_ENDPOINT`. Keep the full `/storage/v1/s3` endpoint in the setup answers.
+
+For a Caddy gateway, add these directives inside its existing storage site block, before the
+storage proxy. Replace `https://app.example.com` with the exact Orgfold app origin:
+
+```caddyfile
+@orgfoldUploadPreflight {
+  method OPTIONS
+  path /storage/v1/s3/*
+  header Origin https://app.example.com
+  header Access-Control-Request-Method PUT
+}
+handle @orgfoldUploadPreflight {
+  header {
+    Access-Control-Allow-Origin https://app.example.com
+    Access-Control-Allow-Methods PUT
+    Access-Control-Allow-Headers Content-Type
+    +Vary Origin
+    +Vary Access-Control-Request-Method
+    +Vary Access-Control-Request-Headers
+  }
+  respond 204
+}
+@orgfoldUpload {
+  method PUT
+  path /storage/v1/s3/*
+  header Origin https://app.example.com
+}
+header @orgfoldUpload {
+  >Access-Control-Allow-Origin https://app.example.com
+  +Vary Origin
+}
+```
+
+Keep the existing storage proxy and its signing headers in place. Verify an upload and download
+from the deployed Orgfold page after the gateway reload.
+[ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
+
 Everything else (backups to off-site S3, Temporal UI, PII redaction, llm-cli, booking, Chatwoot,
 Stripe, Langfuse, error tracking) is listed in [config/components.json](../config/components.json)
 and comes later through `pnpm run infra -- add <component>` (docs/TODO.md). The plan shows the RAM
