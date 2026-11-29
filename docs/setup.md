@@ -175,6 +175,8 @@ The installer asks how many employees need an agent workspace and how many sessi
 run at once. Enter `0` if you aren't planning employee workspaces. For unattended installation, add
 `"staffSizing": { "seats": 10, "peakSessions": 4 }` to the answers file. Re-run the plan when the
 team or expected peak changes. Existing managed assignments still count toward the RAM estimate.
+Count all simultaneous sessions across the team. This may exceed the number of workspaces when
+one employee runs multiple sessions. Sessions in a workspace share its memory limit.
 
 The plan shows a separate estimate for an agent-session host and an estimate for sharing the
 business server. Each managed workspace includes Hermes and its sign-in proxy. The RAM estimate

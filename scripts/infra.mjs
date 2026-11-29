@@ -196,10 +196,8 @@ export function validateAnswers(a) {
     const { seats, peakSessions } = a.staffSizing ?? {};
     need(Number.isSafeInteger(seats) && seats >= 0, 'staffSizing.seats: a non-negative integer');
     need(
-      Number.isSafeInteger(peakSessions) &&
-        peakSessions >= (seats > 0 ? 1 : 0) &&
-        peakSessions <= seats,
-      'staffSizing.peakSessions: from 1 to seats, or 0 when there are no seats',
+      Number.isSafeInteger(peakSessions) && (seats > 0 ? peakSessions >= 1 : peakSessions === 0),
+      'staffSizing.peakSessions: a positive integer, or 0 when there are no seats',
     );
   }
   if (modeOf(a, byId.smtp) === 'skip')
@@ -520,6 +518,10 @@ export function plan({
       lines.push('  Insufficient shared-host RAM headroom at these container limits.');
     if (serverVcpus && sharedVcpus > serverVcpus)
       lines.push('  Insufficient shared-host CPU headroom for the estimated concurrency.');
+    if (peak > seats)
+      lines.push(
+        '  Concurrent sessions in the same workspace share its memory limit. Test for restarts under load.',
+      );
   }
   return lines.join('\n');
 }
@@ -902,11 +904,13 @@ async function ask(a, current, secrets, only, approvedPlan) {
       ? Number(
           ok(
             await p.text({
-              message: 'How many agent sessions may run at the same time at peak?',
-              initialValue: String(Math.min(a.staffSizing?.peakSessions || seats, seats)),
+              message: 'How many agent sessions may run at the same time across the team?',
+              initialValue: String(a.staffSizing?.peakSessions || seats),
               validate: (value) =>
-                !/^\d+$/.test(value ?? '') || Number(value) < 1 || Number(value) > seats
-                  ? `enter a whole number from 1 to ${seats}`
+                !/^\d+$/.test(value ?? '') ||
+                !Number.isSafeInteger(Number(value)) ||
+                Number(value) < 1
+                  ? 'enter a positive whole number'
                   : undefined,
             }),
           ),

@@ -23,7 +23,8 @@ command the human runs next. Stop there.
    after setup, with its RAM and what it turns on. Check that the domain and the subdomains the
    choices need resolve (`dig +short <name>`) and say which are missing. Save the counts as
    `staffSizing: { "seats": N, "peakSessions": M }` in the answers file. Use zero for both if
-   employee workspaces are skipped.
+   employee workspaces are skipped. Peak sessions may exceed workspace count when one person
+   starts several sessions.
 3. Connect fields marked `"secret": true` are never asked for, written or repeated here, even if
    the human offers one: say they will type it into `pnpm run infra` (hidden), or store it first
    with `/save-secret` and pass it as `INFRA_<KEY>` from the vault. Non-secret fields go into the

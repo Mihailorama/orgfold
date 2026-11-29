@@ -663,6 +663,14 @@ test('plan sizes employee agent sessions separately from the business stack', ()
   assert.match(text, /Conservative planning estimate/);
   assert.equal(out.env.STAFF_AGENT_SEATS, undefined);
 
+  a.staffSizing = { seats: 10, peakSessions: 15 };
+  assert.deepEqual(validateAnswers(a), []);
+  const multiple = plan({ a, current: {}, next: out.env, ...out });
+  assert.match(multiple, /10 staff workspaces.*15 simultaneous sessions/);
+  assert.match(multiple, /Separate session host.*23 GiB RAM.*15 vCPU/);
+  assert.match(multiple, /sessions in the same workspace share its memory limit/);
+  a.staffSizing.peakSessions = 4;
+
   const small = plan({ a, current: {}, next: out.env, ...out, serverMiB: 8192, serverVcpus: 16 });
   assert.match(small, /Insufficient shared-host RAM headroom/);
   assert.doesNotMatch(small, /Insufficient shared-host CPU headroom/);
@@ -685,7 +693,7 @@ test('answers reject invalid staff sizing and allow zero seats for a base instal
   for (const staffSizing of [
     null,
     { seats: 1.5, peakSessions: 1 },
-    { seats: 2, peakSessions: 3 },
+    { seats: 0, peakSessions: 1 },
     { seats: 2, peakSessions: 0 },
     { seats: '2', peakSessions: 1 },
   ]) {
