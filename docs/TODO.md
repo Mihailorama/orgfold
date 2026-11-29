@@ -37,9 +37,10 @@
   A separate native Hermes CLI run at `870afa5` asked each seat to read an Orgfold project and
   its uploaded CSV through live tools. The first model turn used about 3,500 input tokens. Six
   seats found the project and two read its brief. No seat reached the CSV or completed the task
-  within the 16-minute limit. The provider reported no OOM. Qualify a faster endpoint, then
-  repeat the task through all ten managed dashboards and measure end-to-end latency before
-  advertising capacity.
+  within the 16-minute limit. The provider reported no OOM. At `123e397`, a separate one-slot
+  control ran the complete task with native Hermes, including the CSV read by table ID. It
+  returned the correct calculation in 389 seconds. Ten concurrent runs and the dashboard
+  workload still need end-to-end latency measurements before advertising capacity.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after
