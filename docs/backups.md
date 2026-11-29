@@ -153,10 +153,18 @@ scratch Postgres restore with the source. Append the environment name when it di
 both commands when the server uses the overlay.
 
 After updating an existing installation to a release with these commands, refresh the backup
-sidecar from its deploy directory with
-`flock .deploy.lock docker compose up -d --build --no-deps --wait backup`. The
-updated sidecar serializes manual and scheduled runs that use the same scratch directory or
-object repository.
+sidecar from its deploy directory. This uses the project's installed `.env` and holds the
+deployment lock through the refresh:
+
+```sh
+(
+  unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+  flock .deploy.lock docker compose --env-file .env up -d --build --no-deps --wait backup
+)
+```
+
+The updated sidecar serializes manual and scheduled runs that use the same scratch directory
+or object repository.
 
 ```sh
 pnpm run backup:now                       # full backup now (-- --type diff|incr for smaller ones)
