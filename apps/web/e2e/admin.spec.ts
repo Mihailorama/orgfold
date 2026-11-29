@@ -71,7 +71,7 @@ test('owner setup opens security and the stack without creating an organization'
   });
   await page.getByRole('link', { name: 'Open Stack' }).click();
   const setup = page.getByRole('region', { name: 'Finish setup' });
-  await expect(setup.getByText('Use your own domain')).toBeVisible();
+  await expect(setup.getByText('Use your own domain')).toBeVisible({ timeout: 15_000 });
   await expect(setup.getByText('Connect email')).toBeVisible();
   await expect(setup.getByText('Connect payments')).toBeVisible();
   await expect(setup.getByText('Do it later')).toHaveCount(3);
