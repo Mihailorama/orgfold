@@ -17,9 +17,10 @@ checking for its note. [Webhook docs](https://developer.tawk.to/webhooks/) and
 [widget IDs](https://help.tawk.to/article/where-can-i-find-the-property-and-widget-id).
 
 If CRM delivery fails, a signed redelivery of the same chat can resume it while the original
-email is still staged. Once Orgfold clears or expires that payload, the same chat stays
-deduplicated. A missing CRM configuration records a failed delivery so a redelivery can resume
-after configuration is restored. [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
+email is still staged. An explicitly stopped delivery stays deduplicated, as does a delivery
+whose payload Orgfold cleared or expired. A missing CRM configuration records a failed delivery,
+so a redelivery can resume after configuration is restored.
+[ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 
 Every product gets customer records and a way to book a call from day one, in external tools with
 their own UI, webhooks and integrations. There are no CRM tables in our database (owner decision

@@ -210,7 +210,7 @@ describe('tawk.to visitor chat -> CRM', () => {
     expect(await getJson(env.S3_BUCKET, legacyKey)).toBeNull();
   });
 
-  it('restarts a failed tawk delivery only while its original payload remains', async () => {
+  it('does not restart an explicitly terminated tawk delivery', async () => {
     const event = {
       event: 'chat:start',
       chatId: randomUUID(),
@@ -233,17 +233,12 @@ describe('tawk.to visitor chat -> CRM', () => {
     const workflow = (await temporal()).workflow.getHandle(crmWorkflowId(eventId));
 
     expect((await send(event)).json()).toEqual({ action: 'started' });
-    await workflow.terminate('fixture delivery failed');
+    await workflow.terminate('fixture intentional stop');
     const replay = { ...event, visitor: { email: 'redelivery@example.com' } };
     const results = await Promise.all([send(replay), send(replay)]);
-    expect(results.map((result) => result.json().action).sort()).toEqual(['duplicate', 'started']);
-    expect((await workflow.describe()).status.name).toBe('RUNNING');
+    expect(results.map((result) => result.json().action)).toEqual(['duplicate', 'duplicate']);
+    expect((await workflow.describe()).status.name).toBe('TERMINATED');
     expect(await getJson(env.S3_BUCKET, key)).toEqual({ email: 'original@example.com' });
-
-    await putJson(key, {}); // a receipt can survive a worker crash after successful delivery
-    await workflow.terminate('fixture ended after delivery');
-    expect((await send(replay)).json()).toEqual({ action: 'duplicate' });
-    expect(await getJson(env.S3_BUCKET, key)).toEqual({});
   });
 });
 

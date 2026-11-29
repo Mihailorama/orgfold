@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { db } from '../db.ts';
 import { env } from '../env.ts';
 import { getJson, putJson } from '../s3.ts';
-import { crmDeliveryStatus, startCrmSync } from '../temporal.ts';
+import { crmExecutionStatus, startCrmSync } from '../temporal.ts';
 import { header, hmacHex, hookResponses, keepRawJson, sameString } from './support.ts';
 
 /**
@@ -125,11 +125,11 @@ export const crmHookRoutes: FastifyPluginAsyncZod = async (app) => {
       return db.transaction(async (tx) => {
         // Old workers deleted the payload. Serialize duplicate staging across API replicas.
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${eventId}, 0))`);
-        const delivery = await crmDeliveryStatus(eventId);
+        const delivery = await crmExecutionStatus(eventId);
         if (delivery) {
           // Retry only the retained original. A cleared or expired payload stays cleared.
           if (
-            delivery !== 'failed' ||
+            delivery !== 'FAILED' ||
             !StoredTawkLead.safeParse(await getJson(env.S3_BUCKET, supportKey)).success
           ) {
             return { action: 'duplicate' as const };

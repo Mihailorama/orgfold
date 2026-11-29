@@ -38,7 +38,7 @@ export type ProjectCreated = {
 };
 export const projectWorkflowId = (projectId: string) => `project-created-${projectId}`;
 
-/** Starts a workflow at most once per id. Returns false if that id already ran (or runs). */
+/** Starts one active workflow per id, optionally allowing reuse after an unsuccessful run. */
 async function startOnce(
   type: string,
   workflowId: string,
@@ -142,18 +142,23 @@ export type CrmEvent = {
   solidtimeCompanyId?: string;
 };
 export const crmWorkflowId = (eventId: string) => `crm-${eventId}`;
-export async function crmDeliveryStatus(eventId: string) {
+export async function crmExecutionStatus(eventId: string) {
   try {
     const { status } = await (await temporal()).workflow
       .getHandle(crmWorkflowId(eventId))
       .describe();
-    if (status.name === 'COMPLETED') return 'delivered';
-    if (status.name === 'RUNNING' || status.name === 'CONTINUED_AS_NEW') return 'queued';
-    return 'failed';
+    return status.name;
   } catch (err) {
     if (err instanceof WorkflowNotFoundError) return null;
     throw err;
   }
+}
+export async function crmDeliveryStatus(eventId: string) {
+  const status = await crmExecutionStatus(eventId);
+  if (status === null) return null;
+  if (status === 'COMPLETED') return 'delivered';
+  if (status === 'RUNNING' || status === 'CONTINUED_AS_NEW') return 'queued';
+  return 'failed';
 }
 export const crmEventSeen = async (eventId: string) => (await crmDeliveryStatus(eventId)) !== null;
 /** The worker writes to the CRM, or only logs without TWENTY_API_URL/KEY (dry run). */
