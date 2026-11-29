@@ -685,7 +685,8 @@ function login(cli) {
 }
 
 function verify(a, env, { org, mail }) {
-  const at = (cmd) => ssh(env.DEPLOY_HOST, `cd ${q(env.DEPLOY_PATH)} && ${cmd}`, { capture: true });
+  const at = (cmd, input) =>
+    ssh(env.DEPLOY_HOST, `cd ${q(env.DEPLOY_PATH)} && ${cmd}`, { capture: true, input });
   const port = env.HTTPS_PORT ?? '443';
   const ca = env.CADDY_TLS === 'internal' ? '--cacert .caddy-root.crt' : '';
   const checks = [
@@ -705,7 +706,9 @@ function verify(a, env, { org, mail }) {
   }
   let failed = 0;
   for (const [id, cmd] of checks) {
-    const r = at(cmd);
+    // An approved component plan keeps its existing API image. Send the probe from this checkout.
+    const input = id === 'tawk' ? read('apps/api/src/tawk-selfcheck.ts') : undefined;
+    const r = at(cmd, input);
     const last = `${r.stdout}${r.stderr}`.trim().split('\n').at(-1)?.slice(0, 160) ?? '';
     const state = r.status === 0 ? 'ok' : r.status === 3 && id !== 'smtp' ? 'skipped' : 'FAILED';
     if (state === 'FAILED') failed++;

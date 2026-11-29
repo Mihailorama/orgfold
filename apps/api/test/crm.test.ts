@@ -1,4 +1,7 @@
+import { execFile } from 'node:child_process';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { promisify } from 'node:util';
 import { WorkflowNotFoundError } from '@temporalio/client';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -128,6 +131,25 @@ describe('booking webhook (Cal.diy / Cal.com) -> CRM', () => {
 });
 
 describe('tawk.to visitor chat -> CRM', () => {
+  it('verifies the live hook without sending a visitor-started chat', async () => {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const source = readFileSync(new URL('../src/tawk-selfcheck.ts', import.meta.url), 'utf8');
+    const run = (secret: string) => {
+      const result = promisify(execFile)(process.execPath, ['--input-type=module-typescript'], {
+        env: { ...process.env, PORT: new URL(address).port, TAWK_WEBHOOK_SECRET: secret },
+      });
+      result.child.stdin!.end(source);
+      return result;
+    };
+    await expect(run(secrets.TAWK_WEBHOOK_SECRET)).resolves.toMatchObject({
+      stdout: 'tawk.to webhook accepts signed probes and rejects invalid signatures\n',
+    });
+    await expect(run('stale-test-secret')).rejects.toMatchObject({
+      code: 1,
+      stderr: 'tawk.to webhook signature check failed\n',
+    });
+  });
+
   it('checks signature and property, queues only new visitor chats and keeps text out of storage', async () => {
     const now = new Date();
     const beforeMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 1;

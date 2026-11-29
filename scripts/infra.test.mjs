@@ -757,6 +757,49 @@ test('an absent flag has no value: verify without --org bills no organization', 
   assert.equal(option(['verify', '--org', 'org_1'], '--org'), 'org_1');
 });
 
+test('ORGFOLD-99: installer streams the tawk.to probe to the installed API', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-tawk-verify-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'fixture.env');
+  const probeFile = join(dir, 'probe');
+  const a = answers();
+  a.components.tawk = { mode: 'connect' };
+  writeFileSync(answersFile, JSON.stringify(a));
+  writeFileSync(envFile, 'DEPLOY_HOST=fixture\nDEPLOY_PATH=/opt/fixture\n');
+  writeFileSync(join(dir, 'sops'), '#!/bin/sh\ncat "$DEPLOY_ENV_FILE"\n', { mode: 0o700 });
+  writeFileSync(join(dir, 'age-keygen'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  writeFileSync(
+    join(dir, 'ssh'),
+    `#!/bin/sh
+for arg do command=$arg; done
+case "$command" in
+  *'api sh -ec'*'node --input-type=module-typescript'*) cat > "$TAWK_TEST_PROBE_FILE" ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/infra.mjs', 'verify', '--answers', answersFile],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: envFile,
+        SOPS_AGE_RECIPIENTS: 'fixture',
+        TAWK_TEST_PROBE_FILE: probeFile,
+      },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    readFileSync(probeFile, 'utf8'),
+    readFileSync('apps/api/src/tawk-selfcheck.ts', 'utf8'),
+  );
+});
+
 test('ORGFOLD-98: setup preserves the manually managed backup overlay', () => {
   const configured = {
     COMPOSE_FILE: 'compose.yaml:compose.backup.yaml',

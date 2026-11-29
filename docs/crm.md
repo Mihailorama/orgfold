@@ -11,8 +11,9 @@ vendor's widget setup when you want the embedded widget.
 Configure **Chat starts** at `https://<app-domain>/api/hooks/tawk` under the same property's
 Webhooks settings. A visitor-started chat with an email produces one CRM note. Chat messages and
 transcripts stay with tawk.to. The email is supplied by the visitor, so the sync can match a lead
-by email without verifying an Orgfold account. `pnpm run infra -- verify` checks the direct URL
-and local secret configuration. Confirm the full setup by starting a chat with a test email and
+by email without verifying an Orgfold account. `pnpm run infra -- verify` checks that the local hook
+accepts a signed probe, rejects an invalid signature, and that the direct chat URL answers.
+Confirm the full setup by starting a chat with a test email and
 checking for its note. [Webhook docs](https://developer.tawk.to/webhooks/) and
 [widget IDs](https://help.tawk.to/article/where-can-i-find-the-property-and-widget-id).
 

@@ -544,7 +544,7 @@
         }
       ],
       "verify": {
-        "connect": "docker compose exec -T api sh -ec 'test -n \"$TAWK_WEBHOOK_SECRET\"; wget -q -T 10 --spider \"$TAWK_CHAT_URL\"'"
+        "connect": "docker compose exec -T -w /app/apps/api api sh -ec 'node --input-type=module-typescript; wget -q -T 10 --spider \"$TAWK_CHAT_URL\"'"
       }
     },
     {
