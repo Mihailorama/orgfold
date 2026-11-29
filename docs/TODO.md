@@ -31,8 +31,11 @@
   in the provider preflight. On the same host, Qwen3.5 2B with a five-vCPU, 8 GiB container
   limit and a reported 65,536-token context passed one control workflow in 128 seconds.
   All ten concurrent workflows hit the 120-second timeout on their first or second request.
-  Qualify a model and hardware configuration, then repeat the shared project and CSV task
-  through all ten managed dashboards before advertising capacity.
+  With `reasoning_effort=none` on the same provider and hardware, the control finished in
+  96 seconds and all ten concurrent workflows finished within 341 seconds. Ollama reported
+  65,536 tokens per slot. The preflight used short synthetic inputs and scripted tool replies.
+  Repeat the shared project and CSV task through all ten managed dashboards and measure
+  end-to-end latency before advertising capacity.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after
