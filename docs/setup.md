@@ -53,12 +53,12 @@ Setup asks only for the base. Add other components later from Stack or with
 
 1. The product: its name (the app's `APP_NAME`) and a sentence or two about it, and your e-mail:
    the operator console's admin (`OPERATOR_EMAILS`, docs/admin.md).
-2. Nothing about AI models: the operator console opens on "Connect a model" (docs/admin.md),
-   where you sign in to a ChatGPT or Claude subscription or enter an API key. For that, every
-   setup runs llm-cli (2 GiB), whose image holds the vendors' CLIs: the run builds it on the server
-   from `services/llm-cli` (never published, docs/llm-providers.md). `pnpm run infra -- add llm`
-   sets a model from the terminal instead (a subscription login there: `claude setup-token`, or
-   Codex's device-code sign-in into a throwaway `CODEX_HOME`).
+2. Connect an AI model after setup in **Stack → Model** (docs/admin.md). You can sign in to a
+   ChatGPT or Claude subscription or enter an API key. Setup runs llm-cli (2 GiB) for subscription
+   sign-ins and builds its image on the server from `services/llm-cli` (docs/llm-providers.md).
+   You can also run `pnpm run infra -- add llm` to configure a model from the terminal. For
+   subscriptions, it uses `claude setup-token` or opens Codex's device-code sign-in with a
+   temporary `CODEX_HOME`.
 3. The server's address (IP, host name or an alias from `~/.ssh/config`), and the admin user.
 4. The app's address. Setup uses the operator's email for the temporary address it derives from
    the server's public IPv4. For a domain you control, enter the email for public TLS or choose

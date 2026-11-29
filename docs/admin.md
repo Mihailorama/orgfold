@@ -113,9 +113,10 @@ the account's role to `user`.
   tier in a few words, the day it was checked); `pnpm run infra` prints the same list when you
   choose to connect. Terms drift: `pnpm check:components` warns about an offer checked over 6
   months ago, and the check is redone against the vendor's pricing page. Plans are `stack_plans` rows (not
-  tenant data). It thinks with the model connected on the console's first step (below), or the one
-  `AI_STACK_PLAN_*` name; without one it answers "Agent off". Its AI calls are audited under
-  `STACK_AI_ORG_ID`, or an "Operator console" organization the worker makes on first use.
+  tenant data). When both `AI_STACK_PLAN_PROVIDER` and `AI_STACK_PLAN_MODEL` are set, the planner
+  uses that pair. Otherwise it uses the model connected in **Stack → Model**. If the worker has
+  no model, the submitted request appears in the plan list as **Agent off**. AI calls are audited
+  under `STACK_AI_ORG_ID` or an "Operator console" organization the worker makes on first use.
 - **Zulip → Stack** ([ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)).
   In the team's Zulip, add an **Outgoing webhook** bot using the Zulip format and set its endpoint
   to `https://<app-domain>/api/hooks/zulip`. Connect **Team chat (Zulip)** in Stack or run
@@ -124,9 +125,9 @@ the account's role to `user`.
   does not give the bot access to the planner or deploy tools. Stack still checks the operator's
   account and approval. `pnpm run infra -- verify` checks the receiver locally. Mention the bot
   from Zulip to confirm delivery. [Zulip outgoing webhooks](https://zulip.com/help/outgoing-webhooks)
-- **Connect a model** (the console's first step, then "Model" on the Stack page): until a model is
-  connected, `/admin` opens on this step, as an agent's setup starts (`Skip for now` hides it for
-  the browser session). The operator picks a vendor (one card with its logo each: OpenAI,
+- **Connect a model**: Stack is available while model setup is deferred. Its **Model** section
+  opens the same form as the setup prompt on `/admin`. **Skip for now** hides that prompt for the
+  browser session. The operator picks a vendor (one card with its logo each: OpenAI,
   Anthropic, Google), then how: a **ChatGPT subscription** ("Sign in with ChatGPT" shows a sign-in
   link and a one-time code; llm-cli runs `codex login --device-auth` on the server and keeps the
   login, refreshed tokens included), a **Claude subscription** (they run `claude setup-token` on
