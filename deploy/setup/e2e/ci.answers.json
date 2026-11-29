@@ -5,6 +5,7 @@
   "domain": "localhost",
   "tls": "internal",
   "images": { "repo": "10.54.54.10:5000/saas-infra", "version": "e2e" },
+  "staffSizing": { "seats": 10, "peakSessions": 15 },
   "components": {
     "postgres": { "mode": "install" },
     "s3": { "mode": "install" },

@@ -69,6 +69,13 @@ if [ "${INFRA_E2E_SOURCE_BUILD:-0}" != 1 ]; then
   for i in api worker web; do docker push -q "$reg/$i:e2e" >/dev/null; done
 fi
 
+step "staff sizing before the deploy user exists"
+node scripts/infra.mjs plan --answers "$answers" --yes >"$work/plan.log"
+grep -F 'Agent sessions: 10 staff workspaces, 15 simultaneous sessions at peak.' "$work/plan.log"
+grep -F 'Separate session host: 23 GiB RAM, 15 vCPU to start.' "$work/plan.log"
+grep -E 'Shared host: .*\([0-9]+ vCPU detected\)' "$work/plan.log"
+[ ! -e "$DEPLOY_ENV_FILE" ]
+
 step "pnpm run infra -- --answers $answers --yes"
 node scripts/infra.mjs --answers "$answers" --yes
 if [ "${INFRA_E2E_SOURCE_BUILD:-0}" = 1 ]; then
