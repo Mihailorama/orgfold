@@ -888,32 +888,36 @@ async function ask(a, current, secrets, only, approvedPlan) {
     a.server.host = await text('Server: IP, host name or ssh alias', a.server.host, '^[\\w.-]+$');
     a.server.admin = await text('Admin user (root, or passwordless sudo)', a.server.admin);
     const initialSeats = Math.max(a.staffSizing?.seats ?? 0, configuredStaffSeats(current));
-    const seats = Number(
-      ok(
-        await p.text({
-          message: 'How many employees will have an agent workspace? (0 to skip staff sizing)',
-          initialValue: String(initialSeats),
-          validate: (value) =>
-            !/^\d+$/.test(value ?? '') || !Number.isSafeInteger(Number(value))
-              ? 'enter a non-negative whole number'
-              : undefined,
-        }),
-      ),
+    const count = async (message, fallback, minimum) => {
+      const defaultValue = String(fallback);
+      return Number(
+        ok(
+          await p.text({
+            message,
+            defaultValue,
+            placeholder: defaultValue,
+            validate: (value) => {
+              const input = value || defaultValue;
+              return !/^\d+$/.test(input) ||
+                !Number.isSafeInteger(Number(input)) ||
+                Number(input) < minimum
+                ? `enter a whole number greater than or equal to ${minimum}`
+                : undefined;
+            },
+          }),
+        ),
+      );
+    };
+    const seats = await count(
+      'How many employees will have an agent workspace? (0 to skip staff sizing)',
+      initialSeats,
+      0,
     );
     const peakSessions = seats
-      ? Number(
-          ok(
-            await p.text({
-              message: 'How many agent sessions may run at the same time across the team?',
-              initialValue: String(a.staffSizing?.peakSessions || seats),
-              validate: (value) =>
-                !/^\d+$/.test(value ?? '') ||
-                !Number.isSafeInteger(Number(value)) ||
-                Number(value) < 1
-                  ? 'enter a positive whole number'
-                  : undefined,
-            }),
-          ),
+      ? await count(
+          'How many agent sessions may run at the same time across the team?',
+          a.staffSizing?.peakSessions || seats,
+          1,
         )
       : 0;
     a.staffSizing = { seats, peakSessions };
