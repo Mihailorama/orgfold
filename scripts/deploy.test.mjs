@@ -481,36 +481,63 @@ esac`,
   assert.match(read('secrets.env'), /^DOCMOST_COMPANY_SMTP_HOST="smtp\.example\.test"$/m);
   assert.match(read('secrets.env'), /^DOCMOST_COMPANY_SMTP_PASSWORD="p\$\$ss#word"$/m);
   assert.match(read('secrets.env'), /^DOCMOST_COMPANY_MAIL_FROM_NAME="Orbit"$/m);
-  const wiki = JSON.parse(
-    execFileSync(
-      'docker',
-      [
-        'compose',
-        '--env-file',
-        join(target, '.env'),
-        '-f',
-        join(target, 'compose.yaml'),
-        '--profile',
-        'db',
-        '--profile',
-        'docmost',
-        'config',
-        '--format',
-        'json',
-      ],
-      { encoding: 'utf8', env: { ...process.env, TEMPORAL_DB_PASSWORD: 'fixture-only' } },
-    ),
-  ).services.docmost.environment;
+  const wikiConfig = (overrides) =>
+    JSON.parse(
+      execFileSync(
+        'docker',
+        [
+          'compose',
+          '--env-file',
+          join(target, '.env'),
+          '-f',
+          join(target, 'compose.yaml'),
+          '--profile',
+          'db',
+          '--profile',
+          'docmost',
+          'config',
+          '--format',
+          'json',
+        ],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, TEMPORAL_DB_PASSWORD: 'fixture-only', ...overrides },
+        },
+      ),
+    );
+  const runtime = wikiConfig();
+  const wiki = runtime.services.docmost.environment;
   assert.equal(wiki.SMTP_SECURE, 'true');
   assert.equal(wiki.SMTP_PORT, '465');
   // Compose's config output escapes dollars so the rendered file can be used as input again.
   assert.equal(wiki.SMTP_PASSWORD, 'p$$ss#word');
   assert.equal(wiki.MAIL_FROM_ADDRESS, 'mail@example.test');
+  assert.ok(
+    runtime.services.docmost.configs.some(
+      ({ source, target }) =>
+        source === 'docmost_mail_log' && target === '/etc/orgfold/docmost-mail-log.cjs',
+    ),
+  );
+  assert.match(
+    runtime.services.docmost.command.at(-1),
+    /NODE_OPTIONS="--require=\/etc\/orgfold\/docmost-mail-log\.cjs" exec pnpm start/,
+  );
+  const partialOverride = wikiConfig({
+    DOCMOST_SMTP_HOST: 'other.example.test',
+    DOCMOST_SMTP_SECURE: 'false',
+  }).services.docmost.environment;
+  assert.equal(partialOverride.SMTP_HOST, 'smtp.example.test');
+  assert.equal(partialOverride.SMTP_SECURE, 'true');
+  assert.equal(partialOverride.SMTP_PASSWORD, wiki.SMTP_PASSWORD);
 
   staffConfig = `${read('secrets.env')}DOCMOST_SMTP_HOST=smtp.dedicated.example.test\n`;
   run('old.example.test', 'e', ['--version', 'v8', '--skip-backup']);
   assert.match(read('secrets.env'), /^DOCMOST_SMTP_HOST=smtp\.dedicated\.example\.test$/m);
   assert.doesNotMatch(read('secrets.env'), /^DOCMOST_COMPANY_/m);
+  const manual = wikiConfig().services.docmost.environment;
+  assert.equal(manual.SMTP_HOST, 'smtp.dedicated.example.test');
+  assert.equal(manual.SMTP_USERNAME, '');
+  assert.equal(manual.SMTP_PASSWORD, '');
 
   staffConfig = companySmtps.replace('smtps://', 'smtp://');
   run('old.example.test', 'f', ['--version', 'v9', '--skip-backup']);

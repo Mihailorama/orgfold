@@ -760,7 +760,10 @@ services:
         const c=new s3.S3Client({region:e.AWS_S3_REGION,endpoint:e.AWS_S3_ENDPOINT||undefined,forcePathStyle:true,
         credentials:{accessKeyId:e.AWS_S3_ACCESS_KEY_ID,secretAccessKey:e.AWS_S3_SECRET_ACCESS_KEY}});
         c.send(new s3.HeadBucketCommand(b)).catch(()=>c.send(new s3.CreateBucketCommand(b)))
-        .catch((x)=>console.error("docmost: bucket "+b.Bucket+": "+x.name))' && cd /app && exec pnpm start
+        .catch((x)=>console.error("docmost: bucket "+b.Bucket+": "+x.name))' &&
+        cd /app &&
+        NODE_OPTIONS="--require=/etc/orgfold/docmost-mail-log.cjs" exec pnpm start
+    configs: [{ source: docmost_mail_log, target: /etc/orgfold/docmost-mail-log.cjs }]
     environment:
       APP_URL: ${WIKI_PUBLIC_URL:-}
       APP_SECRET: ${DOCMOST_APP_SECRET:-}
@@ -776,12 +779,13 @@ services:
       DISABLE_TELEMETRY: "true"
       # Invitations and password resets; no host = no mail (copy the invite link by hand).
       MAIL_DRIVER: smtp
-      SMTP_HOST: ${DOCMOST_SMTP_HOST:-${DOCMOST_COMPANY_SMTP_HOST:-}}
-      SMTP_PORT: ${DOCMOST_SMTP_PORT:-${DOCMOST_COMPANY_SMTP_PORT:-587}}
-      SMTP_SECURE: ${DOCMOST_SMTP_SECURE:-${DOCMOST_COMPANY_SMTP_SECURE:-false}}
-      SMTP_USERNAME: ${DOCMOST_SMTP_USERNAME:-${DOCMOST_COMPANY_SMTP_USERNAME:-}}
-      SMTP_PASSWORD: ${DOCMOST_SMTP_PASSWORD:-${DOCMOST_COMPANY_SMTP_PASSWORD:-}}
-      MAIL_FROM_ADDRESS: ${DOCMOST_MAIL_FROM:-${DOCMOST_COMPANY_MAIL_FROM_ADDRESS:-}}
+      # The deploy stages all company fields together. An empty staged credential is deliberate.
+      SMTP_HOST: ${DOCMOST_COMPANY_SMTP_HOST-${DOCMOST_SMTP_HOST:-}}
+      SMTP_PORT: ${DOCMOST_COMPANY_SMTP_PORT-${DOCMOST_SMTP_PORT:-587}}
+      SMTP_SECURE: ${DOCMOST_COMPANY_SMTP_SECURE-${DOCMOST_SMTP_SECURE:-false}}
+      SMTP_USERNAME: ${DOCMOST_COMPANY_SMTP_USERNAME-${DOCMOST_SMTP_USERNAME:-}}
+      SMTP_PASSWORD: ${DOCMOST_COMPANY_SMTP_PASSWORD-${DOCMOST_SMTP_PASSWORD:-}}
+      MAIL_FROM_ADDRESS: ${DOCMOST_COMPANY_MAIL_FROM_ADDRESS-${DOCMOST_MAIL_FROM:-}}
       MAIL_FROM_NAME: ${DOCMOST_COMPANY_MAIL_FROM_NAME:-Docmost}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/health"]
@@ -1468,6 +1472,25 @@ networks:
 
 configs:
   # managed staff configs
+  docmost_mail_log:
+    content: |
+      // The pinned Docmost SMTP driver logs recipient addresses and raw SMTP replies.
+      if (/[/]dist[/]main(?:[.]js)?$/.test(process.argv[1] ?? '')) {
+        const { SmtpDriver } = require('/app/apps/server/dist/integrations/mail/drivers/smtp.driver.js');
+        const send = SmtpDriver.prototype.sendMail;
+        if (typeof send !== 'function') throw new Error('Docmost SMTP driver changed');
+        const quiet = Object.freeze({ debug() {}, warn() {} });
+        SmtpDriver.prototype.sendMail = async function (message) {
+          this.logger = quiet;
+          try {
+            await send.call(this, message);
+          } catch (error) {
+            const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(error.code)
+              ? error.code : 'UNKNOWN';
+            throw new Error('SMTP delivery failed (' + code + ')');
+          }
+        };
+      }
   # Hermes' managed config (docs/app-builders.md): the model, which its own settings cannot change.
   # llm-cli answers without streaming, so streaming is off.
   hermes_managed:
