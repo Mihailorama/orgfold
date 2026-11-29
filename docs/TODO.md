@@ -16,13 +16,13 @@
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.
   The default Hermes credential is scoped to inference. For tool calling the full agent needs
   `HERMES_LLM_*` pointed at a provider that supports it.
-- **Staff agents need separate workspaces and explicit shared-data grants**
+- **Validate the ten-seat staff workload with a tool-capable provider**
   ([ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/), recorded 2026-11-28).
-  The single Hermes deployment shares memory and sessions between operators
-  (`docs/app-builders.md`). Reuse an existing harness with separate employee identities,
-  sessions and credentials; grant selected company data explicitly, without operator rights.
-  Verify collaboration, denied cross-workspace tool calls and access revocation before
-  describing it as a multi-user staff workspace.
+  Managed Hermes workspaces have per-seat identity, private state, and explicit project and table
+  grants (`docs/app-builders.md`). The separate operator-only Hermes deployment shares state.
+  The private Qwen3.5 0.8B CPU provider on dev1 completed zero of ten synthetic tool workflows
+  in the provider preflight. Qualify a model and hardware configuration, then repeat the shared
+  project and CSV task through all ten managed dashboards before advertising capacity.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after
