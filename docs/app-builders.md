@@ -200,7 +200,9 @@ For a pilot with a shared table, upload a UTF-8 CSV or TSV (up to 8 KiB) to the 
 **Files**. Use **Copy table ID** and add that ID to `tableIds` on each intended seat's existing grant.
 Keep the project in `projectIds`. Apply the encrypted deployment settings again. The staff
 organization owner can see configured project and table grants under **Members → Staff workspace
-access**. Operators see the same inventory in Stack. `read_company_table` takes a project ID and
+access**. Operators see the same inventory in Stack. The inventory shows the names of staff,
+projects and eligible files for active assignments, alongside the IDs used in configuration.
+`read_company_table` takes a project ID and
 either a table ID or an exact filename such as `metrics.csv`. It reads the file from private
 S3-compatible storage and returns bounded text to Hermes. `find_company_sources` searches projects
 by name and lists only tables explicitly granted to the seat. If multiple granted tables in a

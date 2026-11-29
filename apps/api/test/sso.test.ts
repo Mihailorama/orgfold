@@ -403,7 +403,10 @@ describe('staff single sign-on', () => {
       const id = staffIds[index]!;
       const membershipId = membershipIds[index]!;
       const email = `staff-${id}@example.com`;
-      await db.insert(user).values({ id, email, name: label, role: 'user', emailVerified: true });
+      const staffName = `Staff ${label}`;
+      await db
+        .insert(user)
+        .values({ id, email, name: staffName, role: 'user', emailVerified: true });
       await db.insert(orgMember).values({
         id: membershipId,
         userId: id,
@@ -586,13 +589,18 @@ describe('staff single sign-on', () => {
       expect((await workspaceAccess(employee.cookie)).statusCode).toBe(403);
       const inventory = await workspaceAccess(owner.cookie);
       expect(inventory.statusCode, inventory.body).toBe(200);
-      expect(inventory.json()).toContainEqual(
-        expect.objectContaining({
-          name: label,
-          active: true,
-          readableTables: expect.arrayContaining([sharedTableId]),
-        }),
-      );
+      const workspace = inventory.json().find((seat: { name: string }) => seat.name === label);
+      expect(workspace).toMatchObject({
+        userName: staffName,
+        active: true,
+        readableTables: expect.arrayContaining([sharedTableId]),
+        projectNames: { [sharedProjectId]: 'Shared product brief' },
+        tableNames: { [sharedTableId]: 'review.csv' },
+      });
+      expect(workspace.projectNames[outsideProjectId]).toBeUndefined();
+      expect(workspace.tableNames[outsideTableId]).toBeUndefined();
+      expect(workspace.tableNames[largeTableId]).toBeUndefined();
+      expect(workspace.tableNames[firstTableId]).toBe(index === 0 ? 'review.tsv' : undefined);
       expect(
         (await app.inject({ url: draftList, headers: { cookie: employee.cookie, origin } }))
           .statusCode,
@@ -665,9 +673,16 @@ describe('staff single sign-on', () => {
       await db.delete(orgMember).where(eq(orgMember.id, membershipId));
       if (beforeRevocation) expect((await publish(beforeRevocation)).statusCode).toBe(409);
       expect(await assignment()).toMatchObject({ active: false });
-      expect((await workspaceAccess(owner.cookie)).json()).toContainEqual(
-        expect.objectContaining({ name: label, active: false }),
-      );
+      const revoked = (await workspaceAccess(owner.cookie))
+        .json()
+        .find((seat: { name: string }) => seat.name === label);
+      expect(revoked).toMatchObject({
+        active: false,
+        readableProjects: expect.arrayContaining([sharedProjectId]),
+      });
+      expect(revoked.userName).toBeUndefined();
+      expect(revoked.projectNames).toBeUndefined();
+      expect(revoked.tableNames).toBeUndefined();
       expect([401, 403]).toContain((await userinfo()).statusCode);
       expect((await check(label)).statusCode).toBe(403);
       expect((await tool(sharedProjectId)).statusCode).toBe(404);

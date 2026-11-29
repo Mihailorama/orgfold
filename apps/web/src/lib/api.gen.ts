@@ -3490,10 +3490,17 @@ export interface paths {
                         "application/json": {
                             name: string;
                             userId: string;
+                            userName?: string;
                             active: boolean;
                             readableProjects: string[];
                             draftableProjects?: string[];
                             readableTables?: string[];
+                            projectNames?: {
+                                [key: string]: string;
+                            };
+                            tableNames?: {
+                                [key: string]: string;
+                            };
                         }[];
                     };
                 };

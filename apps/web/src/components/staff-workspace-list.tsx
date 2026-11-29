@@ -15,13 +15,17 @@ export function StaffWorkspaceList({ workspaces }: { workspaces: StaffWorkspace[
               {seat.active === undefined ? 'Configured' : seat.active ? 'Active' : 'Blocked'}
             </Badge>
           </div>
+          {seat.userName && <span>{seat.userName}</span>}
           <span className="break-all text-muted-foreground">User {seat.userId}</span>
           {seat.readableProjects.length ? (
-            <ul className="list-disc space-y-1 ps-5" aria-label="Configured project IDs">
+            <ul className="list-disc space-y-1 ps-5" aria-label="Configured projects">
               {seat.readableProjects.map((id) => (
                 <li key={id} className="break-all">
-                  {id}
+                  {seat.projectNames?.[id] ?? id}
                   {seat.draftableProjects?.includes(id) && ' · Can propose updates'}
+                  {seat.projectNames?.[id] && (
+                    <span className="block text-xs text-muted-foreground">{id}</span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -29,10 +33,13 @@ export function StaffWorkspaceList({ workspaces }: { workspaces: StaffWorkspace[
             <span className="text-muted-foreground">No project grants</span>
           )}
           {seat.readableTables?.length ? (
-            <ul className="list-disc space-y-1 ps-5" aria-label="Configured table IDs">
+            <ul className="list-disc space-y-1 ps-5" aria-label="Configured tables">
               {seat.readableTables.map((id) => (
                 <li key={id} className="break-all">
-                  Read table {id}
+                  Read table {seat.tableNames?.[id] ?? id}
+                  {seat.tableNames?.[id] && (
+                    <span className="block text-xs text-muted-foreground">{id}</span>
+                  )}
                 </li>
               ))}
             </ul>

@@ -64,10 +64,13 @@ export const StaffSourceSearch = z.object({
 export const StaffWorkspace = z.object({
   name: z.string(),
   userId: z.string(),
+  userName: z.string().optional(),
   active: z.boolean(),
   readableProjects: z.array(z.uuid()),
   draftableProjects: z.array(z.uuid()).optional(),
   readableTables: z.array(z.uuid()).optional(),
+  projectNames: z.record(z.uuid(), z.string()).optional(),
+  tableNames: z.record(z.uuid(), z.string()).optional(),
 });
 const projectRevision = (id: string, description: string | null) =>
   createHash('sha256')
@@ -142,20 +145,68 @@ export async function staffWorkspaceAssignments(orgId?: string) {
     seats.map(([, seat]) => seat.membershipId),
   );
   const reads = Object.values(staff.projectReads);
-  return seats.map(([userId, seat]) => {
+  const assignments = seats.map(([userId, seat]) => {
     const grants = reads.filter(
       (grant) => grant.userId === userId && grant.membershipId === seat.membershipId,
     );
+    const membership = memberships.get(seat.membershipId);
+    const active = membership?.userId === userId;
     const draftableProjects = [...new Set(grants.flatMap((grant) => grant.draftProjectIds))];
     const readableTables = [...new Set(grants.flatMap((grant) => grant.tableIds))];
     return {
+      grants,
       name: seat.name,
       userId,
-      active: memberships.get(seat.membershipId) === userId,
+      active,
+      ...(active && { userName: membership.userName }),
       readableProjects: [...new Set(grants.flatMap((grant) => grant.projectIds))],
       ...(draftableProjects.length ? { draftableProjects } : {}),
       ...(readableTables.length ? { readableTables } : {}),
     };
+  });
+  // ORGFOLD-142: resolve labels in the staff tenant, using only IDs from active grants.
+  const visibleGrants = assignments.flatMap(({ active, grants }) => (active ? grants : []));
+  if (!visibleGrants.length) return assignments.map(({ grants: _grants, ...seat }) => seat);
+  const projectIds = [...new Set(visibleGrants.flatMap((grant) => grant.projectIds))];
+  const tableIds = [...new Set(visibleGrants.flatMap((grant) => grant.tableIds))];
+  const [projectRows, tableRows] = await withOrg(db, staff.orgId, (tx) =>
+    Promise.all([
+      tx
+        .select({ id: projects.id, name: projects.name })
+        .from(projects)
+        .where(inArray(projects.id, projectIds)),
+      tx
+        .select({
+          id: attachments.id,
+          projectId: attachments.projectId,
+          filename: attachments.filename,
+        })
+        .from(attachments)
+        .where(and(inArray(attachments.id, tableIds), eligibleStaffTable())),
+    ]),
+  );
+  const projectsById = new Map(projectRows.map(({ id, name }) => [id, name]));
+  const tablesById = new Map(tableRows.map((table) => [table.id, table]));
+  return assignments.map(({ grants, ...seat }) => {
+    if (!seat.active) return seat;
+    const projectNames = Object.fromEntries(
+      seat.readableProjects.flatMap((id) => {
+        const name = projectsById.get(id);
+        return name === undefined ? [] : [[id, name] as const];
+      }),
+    );
+    const tableNames = Object.fromEntries(
+      (seat.readableTables ?? []).flatMap((id) => {
+        const table = tablesById.get(id);
+        return table &&
+          grants.some(
+            (grant) => grant.projectIds.includes(table.projectId) && grant.tableIds.includes(id),
+          )
+          ? [[id, table.filename] as const]
+          : [];
+      }),
+    );
+    return { ...seat, projectNames, tableNames };
   });
 }
 
@@ -165,9 +216,9 @@ async function activeStaffMemberships(
   membershipIds: string[],
   lock = false,
 ) {
-  if (!membershipIds.length) return new Map<string, string>();
+  if (!membershipIds.length) return new Map<string, { userId: string; userName: string }>();
   const query = tx
-    .select({ id: member.id, userId: member.userId })
+    .select({ id: member.id, userId: member.userId, userName: user.name })
     .from(member)
     .innerJoin(organization, eq(member.organizationId, organization.id))
     .innerJoin(user, eq(member.userId, user.id))
@@ -183,7 +234,7 @@ async function activeStaffMemberships(
   const memberships = await (lock
     ? query.for('share', { of: [member, organization, user] })
     : query);
-  return new Map(memberships.map((row) => [row.id, row.userId]));
+  return new Map(memberships.map(({ id, ...membership }) => [id, membership]));
 }
 
 async function hasStaffMembership(
@@ -194,7 +245,8 @@ async function hasStaffMembership(
   lock = false,
 ) {
   return (
-    (await activeStaffMemberships(tx, orgId, [membershipId], lock)).get(membershipId) === userId
+    (await activeStaffMemberships(tx, orgId, [membershipId], lock)).get(membershipId)?.userId ===
+    userId
   );
 }
 
@@ -440,7 +492,7 @@ export async function activeStaffDraftGrants(tx: Tx, orgId: string, projectId: s
     grants.map(([, grant]) => grant.membershipId),
   );
   return grants
-    .filter(([, grant]) => active.get(grant.membershipId) === grant.userId)
+    .filter(([, grant]) => active.get(grant.membershipId)?.userId === grant.userId)
     .map(([digest, grant]) => ({ digest, userId: grant.userId }));
 }
 export async function staffAgentClaims(user: { id: string } | null | undefined) {
