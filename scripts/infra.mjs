@@ -1016,9 +1016,8 @@ async function main() {
   }
   if (cmd === 'init-wiki' && dry) die('init-wiki cannot be run with --dry-run');
   const interactive = !argv.includes('--yes') && !['verify', 'init-wiki'].includes(cmd) && !dry;
-  const file = argv.includes('--answers')
-    ? opt('--answers')
-    : `deploy/setup/${envName}.answers.json`;
+  const customAnswers = argv.includes('--answers');
+  const file = customAnswers ? opt('--answers') : `deploy/setup/${envName}.answers.json`;
   if (cmd === 'apply' && !/^[0-9a-f-]{36}$/.test(planId ?? '')) {
     die('usage: pnpm run infra -- apply <plan id from the Stack page> [environment]');
   }
@@ -1027,6 +1026,9 @@ async function main() {
   if (only && byId[only].available === false) die(`${only} cannot be added yet (docs/TODO.md)`);
 
   const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
+  if (saved && (!customAnswers || words[0]) && saved.env !== envName) {
+    die(`the answers file does not match the selected environment ${envName}`);
+  }
   if (!saved && (!interactive || only || planId))
     die(`${file} not found: run pnpm run infra first`);
   const a = structuredClone(saved) ?? {
@@ -1049,7 +1051,7 @@ async function main() {
     const serverHasEnv =
       Boolean(remote) &&
       ssh(remote, `test -f ${q(env)}`, { capture: true, timeout: 5 }).status === 0;
-    const savedAnswers = Boolean(saved) && !argv.includes('--answers');
+    const savedAnswers = Boolean(saved) && !customAnswers;
     const err = freshEnvError({ envExists: false, savedAnswers, serverHasEnv, envFile });
     if (err) die(err);
   }

@@ -76,9 +76,11 @@ the account's role to `user`.
   one", "Remove from the stack"), which makes a ready plan of that one action without the agent
   (like a marketplace's Install), and the `pnpm run infra -- add <id>` command as the other way
   (SAASSTARTER-98).
-- **Stack, Release** shows the API's running release and the commands to plan, apply and verify
-  an update from the management checkout. A source installation builds the checked-out commit.
-  Registry installations use the version selected in the setup answers. During an unsuccessful
+- **Stack, Release** shows the API's running release, using the image digest for a digest-only
+  deployment. Enter the environment name to copy the plan, apply and verify commands for its
+  saved answers in the management checkout. A source installation builds the checked-out commit. A registry
+  installation uses the version selected in those answers. Use the release pipeline for
+  CI-managed deployments. During an unsuccessful
   activation, the running release can differ from the last verified release. Use
   `pnpm run deploy -- <environment> --status` and the [deployment runbook](deploy.md) to recover.
 - **Stack, Backups** lists SSH commands for installations that use the backup overlay.

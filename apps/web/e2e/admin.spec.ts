@@ -240,12 +240,21 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   await page.reload();
   const release = page.getByRole('region', { name: 'Release' });
   await expect(release.getByText('v1.2.3-preview', { exact: true })).toBeVisible();
-  await release.getByText('Update this installation', { exact: true }).click();
-  await expect(release.getByText('pnpm run infra -- verify', { exact: true })).toBeVisible();
-  await release.getByRole('button', { name: 'Copy' }).first().click();
+  await page.setViewportSize({ width: 390, height: 480 });
+  await release.getByRole('button', { name: 'Update this installation' }).click();
+  const update = page.getByRole('dialog', { name: 'Update this installation' });
+  await expect(update.getByRole('button', { name: 'Copy' })).toHaveCount(0);
+  await update.getByLabel('Deployment environment').fill('staging');
+  const verify = update.getByText('pnpm run infra -- verify staging', { exact: true });
+  await verify.scrollIntoViewIfNeeded();
+  await expect(verify).toBeInViewport();
+  await update.getByRole('button', { name: 'Copy' }).first().click();
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe('pnpm run infra -- plan');
+    .toBe('pnpm run infra -- plan staging');
+  await page.keyboard.press('Escape');
+  await expect(update).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
   await expect(backups).toBeVisible();
   await expect(backups.getByText('pnpm run infra -- backup', { exact: true })).toBeVisible();
   await backups.getByRole('button', { name: 'Copy' }).last().click();

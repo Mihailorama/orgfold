@@ -281,6 +281,12 @@ describe('stack (docs/admin.md "Stack")', () => {
       const disabled = await get(op, '/api/admin/stack');
       expect(disabled.statusCode, disabled.body).toBe(200);
       expect(disabled.json()).toMatchObject({ backupsConfigured: false, releaseVersion: null });
+      vi.stubEnv('STACK_RELEASE_VERSION', 'pinned');
+      const digest = `sha256:${'a'.repeat(64)}`;
+      vi.stubEnv('STACK_API_IMAGE', `registry.example.test/api@${digest}`);
+      const pinned = await get(op, '/api/admin/stack');
+      expect(pinned.statusCode, pinned.body).toBe(200);
+      expect(pinned.json().releaseVersion).toBe(digest);
     } finally {
       vi.unstubAllEnvs();
     }

@@ -107,7 +107,7 @@ add_migration() { # <from image> <to tag> <tag of migration> <sql>
     jq --arg t "$3" --argjson w "$now" \
       '.entries += [{idx: (.entries | length), version: "7", when: $w, tag: $t, breakpoints: true}]' \
       >"$ctx/_journal.json"
-  printf 'FROM %s\nCOPY %s.sql /app/packages/db/migrations/\nCOPY _journal.json /app/%s\n' \
+  printf 'FROM %s\nCOPY --chmod=0644 %s.sql /app/packages/db/migrations/\nCOPY --chmod=0644 _journal.json /app/%s\n' \
     "$1" "$3" "$journal" >"$ctx/Dockerfile"
   docker build -q -t "$2" "$ctx" >/dev/null
 }

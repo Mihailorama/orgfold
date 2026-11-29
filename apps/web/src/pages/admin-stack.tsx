@@ -201,7 +201,7 @@ function StackBody({ stack }: { stack: Stack }) {
       </Section>
 
       {stack.reported && <SetupChecklist profile={stack.profile} />}
-      {(stack.reported || stack.releaseVersion) && <StackRelease version={stack.releaseVersion} />}
+      <StackRelease version={stack.releaseVersion} />
       {stack.backupsConfigured && (
         <section aria-label="Backups">
           <Section
@@ -270,6 +270,12 @@ function StackBody({ stack }: { stack: Stack }) {
 
 // ORGFOLD-98: the release still goes through the operator's SSH deployment.
 function StackRelease({ version }: { version?: string | null }) {
+  const [environment, setEnvironment] = useState('');
+  const validEnvironment =
+    /^[a-z0-9][a-z0-9-]*$/.test(environment) &&
+    !['plan', 'add', 'verify', 'apply', 'init-wiki', 'backup', 'verify-backup'].includes(
+      environment,
+    );
   return (
     <section aria-label="Release">
       <Section
@@ -281,21 +287,44 @@ function StackRelease({ version }: { version?: string | null }) {
             Running release{' '}
             {version ? <code className="break-all">{version}</code> : <span>unreported</span>}
           </p>
-          <details className="space-y-3">
-            <summary className="w-fit cursor-pointer font-medium">Update this installation</summary>
-            <p className="text-muted-foreground">
-              Check out the intended version before updating a source installation. Append the
-              environment name for a non-production installation.
-            </p>
-            <div className="space-y-2">
-              <p>Review the plan</p>
-              <Command command="pnpm run infra -- plan" wrap />
-              <p>Apply the update</p>
-              <Command command="pnpm run infra" wrap />
-              <p>Check the updated stack</p>
-              <Command command="pnpm run infra -- verify" wrap />
-            </div>
-          </details>
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button variant="outline" size="sm">
+                Update this installation
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>Update this installation</DialogTitle>
+                <DialogDescription>
+                  Use these commands from the management checkout if it has the installer answers.
+                  Check out the intended commit for source builds. For CI-managed deployments, use
+                  your release pipeline.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2">
+                <Label htmlFor="release-environment">Deployment environment</Label>
+                <Input
+                  id="release-environment"
+                  value={environment}
+                  onChange={(event) => setEnvironment(event.currentTarget.value)}
+                  placeholder="staging"
+                  autoComplete="off"
+                  aria-invalid={environment.length > 0 && !validEnvironment}
+                />
+              </div>
+              {validEnvironment && (
+                <div className="space-y-2 text-sm">
+                  <p>Review the plan</p>
+                  <Command command={`pnpm run infra -- plan ${environment}`} wrap />
+                  <p>Apply the update</p>
+                  <Command command={`pnpm run infra -- ${environment}`} wrap />
+                  <p>Check the updated stack</p>
+                  <Command command={`pnpm run infra -- verify ${environment}`} wrap />
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
         </div>
       </Section>
     </section>

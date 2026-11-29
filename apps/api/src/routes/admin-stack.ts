@@ -102,7 +102,7 @@ const Component = z.object({
   status: Status,
   offers: z.array(Offer),
 });
-const ReleaseVersion = z.string().regex(/^\w[\w.-]{0,127}$/);
+const ReleaseVersion = z.string().regex(/^(?:\w[\w.-]{0,127}|sha256:[a-f0-9]{64})$/);
 const Stack = z.object({
   profile: z.object({
     name: z.string(),
@@ -239,6 +239,11 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
     },
     async () => {
       const modes = parseModes(env.STACK_MODES);
+      const version = process.env.STACK_RELEASE_VERSION;
+      const release =
+        version === 'pinned'
+          ? /(?:^|@)(sha256:[a-f0-9]{64})$/.exec(process.env.STACK_API_IMAGE ?? '')?.[1]
+          : version;
       const components = await Promise.all(
         catalog.map(async (c) => {
           const mode = modes.get(c.id) ?? null;
@@ -279,7 +284,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           paymentsConnected: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
         },
         reported: modes.size > 0,
-        releaseVersion: ReleaseVersion.safeParse(process.env.STACK_RELEASE_VERSION).data ?? null,
+        releaseVersion: ReleaseVersion.safeParse(release).data ?? null,
         backupsConfigured: process.env.STACK_BACKUPS_ENABLED === '1',
         checkedAt: new Date().toISOString(),
         components,

@@ -159,6 +159,7 @@ services:
       - BETTER_AUTH_URL=${BETTER_AUTH_URL:-https://${APP_DOMAIN}}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - STACK_RELEASE_VERSION=${RELEASE_VERSION:-}
+      - STACK_API_IMAGE=${IMAGE_API:-}
       # Passed through from .env when set, absent otherwise (an unset name also drops any default
       # the image sets for it):
       - LOG_LEVEL

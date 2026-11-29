@@ -757,6 +757,23 @@ test('an absent flag has no value: verify without --org bills no organization', 
   assert.equal(option(['verify', '--org', 'org_1'], '--org'), 'org_1');
 });
 
+test('ORGFOLD-98: an explicit environment must match saved answers', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-environment-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'staging.answers.json');
+  writeFileSync(answersFile, JSON.stringify(answers()));
+
+  for (const args of [['plan', 'staging'], ['staging'], ['verify', 'staging']]) {
+    const result = spawnSync(
+      process.execPath,
+      ['scripts/infra.mjs', ...args, '--answers', answersFile, '--yes'],
+      { encoding: 'utf8', env: { ...process.env, PATH: dir } },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /the answers file does not match the selected environment staging/);
+  }
+});
+
 test('ORGFOLD-99: installer streams the tawk.to probe to the installed API', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-tawk-verify-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
