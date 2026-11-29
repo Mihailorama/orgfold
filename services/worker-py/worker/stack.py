@@ -79,13 +79,23 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return fields
 
 
+def _reject_constant(_: str) -> None:
+    raise ValueError("non-finite JSON number")
+
+
 def parse_plan(
     text: str, catalog: list[dict[str, Any]], modes: dict[str, str]
 ) -> tuple[str, list[dict[str, str]]] | None:
     """Parse a complete catalog plan, omitting duplicate and unchanged actions."""
     fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", text.strip(), re.IGNORECASE | re.DOTALL)
     try:
-        get = obj(json.loads(fenced.group(1) if fenced else text, object_pairs_hook=_unique_object))
+        get = obj(
+            json.loads(
+                fenced.group(1) if fenced else text,
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_constant,
+            )
+        )
     except ValueError:
         return None
     reply = get.get("reply")

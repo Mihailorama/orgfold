@@ -75,6 +75,7 @@ def test_parse_plan_does_not_offer_an_incomplete_plan_to_the_operator(invalid: d
         '{"reply":{"text":"Connect CRM."},"actions":[{"component":"crm","mode":"connect"}]}',
         '{"reply":"Both.","actions":[{"component":"docmost","component":"crm","mode":"connect"}]}',
         'Sure: {"reply":"Connect CRM.","actions":[{"component":"crm","mode":"connect"}]}',
+        '{"reply":"Connect CRM.","actions":[{"component":"crm","mode":"connect","bad":NaN}]}',
     ],
 )
 def test_parse_plan_rejects_ambiguous_json(answer: str):
