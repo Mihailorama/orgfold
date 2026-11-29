@@ -786,7 +786,8 @@
       ],
       "keys": ["TWENTY_API_KEY", "CRM_FILE"],
       "verify": {
-        "install": "docker compose exec -T twenty curl -fsS -o /dev/null http://localhost:3000/healthz"
+        "install": "docker compose exec -T twenty curl -fsS -o /dev/null http://localhost:3000/healthz",
+        "connect": "docker compose exec -T worker python -m worker.selfcheck twenty"
       },
       "offers": [
         {

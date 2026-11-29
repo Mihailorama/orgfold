@@ -82,3 +82,53 @@ def test_unconfigured_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert selfcheck.main(["llm"]) == selfcheck.SKIP
     monkeypatch.setattr(settings, "SMTP_URL", "")
     assert selfcheck.main(["smtp"]) == selfcheck.SKIP
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "expected"),
+    [
+        (200, {"data": {"people": []}}, 0),
+        (401, {}, 1),
+        (200, {"ok": True}, 1),
+        (302, {}, 1),
+    ],
+)
+def test_connected_twenty_selfcheck(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    payload: object,
+    expected: int,
+) -> None:
+    monkeypatch.setattr(settings, "TWENTY_API_URL", "https://twenty.example.test")
+    monkeypatch.setattr(settings, "TWENTY_API_KEY", "fixture-token")
+    requested: list[httpx2.Request] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requested.append(request)
+        return httpx2.Response(
+            status, json=payload, headers={"Location": "https://other.example.test"}
+        )
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+
+    def make_client(*, timeout: int, follow_redirects: bool) -> httpx2.AsyncClient:
+        assert timeout > 0 and not follow_redirects
+        return client
+
+    monkeypatch.setattr(httpx2, "AsyncClient", make_client)
+
+    assert selfcheck.main(["twenty"]) == expected
+    [request] = requested
+    assert request.method == "GET"
+    assert request.url.path == "/rest/people"
+    assert request.headers["authorization"] == "Bearer fixture-token"
+    assert request.url.params["filter"].startswith('id[eq]:"')
+    stdout, stderr = capsys.readouterr()
+    assert "fixture-token" not in stdout + stderr
+
+
+def test_connected_twenty_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "TWENTY_API_URL", "https://twenty.example.test")
+    monkeypatch.setattr(settings, "TWENTY_API_KEY", "")
+    assert selfcheck.main(["twenty"]) == 1

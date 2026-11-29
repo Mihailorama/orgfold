@@ -83,7 +83,9 @@ either way; nothing in the code knows which one it talks to.
 2. **API key**: in Twenty, Settings -> APIs & Webhooks -> create a key with the Admin role (it
    creates custom fields). Set `TWENTY_API_KEY` for the worker and for `pnpm crm:sync`; both use
    only `TWENTY_API_URL` + `TWENTY_API_KEY`, so they work the same against an installed or a
-   connected Twenty.
+   connected Twenty. When Twenty is connected, `pnpm run infra -- verify` checks its
+   authenticated people API from the worker without writing CRM records.
+   [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 3. **Fields, stages, signals**: `pnpm crm:sync` (env as above on the machine you run it from;
    `--dry-run` prints the plan). It creates the custom fields below, adds the extra deal stages
    and creates one PostHog webhook destination per product signal (needs the `journeys:sync`

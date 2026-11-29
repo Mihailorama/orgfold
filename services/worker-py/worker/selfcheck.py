@@ -4,6 +4,7 @@
   python -m worker.selfcheck s3            put, read back and delete one object in S3_BUCKET
   python -m worker.selfcheck smtp [to]     one test mail from MAIL_FROM (to MAIL_FROM by default)
   python -m worker.selfcheck linear       read the authenticated viewer and configured team
+  python -m worker.selfcheck twenty       verify authenticated read access to Twenty's people API
   python -m worker.selfcheck llm [org_id]  a one-token call through Gateway.call_llm, purpose
                                            project.summary, the model of AI_PROJECT_SUMMARY_*
 Prints one line, never a value or a reply. Exit 0 = ok, 1 = failed, 3 = skipped (not configured).
@@ -148,6 +149,18 @@ async def run(check: str, arg: str | None) -> str:
                 raise ValueError("Linear tracker is not configured")
             await tracker.identity()
         return "authenticated viewer and team are reachable"
+    if check == "twenty":
+        import httpx2
+
+        from worker.crm import Twenty
+
+        if not (settings.TWENTY_API_URL and settings.TWENTY_API_KEY):
+            raise ValueError("Twenty CRM is not configured")
+        async with httpx2.AsyncClient(timeout=15, follow_redirects=False) as http:
+            await Twenty(
+                settings.TWENTY_API_URL, settings.TWENTY_API_KEY, http
+            ).check_people_access()
+        return "authenticated people API is reachable"
     if check == "llm":
         provider, model = settings.AI_PROJECT_SUMMARY_PROVIDER, settings.AI_PROJECT_SUMMARY_MODEL
         if not (settings.AI_CONTOUR and provider and model):
@@ -164,7 +177,9 @@ async def run(check: str, arg: str | None) -> str:
             return await check_llm(ai, org_id, provider, model)
         finally:
             await pool.close()
-    raise SystemExit("usage: python -m worker.selfcheck s3 | smtp [to] | linear | llm [org_id]")
+    raise SystemExit(
+        "usage: python -m worker.selfcheck s3 | smtp [to] | linear | twenty | llm [org_id]"
+    )
 
 
 def main(argv: list[str]) -> int:

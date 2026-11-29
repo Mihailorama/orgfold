@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx2
@@ -176,6 +176,12 @@ class Twenty:
     async def _find(self, plural: str, filter: str) -> dict[str, Any] | None:
         rows = await self._list(plural, filter)
         return rows[0] if rows else None
+
+    async def check_people_access(self) -> None:
+        # Query an unused ID so the probe can authenticate without reading a real contact.
+        data = await self._call("GET", "/people", filter=f"id[eq]:{_q(str(uuid4()))}")
+        if not isinstance(data.get("people"), list):
+            raise ApplicationError("CRM returned an invalid people response", type="CrmUpstream")
 
     async def has_company(self, company_id: str) -> bool:
         return await self._find("companies", f"id[eq]:{_q(company_id)}") is not None
