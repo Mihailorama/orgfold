@@ -12,7 +12,9 @@
   app images and restored the verified settings. On dev1 at `1c0d7ca`, the planner used a live
   Codex completion to draft a two-action plan. After 2FA approval, the installer connected a
   separate native Twenty instance, installed Docmost, verified both, and refused a repeat apply.
-  Public cloud connectors and off-site production restore still need acceptance checks.
+  At `0632562`, dev1 restored Postgres, application objects and a Chatwoot attachment after
+  deleting the source volumes. The encrypted S3 repository stayed on a separate host. Public
+  cloud connectors and the production repository still need acceptance checks.
 - **Hermes on a subscription runs without tools** (ORGFOLD-122) (docs/app-builders.md). llm-cli
   answers text only (`services/llm-cli/src/server.ts` ignores `tools`, rejects `tool` messages and
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.
