@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { KeyRound, Pencil, ShieldCheck, Trash2 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { type FormEvent, type ReactNode, useState } from 'react';
@@ -567,6 +567,7 @@ function OrgPolicyCard({ twoFactor }: { twoFactor: boolean }) {
 }
 
 export function SecurityPage() {
+  const { finishSetup } = useSearch({ from: '/app/settings/security' });
   const { data: session } = authClient.useSession();
   const { data: member } = authClient.useActiveMember();
   const policy = useQuery(policyQuery);
@@ -588,6 +589,21 @@ export function SecurityPage() {
         <Alert variant="destructive">
           <AlertTitle>Your organization requires two-factor authentication</AlertTitle>
           <AlertDescription>Set it up below to continue to your workspace.</AlertDescription>
+        </Alert>
+      )}
+      {finishSetup && (
+        <Alert>
+          <AlertTitle>Finish owner setup</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            {enabled
+              ? 'Add a passkey to sign in again while email is deferred.'
+              : 'Set up two-factor authentication below to open the Stack console.'}
+            {enabled && (
+              <Button asChild size="sm">
+                <Link to="/admin/stack">Open Stack</Link>
+              </Button>
+            )}
+          </AlertDescription>
         </Alert>
       )}
       {banner}

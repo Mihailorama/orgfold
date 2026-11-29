@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import * as OTPAuth from 'otpauth';
 import { expectAccessibleInBothThemes } from './axe';
-import { acceptTerms, signIn } from './mail';
+import { acceptTerms, requestCode, signIn } from './mail';
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -16,6 +16,66 @@ async function signUp(page: Page, email: string, org: string) {
   await page.getByRole('button', { name: 'Create organization' }).click();
   await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
 }
+
+async function enableTotp(page: Page) {
+  await page.getByRole('button', { name: 'Set up two-factor' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  const secret = (await page.getByTestId('totp-secret').textContent()) ?? '';
+  const totp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret) });
+  await page.getByLabel('Code from the app').fill(totp.generate());
+  await page.getByRole('button', { name: 'Turn on' }).click();
+  await page.getByRole('button', { name: 'Done' }).click();
+}
+
+test('owner setup opens security and the stack without creating an organization', async ({
+  page,
+}) => {
+  const email = process.env.E2E_SETUP_OPERATOR_EMAIL!;
+  const code = await requestCode(page, email);
+  await page.goto('about:blank');
+  const token = 'a'.repeat(64);
+  // The main E2E stack has SMTP. Exercise the real session with a mailed OTP in place of the
+  // bootstrap token, which is verified against the no-SMTP stack in deploy/setup/e2e.sh.
+  await page.route('**/api/auth/sign-in/email-otp', async (route) => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ email, otp: token });
+    await route.continue({ postData: { ...body, otp: code } });
+  });
+  const fragment = new URLSearchParams({ setupEmail: email, setupToken: token });
+  await page.goto(`/sign-in#${fragment}`);
+  await expect(page.getByRole('heading', { name: 'Sign in to finish setup' })).toBeVisible();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await acceptTerms(page);
+  await expect(page.getByRole('heading', { name: 'Security' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Stack' })).toHaveCount(0);
+  expect((await page.request.get('/api/admin/me')).status()).toBe(403);
+  await enableTotp(page);
+
+  await page.route('**/api/admin/stack', async (route) => {
+    const response = await route.fetch();
+    const stack = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...stack,
+        reported: true,
+        profile: {
+          ...stack.profile,
+          address: 'https://192-0-2-1.sslip.io',
+          mailFrom: null,
+          paymentsConnected: false,
+        },
+      },
+    });
+  });
+  await page.getByRole('link', { name: 'Open Stack' }).click();
+  const setup = page.getByRole('region', { name: 'Finish setup' });
+  await expect(setup.getByText('Use your own domain')).toBeVisible();
+  await expect(setup.getByText('Connect email')).toBeVisible();
+  await expect(setup.getByText('Connect payments')).toBeVisible();
+  await expect(setup.getByText('Do it later')).toHaveCount(3);
+});
 
 test('view as user is read-only with a banner; suspend shows members a notice', async ({
   browser,
@@ -29,13 +89,7 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   await signUp(page, process.env.E2E_OPERATOR_EMAIL!, 'Support');
   // Operators need TOTP.
   await page.goto('/settings/security');
-  await page.getByRole('button', { name: 'Set up two-factor' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-  const secret = (await page.getByTestId('totp-secret').textContent()) ?? '';
-  const totp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret) });
-  await page.getByLabel('Code from the app').fill(totp.generate());
-  await page.getByRole('button', { name: 'Turn on' }).click();
-  await page.getByRole('button', { name: 'Done' }).click();
+  await enableTotp(page);
 
   await page.goto('/admin');
   // First step: connect the agents' model (subscription or API key); skipped here.

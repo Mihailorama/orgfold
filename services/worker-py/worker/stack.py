@@ -96,7 +96,7 @@ class StackActivities:
             return row["status"] if row else "missing"
         model = self.model or await self._console_model()
         if self.ai is None or model is None:
-            how = "connect a model on the console's first step (Connect a model)"
+            how = "connect a model in the Model section on the Stack page"
             await self._finish(p, "off", f"The planning agent is off: {how}.", [], None)
             return "off"
         if not self.ai_org_id:

@@ -211,7 +211,7 @@ async def test_plan_activity_off_without_a_model(pool: asyncpg.Pool):
     plan, _ = await new_plan(pool, "We need a CRM")
     assert await acts.plan(StackPlan(plan)) == "off"
     row: Any = await pool.fetchrow("select status, reply from stack_plans where id = $1", plan)
-    assert row["status"] == "off" and "Connect a model" in row["reply"]
+    assert row["status"] == "off" and "Model section on the Stack page" in row["reply"]
     await acts.failed(StackPlan(plan))  # only a drafting row changes
     assert await pool.fetchval("select status from stack_plans where id = $1", plan) == "off"
 

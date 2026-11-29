@@ -29,9 +29,10 @@ again or issue a new link on the server from the deploy directory:
 docker compose exec -T api node apps/api/src/bootstrap-owner.ts
 ```
 
-Treat that terminal output as a sign-in credential. Once the operator exists, enroll a passkey
-and two-factor authentication. Connect email to enable emailed codes and invitations. The Stack
-page lists the domain, email and payments when their setup is still deferred.
+Treat that terminal output as a sign-in credential. The link takes you to Security after sign-in.
+Set up two-factor authentication and add a passkey so you can sign in again while email is
+deferred. Choose **Open Stack** to see which setup steps you can do later: domain, email and
+payments. Connect email to enable emailed codes and invitations.
 
 ## One command
 

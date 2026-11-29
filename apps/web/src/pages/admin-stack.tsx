@@ -472,20 +472,23 @@ function SetupChecklist({ profile }: { profile: Stack['profile'] }) {
     },
   ].filter((item) => item !== false);
   if (remaining.length === 0) return null;
+  const title = 'Finish setup';
   return (
-    <Section title="Finish setup" description="You can use the workspace while these are deferred.">
-      <ul className="divide-y">
-        {remaining.map((item) => (
-          <li key={item.title} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div>
-              <p className="text-sm font-medium">{item.title}</p>
-              <p className="text-sm text-muted-foreground">{item.detail}</p>
-            </div>
-            <Badge variant="secondary">Do it later</Badge>
-          </li>
-        ))}
-      </ul>
-    </Section>
+    <section aria-label={title}>
+      <Section title={title} description="You can use the workspace while these are deferred.">
+        <ul className="divide-y">
+          {remaining.map((item) => (
+            <li key={item.title} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div>
+                <p className="text-sm font-medium">{item.title}</p>
+                <p className="text-sm text-muted-foreground">{item.detail}</p>
+              </div>
+              <Badge variant="secondary">Do it later</Badge>
+            </li>
+          ))}
+        </ul>
+      </Section>
+    </section>
   );
 }
 
