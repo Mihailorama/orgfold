@@ -196,5 +196,9 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   await expect(wiki).toHaveCount(0);
   wikiMode = 'connect';
   await page.getByRole('button', { name: 'Check again' }).click();
+  const wikiLabel = page.getByRole('region', { name: 'Product tools' }).getByText('Team wiki', {
+    exact: true,
+  });
+  await expect(wikiLabel.locator('..').getByText('Connected', { exact: true })).toBeVisible();
   await expect(setup).toHaveCount(0);
 });
