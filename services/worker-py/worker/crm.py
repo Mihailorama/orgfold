@@ -180,8 +180,8 @@ class Twenty:
     async def check_people_access(self) -> None:
         # Query an unused ID so the probe can authenticate without reading a real contact.
         data = await self._call("GET", "/people", filter=f"id[eq]:{_q(str(uuid4()))}")
-        if not isinstance(data.get("people"), list):
-            raise ApplicationError("CRM returned an invalid people response", type="CrmUpstream")
+        if data.get("people") != []:
+            raise ApplicationError("CRM did not return an empty people list", type="CrmUpstream")
 
     async def has_company(self, company_id: str) -> bool:
         return await self._find("companies", f"id[eq]:{_q(company_id)}") is not None

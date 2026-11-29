@@ -90,6 +90,7 @@ def test_unconfigured_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
         (200, {"data": {"people": []}}, 0),
         (401, {}, 1),
         (200, {"ok": True}, 1),
+        (200, {"data": {"people": [{"id": "unexpected-contact"}]}}, 1),
         (302, {}, 1),
     ],
 )
