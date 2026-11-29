@@ -159,7 +159,7 @@ Keep the existing storage proxy and its signing headers in place. Verify an uplo
 from the deployed Orgfold page after the gateway reload.
 [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 
-Everything else (backups to off-site S3, Temporal UI, PII redaction, llm-cli, booking, Chatwoot,
+Everything else (backups to off-site S3, Temporal UI, PII redaction, booking, Chatwoot,
 Stripe, Langfuse, error tracking) is listed in [config/components.json](../config/components.json)
 and comes later through `pnpm run infra -- add <component>` (docs/TODO.md). The plan shows the RAM
 the choices reserve (`mem_limit` sums from [STACK.md](STACK.md)) against the server's RAM. The limits

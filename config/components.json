@@ -291,7 +291,7 @@
         },
         {
           "key": "AI_PROJECT_SUMMARY_PROVIDER",
-          "prompt": "Provider",
+          "prompt": "Provider (API, CLI subscription, or separate GPU server)",
           "secret": false
         },
         {

@@ -726,7 +726,6 @@ function ChangeDialog({ c, titleOf, reported, onPlanCreated }: RowProps & { c: C
       } else {
         toast('Plan created');
       }
-      await queryClient.invalidateQueries({ queryKey: ['admin', 'stack', 'plans'] });
     },
     onError: (e) => toast.error(e.message),
   });
@@ -876,7 +875,6 @@ function PlanSection({
       setRequest('');
       await rememberPlan(queryClient, plan);
       onPlanCreated(plan.id);
-      await refresh();
     },
     onError: (e) => toast.error(e.message),
   });
