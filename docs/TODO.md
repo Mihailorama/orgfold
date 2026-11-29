@@ -6,8 +6,11 @@
   before advancing the good image manifest. The database and admin API checks cover
   competing applies and edits. The deploy lock serializes direct deploy, rollback and acceptance,
   and rollback restores the env, Compose and Caddy files from the verified manifest snapshot.
-  Connection changes invalidate plans even when component modes match. Verify a complete
-  approval, activation, component check and rollback on a Compose host with real credentials.
+  Connection changes invalidate plans even when component modes match. At `cd05453`, a clean
+  Compose installation on Contabo dev1 verified TOTP approval, Docmost activation, rejection
+  of repeated apply, and rollback after the GLPI connection check failed. Rollback kept the
+  app images and restored the verified settings. Verify the same flow for a multi-action
+  plan drafted by the agent, including an authenticated external connector.
 - **Hermes on a subscription runs without tools** (ORGFOLD-122) (docs/app-builders.md). llm-cli
   answers text only (`services/llm-cli/src/server.ts` ignores `tools`, rejects `tool` messages and
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.
