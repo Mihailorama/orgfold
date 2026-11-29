@@ -473,4 +473,46 @@ esac`,
     'SOLIDTIME_MAILER=smtp\nSOLIDTIME_MAIL_URL=smtp://stale-copy@smtp.example.test\n';
   run('old.example.test', 'c', ['--version', 'v6', '--skip-backup']);
   assert.doesNotMatch(read('secrets.env'), /^SOLIDTIME_MAIL/m);
+
+  const companySmtps =
+    'COMPOSE_PROFILES=llm-cli,docmost\nSMTP_URL=smtps://company:p%24ss%23word@smtp.example.test\nMAIL_FROM=Orbit <mail@example.test>\n';
+  staffConfig = companySmtps;
+  run('old.example.test', 'd', ['--version', 'v7', '--skip-backup']);
+  assert.match(read('secrets.env'), /^DOCMOST_COMPANY_SMTP_HOST="smtp\.example\.test"$/m);
+  assert.match(read('secrets.env'), /^DOCMOST_COMPANY_SMTP_PASSWORD="p\$\$ss#word"$/m);
+  assert.match(read('secrets.env'), /^DOCMOST_COMPANY_MAIL_FROM_NAME="Orbit"$/m);
+  const wiki = JSON.parse(
+    execFileSync(
+      'docker',
+      [
+        'compose',
+        '--env-file',
+        join(target, '.env'),
+        '-f',
+        join(target, 'compose.yaml'),
+        '--profile',
+        'db',
+        '--profile',
+        'docmost',
+        'config',
+        '--format',
+        'json',
+      ],
+      { encoding: 'utf8', env: { ...process.env, TEMPORAL_DB_PASSWORD: 'fixture-only' } },
+    ),
+  ).services.docmost.environment;
+  assert.equal(wiki.SMTP_SECURE, 'true');
+  assert.equal(wiki.SMTP_PORT, '465');
+  // Compose's config output escapes dollars so the rendered file can be used as input again.
+  assert.equal(wiki.SMTP_PASSWORD, 'p$$ss#word');
+  assert.equal(wiki.MAIL_FROM_ADDRESS, 'mail@example.test');
+
+  staffConfig = `${read('secrets.env')}DOCMOST_SMTP_HOST=smtp.dedicated.example.test\n`;
+  run('old.example.test', 'e', ['--version', 'v8', '--skip-backup']);
+  assert.match(read('secrets.env'), /^DOCMOST_SMTP_HOST=smtp\.dedicated\.example\.test$/m);
+  assert.doesNotMatch(read('secrets.env'), /^DOCMOST_COMPANY_/m);
+
+  staffConfig = companySmtps.replace('smtps://', 'smtp://');
+  run('old.example.test', 'f', ['--version', 'v9', '--skip-backup']);
+  assert.doesNotMatch(read('secrets.env'), /^DOCMOST_COMPANY_/m);
 });

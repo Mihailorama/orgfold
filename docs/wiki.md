@@ -39,8 +39,13 @@ Docmost keeps its own login (email and password). SSO (SAML, OIDC, LDAP) and two
 paid Business edition ([pricing](https://docmost.com/pricing), checked 2026-11-23), so it is not
 wired to the app's sign-in (docs/sso.md). The first visit asks for the workspace name and the
 first admin account: open the site right after the install and create it before anyone else can.
-Then invite people from Settings, Members. With `DOCMOST_SMTP_*` set Docmost mails the invitation;
-without them, copy the invite link and send it yourself.
+Invite people from **Settings → Members**. The installed Docmost can send invitations using the
+company's `smtps://` mail profile and sender. Set `DOCMOST_SMTP_*` and `DOCMOST_MAIL_FROM` in the
+encrypted deployment environment if the wiki needs its own mail configuration.
+`DOCMOST_SMTP_SECURE=true` uses implicit TLS for that connection. Orgfold does not copy its
+STARTTLS settings to Docmost because Docmost cannot require STARTTLS. If the wiki has no mail
+configured, copy the invitation link and send it yourself.
+[ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
 
 ## Usage data
 

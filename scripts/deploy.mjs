@@ -15,8 +15,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { docmostMail, docmostMailKeys, solidtimeMail, solidtimeMailKeys } from './company-mail.mjs';
 import { latestRelease, registryDigest } from './registry.mjs';
-import { solidtimeMail, solidtimeMailKeys } from './solidtime-mail.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 import { staffCredentialOwners, staffDeployment } from './staff-deploy.mjs';
 
@@ -579,9 +579,9 @@ ${log('rollback')}`);
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
 let companyMail;
 try {
-  companyMail = solidtimeMail(env);
+  companyMail = { ...solidtimeMail(env), ...docmostMail(env) };
 } catch (err) {
-  die(`Solidtime company mail profile has invalid ${err.message}`);
+  die(`company mail profile has invalid ${err.message}`);
 }
 let staff;
 let staffKeys;
@@ -616,7 +616,11 @@ const runtime = Object.assign(
   env.STAFF_AGENT_SEATS ? { STAFF_RUNTIME_OWNERS_VERSION: '1' } : {},
   Object.fromEntries(staffKeys.map(([hash, owner]) => [`STAFF_RUNTIME_KEY_${hash}`, owner])),
 );
-const replacedMailKeys = new Set([...solidtimeMailKeys, ...Object.keys(companyMail)]);
+const replacedMailKeys = new Set([
+  ...solidtimeMailKeys,
+  ...docmostMailKeys,
+  ...Object.keys(companyMail),
+]);
 const withoutOldMail = revisionSecrets
   .split('\n')
   .filter((line) => !replacedMailKeys.has(line.split('=', 1)[0]))

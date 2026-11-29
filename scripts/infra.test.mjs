@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { checkComponents } from './check-components.mjs';
+import { docmostMail, solidtimeMail } from './company-mail.mjs';
 import {
   catalog,
   checkPlan,
@@ -22,7 +23,6 @@ import {
   takeEntered,
   validateAnswers,
 } from './infra.mjs';
-import { solidtimeMail } from './solidtime-mail.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 
 const answers = () => ({
@@ -153,6 +153,28 @@ test('ORGFOLD-98: installed Solidtime reuses the company mail profile without we
   a.components.smtp = answers().components.smtp;
   a.components.solidtime = { mode: 'connect', SOLIDTIME_URL: 'https://time.example.test' };
   assert.deepEqual(solidtimeMail(render(a, out.env, { secrets }).env), {});
+});
+
+test('ORGFOLD-98: Docmost only inherits company mail with implicit TLS', () => {
+  const input = {
+    COMPOSE_PROFILES: 'docmost',
+    SMTP_URL: 'smtps://wiki%40example.test:p%24ss@smtp.example.test',
+    MAIL_FROM: 'Orbit <company@example.test>',
+  };
+  const mail = docmostMail(input);
+  assert.equal(mail.DOCMOST_COMPANY_SMTP_USERNAME, 'wiki@example.test');
+  assert.equal(mail.DOCMOST_COMPANY_SMTP_PASSWORD, 'p$ss');
+  assert.equal(mail.DOCMOST_COMPANY_SMTP_PORT, '465');
+  assert.equal(mail.DOCMOST_COMPANY_SMTP_SECURE, 'true');
+  assert.equal(mail.DOCMOST_COMPANY_MAIL_FROM_ADDRESS, 'company@example.test');
+  assert.deepEqual(docmostMail({ ...input, COMPOSE_PROFILES: 'llm-cli' }), {});
+  assert.deepEqual(docmostMail({ ...input, DOCMOST_SMTP_HOST: 'manual.example.test' }), {});
+  assert.deepEqual(docmostMail({ ...input, SMTP_URL: 'smtp://smtp.example.test:587' }), {});
+  assert.deepEqual(docmostMail({ ...input, SMTP_URL: 'smtps://smtp.example.test?tls=none' }), {});
+  assert.throws(
+    () => docmostMail({ ...input, SMTP_URL: 'smtps://user:p%0Ass@smtp.example.test' }),
+    { message: 'SMTP_URL' },
+  );
 });
 
 test('ORGFOLD-99: Solidtime credentials stay with the instance that issued them', () => {

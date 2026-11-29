@@ -28,8 +28,14 @@ import { companyLogoUrl } from '../config/company-logo.ts';
 // The answers file holds choices, hosts and URLs, never a secret. Secrets go only into
 // deploy/env/<env>.enc.env (DEPLOY_ENV_FILE), piped into sops on stdin. Nothing prints a value:
 // plans show key names. SSH: your ssh config and agent (DEPLOY_SSH_CONFIG: another config file).
+import {
+  docmostMail,
+  docmostMailKeys,
+  mailSetting,
+  solidtimeMail,
+  solidtimeMailKeys,
+} from './company-mail.mjs';
 import { latestRelease } from './registry.mjs';
-import { mailSetting, solidtimeMail, solidtimeMailKeys } from './solidtime-mail.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -346,11 +352,12 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     if (a.product.logoUrl) env.APP_LOGO_URL = a.product.logoUrl;
     else delete env.APP_LOGO_URL;
   }
-  for (const key of solidtimeMailKeys) owned.add(key);
+  for (const key of [...solidtimeMailKeys, ...docmostMailKeys]) owned.add(key);
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
   try {
     solidtimeMail(env);
+    docmostMail(env);
   } catch (error) {
     invalid.push(error.message);
   }
