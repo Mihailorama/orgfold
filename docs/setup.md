@@ -45,8 +45,8 @@ pnpm run infra                # environment "production"; `pnpm run infra -- sta
 
 Rather talk it through? In Claude Code, `/setup-infra [environment]` asks the same questions in
 the chat, recommends choices for your case, writes `deploy/setup/<env>.answers.json` and explains
-the `plan`. It never asks for a secret: you run `pnpm run infra -- <env>` yourself at the end and
-type them there.
+the `plan`. It never asks for a secret. Use `pnpm run infra -- <env> --answers deploy/setup/<env>.answers.json`
+to apply the prepared first-install answers and enter secrets in the terminal.
 
 Setup asks only for the base. Add other components later from Stack or with
 `pnpm run infra -- add <component>`. [ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)

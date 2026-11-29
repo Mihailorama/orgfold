@@ -29,18 +29,18 @@ command the human runs next. Stop there.
    with `/save-secret` and pass it as `INFRA_<KEY>` from the vault. Non-secret fields go into the
    answers file.
 4. Write the answers file (shape: `deploy/setup/e2e/ci.answers.json`), then run
-   `pnpm run infra -- plan <env> --answers deploy/setup/<env>.answers.json` (`plan` first: with
-   the environment first it becomes the interactive setup). It validates the answers and changes
-   nothing on the server; on the first run it creates the local age key and writes its public half
-   into `.sops.yaml` (expected, commit it). `missing secrets: INFRA_<KEY>` is normal here: those
-   are typed in step 6. Fix any other error and run it again until it is clean.
+   `pnpm run infra -- plan <env> --answers deploy/setup/<env>.answers.json`. It validates the
+   answers without changing the server. Use the existing age recipient from `.sops.yaml` or set
+   `SOPS_AGE_RECIPIENTS` to the operator's public age recipient for the preview if the repo has
+   no recipient yet. `missing secrets: INFRA_<KEY>` is normal here: those are typed in step 6.
 5. Explain the plan in plain words: what gets installed where, the subdomains, the RAM against
    the server's, and anything that needs the human first (DNS records, an SSH key, sops and age).
    For staff workspaces, explain shared-host RAM and CPU headroom and the recommendation for a
    separate CPU session host. Discuss GPU sizing only if the customer hosts model inference.
 6. Hand over the next step, for the human to run in their own terminal (it asks the secrets
    hidden, bootstraps the server and deploys; approve nothing on their behalf):
-   `pnpm run infra -- <env>`. Afterwards offer `pnpm run infra -- verify` and, for staff single
-   sign-on into the tools, docs/sso.md.
+   `pnpm run infra -- <env> --answers deploy/setup/<env>.answers.json`. Passing the prepared file
+   explicitly keeps the first run from mistaking it for a previous installation. Afterwards offer
+   `pnpm run infra -- verify` and, for staff single sign-on into the tools, docs/sso.md.
 
 Never run the apply step yourself, never `--yes`, never read `deploy/env/*.enc.env` decrypted.

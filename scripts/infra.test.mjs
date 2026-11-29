@@ -729,6 +729,7 @@ exit 1
         ...process.env,
         PATH: `${dir}:${process.env.PATH}`,
         DEPLOY_ENV_FILE: envFile,
+        DEPLOY_SSH_CONFIG: '',
         SOPS_AGE_RECIPIENTS: 'fixture',
       },
     },
