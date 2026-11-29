@@ -166,10 +166,11 @@ See `.env.example`; put local overrides in `.env` (gitignored). In production se
 Off until you pick a model. The default mode is a vendor CLI subscription: put a Claude Code
 login token in `.secrets/llm-cli/claude-1.token` (`claude setup-token`), start the `llm-cli`
 container and set `AI_PROJECT_SUMMARY_PROVIDER=claude_cli`,
-`AI_PROJECT_SUMMARY_MODEL=claude-haiku-5-5`. Any other provider works the same way: API keys
-(Anthropic, OpenAI, Gemini, xAI, Moonshot), OpenRouter, a custom OpenAI-compatible endpoint, or
-self-hosted vLLM/Ollama (`--profile local-llm`); organizations can bring their own key. Pick a
-provider/model registered for your `AI_CONTOUR` in `config/ai-models.json`, then restart the
+`AI_PROJECT_SUMMARY_MODEL=claude-haiku-5-5`. You can also connect a provider API key, OpenRouter,
+or a custom OpenAI-compatible endpoint. For self-hosted vLLM or Ollama, point Orgfold at a
+separate GPU server. The `local-llm` Compose profile is for development. Organizations can
+bring their own key. Pick a provider/model registered for your `AI_CONTOUR` in
+`config/ai-models.json`, then restart the
 worker ([docs/llm-providers.md](docs/llm-providers.md)). New projects with a description get an
 AI-generated summary that members can confirm or correct; admins see every call under
 "AI calls". Design: [ADR 0008](docs/adr/0008-ai-layer.md).
