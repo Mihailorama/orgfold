@@ -12,6 +12,7 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   let target = join(root, 'target');
   mkdirSync(target);
   let staffConfig = '';
+  let ambientDocmostCompanyMail;
   const input = join(root, 'input.env');
   const executable = (name, body) =>
     writeFileSync(join(root, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o700 });
@@ -39,6 +40,7 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
       if grep -q '^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.' secrets.env; then echo 401; else echo 404; fi;;
   esac;;
   'compose up')
+    test -z "\${DOCMOST_COMPANY_MAIL+x}"
     test "$DEPLOY_TEST_MIGRATE" != fail-start
     cp release.env running.env
     if [ ! -f running-login ] && [ -f llm-cli-secrets/claude-1.token ]; then
@@ -98,6 +100,9 @@ esac`,
         IMAGE_API: image,
         IMAGE_WORKER: image,
         IMAGE_WEB: image,
+        ...(ambientDocmostCompanyMail === undefined
+          ? {}
+          : { DOCMOST_COMPANY_MAIL: ambientDocmostCompanyMail }),
       },
     });
   };
@@ -477,6 +482,7 @@ esac`,
   const companySmtps =
     'COMPOSE_PROFILES=llm-cli,docmost\nSMTP_URL=smtps://company:p%24ss%23word@smtp.example.test\nMAIL_FROM=Orbit <mail@example.test>\n';
   staffConfig = companySmtps;
+  ambientDocmostCompanyMail = '';
   run('old.example.test', 'd', ['--version', 'v7', '--skip-backup']);
   assert.match(read('secrets.env'), /^DOCMOST_COMPANY_MAIL=/m);
   assert.doesNotMatch(read('secrets.env'), /^DOCMOST_COMPANY_SMTP_/m);
@@ -531,6 +537,7 @@ esac`,
   assert.equal(partialOverride.SMTP_PASSWORD, '');
 
   staffConfig = `${read('secrets.env')}DOCMOST_SMTP_HOST=smtp.dedicated.example.test\n`;
+  ambientDocmostCompanyMail = '{"SMTP_HOST":"ambient.example.test"}';
   run('old.example.test', 'e', ['--version', 'v8', '--skip-backup']);
   assert.match(read('secrets.env'), /^DOCMOST_SMTP_HOST=smtp\.dedicated\.example\.test$/m);
   assert.doesNotMatch(read('secrets.env'), /^DOCMOST_COMPANY_/m);
@@ -538,6 +545,7 @@ esac`,
   assert.equal(manual.SMTP_HOST, 'smtp.dedicated.example.test');
   assert.equal(manual.SMTP_USERNAME, '');
   assert.equal(manual.SMTP_PASSWORD, '');
+  ambientDocmostCompanyMail = undefined;
 
   staffConfig = companySmtps.replace('smtps://', 'smtp://');
   run('old.example.test', 'f', ['--version', 'v9', '--skip-backup']);

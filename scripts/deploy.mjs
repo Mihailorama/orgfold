@@ -152,6 +152,8 @@ const FILES = {
   ),
 };
 const head = `set -eu
+# The staged release owns this generated SMTP profile, even if the shell exports a value.
+unset DOCMOST_COMPANY_MAIL
 mkdir -p ${q(dir)} && cd ${q(dir)}
 `;
 const locked = `trap 'exit 2' EXIT
