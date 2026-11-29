@@ -86,8 +86,37 @@ test('sign up, create an organization and a project', async ({ page }) => {
       ? route.fulfill({ status: 502, json: { error: 'Temporary inventory failure' } })
       : route.fulfill({ json: [] }),
   );
-  await page.getByRole('link', { name: 'Members', exact: true }).click();
+  const seat = { userId: randomUUID(), membershipId: randomUUID() };
+  await page.route('**/api/auth/organization/get-full-organization**', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const member = {
+      id: seat.membershipId,
+      userId: seat.userId,
+      organizationId: data.id,
+      role: 'member',
+      createdAt: data.createdAt,
+      user: { id: seat.userId, email: 'staff-seat@example.com', name: 'Staff seat' },
+    };
+    await route.fulfill({ response, json: { ...data, members: [...data.members, member] } });
+  });
+  // Reload the layout so the organization query reads the fixture with the second row.
+  await page.goto('/settings/members');
   await expect(page.getByText('Could not load staff workspace access')).toBeVisible();
+  const memberResponse = await page.request.get('/api/auth/organization/get-active-member');
+  expect(memberResponse.ok()).toBe(true);
+  const member = await memberResponse.json();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy staff seat IDs for Staff seat' }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(
+      JSON.stringify({
+        orgId: member.organizationId,
+        ...seat,
+      }),
+    );
+  await page.unroute('**/api/auth/organization/get-full-organization**');
   inventoryUnavailable = false;
   const inventoryResponse = page.waitForResponse(
     (response) => response.url().endsWith('/api/staff-agents/access') && response.ok(),
@@ -95,6 +124,24 @@ test('sign up, create an organization and a project', async ({ page }) => {
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await inventoryResponse;
   await expect(page.getByRole('heading', { name: 'Staff workspace access' })).toHaveCount(0);
+
+  await page.route('**/api/auth/get-session**', async (route) => {
+    const response = await route.fetch();
+    const session = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...session,
+        session: { ...session.session, activeOrganizationId: randomUUID() },
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.getByRole('cell', { name: 'owner', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Invite', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Copy staff seat IDs for / })).toHaveCount(0);
+  await page.unroute('**/api/auth/get-session**');
+  await page.reload();
 
   // The owner is an org admin and sees the AI call log (empty: no AI configured in tests).
   await page.getByRole('link', { name: 'AI calls' }).click();

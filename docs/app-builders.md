@@ -105,8 +105,12 @@ in the dashboard; the catalog budgets 1 GiB, the container limit is 2 GiB.
 
 After installing the base stack, give the seat hosts DNS records on the same server, for example
 `first.agents.example.com` and `second.agents.example.com`. Edit the installation's encrypted
-environment with SOPS. Use the staff organization ID and the current user and membership IDs
-from that organization:
+environment with SOPS. In **Members**, an owner can use **Staff seat IDs** on a member's row
+to copy `orgId`, `userId`, and the current `membershipId`. Use the copied `userId` as the
+entry key under `seats` and its `membershipId` as shown below. Keep the other seat and grant
+entries when editing the environment.
+
+[ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/)
 
 ```dotenv
 STAFF_AGENT_DOMAIN=agents.example.com
