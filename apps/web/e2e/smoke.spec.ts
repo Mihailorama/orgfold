@@ -216,7 +216,7 @@ test('AI transparency page is public', async ({ page }) => {
   await expect(page.getByText('claude-haiku-5-5', { exact: false })).toHaveCount(3);
 });
 
-test('org admin creates an API key and a webhook endpoint', async ({ page }) => {
+test('org admin creates a scoped API key', async ({ page }) => {
   await signUp(page, `${randomUUID()}@example.com`);
   await page.getByLabel('Organization name').fill('Compilers');
   await page.getByRole('button', { name: 'Create organization' }).click();
@@ -231,7 +231,14 @@ test('org admin creates an API key and a webhook endpoint', async ({ page }) => 
   await expect(page.getByRole('textbox', { name: 'Your new API key' })).toHaveValue(/^sk_/);
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('cell', { name: 'CI', exact: true })).toBeVisible();
+});
 
+test('webhook setup survives session refresh and handles a new 2FA requirement', async ({
+  page,
+}) => {
+  await signUp(page, `${randomUUID()}@example.com`);
+  await page.getByLabel('Organization name').fill('Webhook team');
+  await page.getByRole('button', { name: 'Create organization' }).click();
   await page.getByRole('link', { name: 'Webhooks' }).click();
   await page.getByRole('button', { name: 'Add endpoint' }).click();
   const url = page.getByLabel('URL');
@@ -293,9 +300,24 @@ test('org admin creates an API key and a webhook endpoint', async ({ page }) => 
   await expect(page.getByText('https://hooks.example.com/in')).toHaveCount(0);
   await page.getByRole('button', { name: 'Check access again' }).click();
   await expect(page.getByText('https://hooks.example.com/in')).toBeVisible();
+});
 
+test('switching organizations clears webhook data until the new access check resolves', async ({
+  page,
+}) => {
+  await signUp(page, `${randomUUID()}@example.com`);
+  await page.getByLabel('Organization name').fill('Compilers');
+  await page.getByRole('button', { name: 'Create organization' }).click();
+  await page.getByRole('link', { name: 'Webhooks' }).click();
+  await expect(page.getByRole('heading', { name: 'No endpoints yet' })).toBeVisible();
+  const origin = new URL(page.url()).origin;
+  const endpoint = await page.request.post('/api/webhooks/endpoints', {
+    headers: { origin },
+    data: { url: 'https://hooks.example.com/in', eventTypes: ['project.created'] },
+  });
+  expect(endpoint.status()).toBe(201);
   const created = await page.request.post('/api/auth/organization/create', {
-    headers: { origin: new URL(page.url()).origin },
+    headers: { origin },
     data: {
       name: 'Second workspace',
       slug: randomUUID(),
