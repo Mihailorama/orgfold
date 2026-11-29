@@ -128,6 +128,10 @@ base install saved on the server and trust it in staff browsers. Use a separate 
 credential for each seat. For a private Ollama endpoint that accepts any key, give each seat a
 different random value and keep the endpoint on your private network.
 
+Docker allocates a separate network for each seat. If setup reports `all predefined address pools
+have been fully subnetted`, provide enough free, non-overlapping Docker subnets before retrying.
+Keep the per-seat networks so that workspaces stay isolated.
+
 With the bundled Hermes version, the model must expose a context window of at least 64,000
 tokens. A healthy dashboard only verifies startup. Send a short message through a staff workspace
 and read a shared project before inviting the team.
