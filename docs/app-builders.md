@@ -245,8 +245,9 @@ The owner can review and publish the proposal. The second seat can read the publ
 it has read access to that project.
 
 For the capacity check, open all ten dashboards as ordinary staff members on a disposable
-installation. Use the same synthetic brief and table, run the read-and-calculate task from each
-dashboard, and record how many return the correct answer and the time from send to answer. Check
+installation. Use the same synthetic brief and table, and submit the read-and-calculate task in
+all ten dashboards before waiting for any replies. Record each send time, answer time or timeout,
+and whether the answer is correct. Check
 that one employee can read the published result while the first employee's private workspace
 stays inaccessible. Record the release revision, the Orgfold and inference host configurations,
 the model, and the observed failures. For paid inference, use a dedicated test project with a
