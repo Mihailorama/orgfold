@@ -621,9 +621,14 @@ describe('stack (docs/admin.md "Stack")', () => {
         status: 'applying',
         connect: {},
       });
-      await expect(cli('claim', plan.id, randomUUID(), approved.revision)).rejects.toThrow();
-      await expect(cli('claim', otherId, randomUUID(), other.revision)).rejects.toThrow();
-      await expect(cli('applied', plan.id, randomUUID())).rejects.toThrow();
+      const conflicts = await Promise.allSettled([
+        cli('claim', plan.id, randomUUID(), approved.revision),
+        cli('claim', otherId, randomUUID(), other.revision),
+        cli('applied', plan.id, randomUUID()),
+      ]);
+      for (const conflict of conflicts) {
+        expect(conflict).toMatchObject({ status: 'rejected', reason: expect.any(Error) });
+      }
       expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).statusCode).toBe(409);
       expect(await cli('release', plan.id, run)).toMatchObject({ status: 'approved' });
       expect(await cli('get', plan.id)).toMatchObject({ revision: approved.revision });
