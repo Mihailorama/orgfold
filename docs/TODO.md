@@ -43,8 +43,11 @@
   signed in to their own Hermes dashboard through Caddy and Orgfold OIDC on an isolated Compose
   stack. Each dashboard exposed only its own scheduled-job marker. All 90 ordered cross-seat
   requests returned HTTP 403. The revoked member's next dashboard request returned HTTP 403 and
-  the second member retained access. That run exercised dashboard HTTP endpoints. Dashboard
-  chat with a real model still needs a ten-seat end-to-end measurement before advertising capacity.
+  the second member retained access. That run exercised dashboard HTTP endpoints.
+  On the same revision, ten native Hermes sessions shared the one-slot CPU provider. Four found
+  the project, two read its brief and one read its CSV. No session returned a result within
+  16 minutes. Dashboard chat with a real model still needs a ten-seat
+  end-to-end measurement before advertising capacity.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after
