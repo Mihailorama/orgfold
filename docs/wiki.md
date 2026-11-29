@@ -46,7 +46,9 @@ pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json
 ```
 
 Use the environment name from the installation. The command sends the JSON over SSH to Docmost's
-loopback interface. The wiki's public address refuses first-owner setup.
+loopback interface after verifying that the running wiki has the setup guard. If it asks for an
+upgrade, deploy the current Orgfold release before continuing. The wiki's public address refuses
+first-owner setup. You can also pipe JSON directly from a protected password-manager entry.
 Invite people from **Settings → Members**. The installed Docmost can send invitations using the
 company's `smtps://` mail profile and sender. Set `DOCMOST_SMTP_*` and `DOCMOST_MAIL_FROM` in the
 encrypted deployment environment if the wiki needs its own mail configuration.

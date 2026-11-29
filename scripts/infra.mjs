@@ -964,6 +964,7 @@ async function main() {
     argv.filter((x, i) => !x.startsWith('--') && !VALUED.includes(argv[i - 1])),
   );
   const dry = cmd === 'plan' || argv.includes('--dry-run');
+  if (cmd === 'init-wiki' && dry) die('init-wiki cannot be run with --dry-run');
   const interactive = !argv.includes('--yes') && !['verify', 'init-wiki'].includes(cmd) && !dry;
   const envName = words[0] ?? 'production';
   const file = argv.includes('--answers')
@@ -1014,20 +1015,26 @@ async function main() {
     const bootstrap = `
       import { readFileSync } from 'node:fs';
       const address = new URL(process.env.APP_URL);
+      const probe = process.argv[1] === 'probe';
       const response = await fetch('http://127.0.0.1:3000/api/auth/setup', {
         method: 'POST',
         headers: { host: address.host, origin: address.origin, 'content-type': 'application/json' },
-        body: readFileSync(0, 'utf8'),
+        body: probe ? '{}' : readFileSync(0, 'utf8'),
         signal: AbortSignal.timeout(15_000),
       });
       await response.body?.cancel();
-      process.exitCode = response.ok ? 0 : response.status === 403 ? 3 : 1;
+      if (response.headers.get('X-Orgfold-Docmost-Setup') !== 'loopback-v1') process.exitCode = 4;
+      else if (response.status === 403) process.exitCode = 3;
+      else process.exitCode = (probe ? response.status === 400 : response.ok) ? 0 : 1;
     `;
+    const node = `docker compose exec -T docmost node --input-type=module -e ${q(bootstrap)}`;
+    const locked = `${node} probe </dev/null && exec ${node} create`;
     const result = ssh(
       current.DEPLOY_HOST,
-      `cd ${q(current.DEPLOY_PATH)} && flock -n .deploy.lock docker compose exec -T docmost node --input-type=module -e ${q(bootstrap)}`,
+      `cd ${q(current.DEPLOY_PATH)} && flock -n .deploy.lock sh -c ${q(locked)}`,
       { input: readFileSync(0, 'utf8'), capture: true },
     );
+    if (result.status === 4) die('upgrade Docmost through Orgfold before creating its first owner');
     if (result.status === 3)
       die('Docmost refused first-owner setup (the workspace may already exist)');
     if (result.status !== 0) die('Docmost setup failed; check the owner JSON and wiki health');

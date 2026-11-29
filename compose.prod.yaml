@@ -1479,8 +1479,10 @@ configs:
         const { SetupGuard } = require('/app/apps/server/dist/core/auth/guards/setup.guard.js');
         const setup = SetupGuard.prototype.canActivate;
         SetupGuard.prototype.canActivate = async function (context) {
-          const peer = context.switchToHttp().getRequest().raw.socket.remoteAddress;
+          const http = context.switchToHttp();
+          const peer = http.getRequest().raw.socket.remoteAddress;
           if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer)) return false;
+          http.getResponse().header('X-Orgfold-Docmost-Setup', 'loopback-v1');
           return setup.call(this, context);
         };
         // Apply one complete profile so Compose overrides cannot mix hosts and credentials.

@@ -732,6 +732,37 @@ test('an absent flag has no value: verify without --org bills no organization', 
   assert.equal(option(['verify', '--org', 'org_1'], '--org'), 'org_1');
 });
 
+test('ORGFOLD-98: an init-wiki dry run never reads owner credentials or invokes SSH', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-wiki-dry-run-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'fixture.env');
+  const sshLog = join(dir, 'ssh-called');
+  writeFileSync(answersFile, '{"env":"fixture","components":{"wiki":{"mode":"install"}}}');
+  writeFileSync(envFile, 'DEPLOY_HOST=wiki-fixture\nDEPLOY_PATH=/fixture\n');
+  writeFileSync(join(dir, 'sops'), '#!/bin/sh\ncat "$DEPLOY_ENV_FILE"\n', { mode: 0o700 });
+  writeFileSync(join(dir, 'ssh'), '#!/bin/sh\n: > "$WIKI_TEST_SSH_LOG"\n', { mode: 0o700 });
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/infra.mjs', 'init-wiki', '--answers', answersFile, '--dry-run'],
+    {
+      encoding: 'utf8',
+      input: '{"password":"fixture-not-for-output"}',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: envFile,
+        WIKI_TEST_SSH_LOG: sshLog,
+        SOPS_AGE_RECIPIENTS: 'fixture',
+      },
+    },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /init-wiki cannot be run with --dry-run/);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-not-for-output/);
+  assert.throws(() => readFileSync(sshLog), { code: 'ENOENT' });
+});
+
 test('the subcommand counts wherever it stands: a misplaced plan stays a dry run', () => {
   const none = { only: undefined, planId: undefined };
   assert.deepEqual(command(['staging', 'plan']), { cmd: 'plan', ...none, words: ['staging'] });
