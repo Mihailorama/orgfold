@@ -242,7 +242,10 @@ export function staffDeployment(env, compose) {
           HERMES_DASHBOARD_PUBLIC_URL: url,
           HERMES_DASHBOARD_SESSION_TOKEN: ref(dashboard),
           HERMES_LLM_API_KEY: ref(keyName),
-          ...(projectToken && { ORGFOLD_PROJECT_READ_KEY: ref(projectKey) }),
+          ...(projectToken && {
+            ORGFOLD_PROJECT_READ_KEY: ref(projectKey),
+            HERMES_TUI_TOOLSETS: 'orgfold',
+          }),
         },
         configs: [{ source: network, target: '/etc/hermes/config.yaml' }],
         volumes: [
@@ -260,6 +263,8 @@ export function staffDeployment(env, compose) {
     configs.push(
       `  ${network}: ${yaml({
         content: yaml({
+          platform_toolsets: { cli: projectToken ? ['orgfold'] : [] },
+          agent: { coding_context: 'off', disabled_toolsets: ['project'] },
           model: {
             provider: 'custom',
             base_url: endpoint.href,

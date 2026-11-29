@@ -127,6 +127,9 @@ different random value and keep the endpoint on your private network.
 With the bundled Hermes version, the model must expose a context window of at least 64,000
 tokens. A healthy dashboard only verifies startup. Send a short message through a staff workspace
 and read a shared project before inviting the team.
+Managed staff dashboard chats start with the Orgfold toolset when a project key is configured.
+A seat without a project key starts with chat only. The project and table grants still determine
+which data the Orgfold tools can access.
 
 To connect a workspace to Orgfold project reads at deploy time, add its grant as described below,
 enable `mcp-server` in `FLAGS_ON` and set `STAFF_AGENT_PROJECT_KEY_FIRST` to the corresponding

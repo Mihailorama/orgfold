@@ -23,6 +23,11 @@ const env = {
   SSO_STAFF_AGENT_GATE_SECRET: 'c'.repeat(64),
   BETTER_AUTH_SECRET: 'b'.repeat(64),
 };
+const agentConfig = (rendered, seat) => {
+  const prefix = `  staff-${seat}: `;
+  const entry = rendered.split('\n').find((line) => line.startsWith(`${prefix}{"content":`));
+  return JSON.parse(JSON.parse(entry.slice(prefix.length)).content);
+};
 
 test('managed staff proxy bounds the lifetime of a connection authorized at upgrade', () => {
   const caddy = readFileSync(new URL('../deploy/Caddyfile', import.meta.url), 'utf8');
@@ -47,6 +52,11 @@ test('managed seats get distinct state and credentials with ingress through the 
     generated,
     /COOKIE_DOMAINS|WHITELIST_DOMAINS|docker\.sock|fixture-provider-key/,
   );
+  assert.deepEqual(agentConfig(out.compose, 'first').platform_toolsets.cli, []);
+  assert.deepEqual(agentConfig(out.compose, 'first').agent, {
+    coding_context: 'off',
+    disabled_toolsets: ['project'],
+  });
   assert.match(out.site, /^first\.agents\.example\.test \{/m);
   assert.match(
     out.site,
@@ -148,6 +158,10 @@ test('a project key goes only to its assigned runtime and needs a matching grant
     STAFF_AGENT_PROJECT_KEY_FIRST: key,
   };
   const { compose: rendered, site, secrets } = staffDeployment(settings, compose);
+  const first = rendered.split('\n  staff-first-agent:\n')[1].split('\n  staff-second-gate:', 1)[0];
+  assert.match(first, /"HERMES_TUI_TOOLSETS":"orgfold"/);
+  assert.deepEqual(agentConfig(rendered, 'first').platform_toolsets.cli, ['orgfold']);
+  assert.deepEqual(agentConfig(rendered, 'second').platform_toolsets.cli, []);
   assert.match(rendered, /STAFF_AGENT_PROJECT_KEY_FIRST:\?set /);
   assert.match(rendered, /Bearer \$\$\{ORGFOLD_PROJECT_READ_KEY\}/);
   const second = rendered.split('\n  staff-second-agent:\n')[1].split('\n  #', 1)[0];
