@@ -393,6 +393,9 @@ esac`,
         encoding: 'utf8',
         env: {
           PATH: `${dir}:${process.env.PATH}`,
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'tar.umask',
+          GIT_CONFIG_VALUE_0: '0077',
           SOPS_AGE_RECIPIENTS: 'inert-fixture',
           DEPLOY_PATH: join(dir, 'installed'),
           DEPLOY_ENV_FILE: envFile,
@@ -439,7 +442,7 @@ esac`,
   assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
   assert.match(
     trace().find((line) => line.includes('apps/web/Dockerfile')),
-    /VITE_SITE_URL=https:\/\/site\.example\.test/,
+    /VITE_SITE_URL=https:\/\/site\.example\.test.*orgfold-source:v2-/,
   );
   const stage = readFileSync(join(dir, 'remote-scripts'), 'utf8');
   const encodedRelease = /printf %s '([^']+)' \| base64 -d > 'release.env.next'/.exec(stage)?.[1];

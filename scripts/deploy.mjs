@@ -497,7 +497,8 @@ function buildSource(commit) {
         const buildId = createHash('sha256')
           .update(JSON.stringify([dir, args]))
           .digest('hex');
-        const tag = q(`orgfold-source:${commit}-${buildId}-${name}`);
+        // Keep images made before source modes were preserved out of the cache.
+        const tag = q(`orgfold-source:v2-${commit}-${buildId}-${name}`);
         const inspect = `docker image inspect --format '{{.Id}}' ${tag}`;
         return `if ! id=$(${inspect} 2>/dev/null); then
   docker build ${args} -f ${q(dockerfile)} -t ${tag} . </dev/null >&2
