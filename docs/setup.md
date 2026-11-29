@@ -231,7 +231,8 @@ or connect to an existing Solidtime instance and GLPI portal.
   confirm the report again to retry without duplicating an existing note.
 - **GLPI:** choose **Internal IT service desk (GLPI)** or run `pnpm run infra -- add glpi`.
   Enter the existing portal's HTTPS URL. Verification checks whether the portal responds.
-  Staff open it from Stack and sign in with their GLPI accounts. [GLPI ticketing](https://www.glpi-project.org/en/ticketing-tool/)
+  Operators can open the portal from Stack. Staff use the portal URL directly and sign in
+  with their GLPI accounts. [GLPI ticketing](https://www.glpi-project.org/en/ticketing-tool/)
 
 ## Non-interactive (CI, managed setups)
 
