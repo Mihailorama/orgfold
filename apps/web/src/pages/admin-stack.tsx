@@ -2,10 +2,10 @@
 // with how it runs and whether it answers now. Changes run on the admin's machine
 // (`pnpm run infra -- add <id>`, or `apply <id>` for a plan made and approved here), which shows
 // the plan and changes nothing until approved.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Copy, ExternalLink, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { BrandMark } from '@/components/patterns/brand-mark';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
@@ -143,6 +143,7 @@ export function AdminStackPage() {
 }
 
 function StackBody({ stack }: { stack: Stack }) {
+  const [focusedPlan, setFocusedPlan] = useState<string>();
   const used = stack.components.filter(inUse);
   const free = stack.components.filter((c) => !inUse(c));
   const count = (st: Status) => used.filter((c) => c.status === st).length;
@@ -236,7 +237,13 @@ function StackBody({ stack }: { stack: Stack }) {
           <StaffWorkspaceList workspaces={stack.staffWorkspaces} />
         </Section>
       ) : null}
-      {stack.reported && <PlanSection components={stack.components} />}
+      {stack.reported && (
+        <PlanSection
+          components={stack.components}
+          focusedPlan={focusedPlan}
+          onPlanCreated={setFocusedPlan}
+        />
+      )}
 
       {stack.reported &&
         GROUPS.map(([g, label]) => {
@@ -246,7 +253,12 @@ function StackBody({ stack }: { stack: Stack }) {
               <h2 id={`stack-${g}`} className="text-lg font-semibold">
                 {label}
               </h2>
-              <Rows rows={rows} titleOf={titleOf} reported={stack.reported} />
+              <Rows
+                rows={rows}
+                titleOf={titleOf}
+                reported={stack.reported}
+                onPlanCreated={setFocusedPlan}
+              />
             </section>
           ) : null;
         })}
@@ -261,7 +273,12 @@ function StackBody({ stack }: { stack: Stack }) {
               Install a tool on this server, or connect the one the company already uses.
             </p>
           </div>
-          <Rows rows={free} titleOf={titleOf} reported={stack.reported} />
+          <Rows
+            rows={free}
+            titleOf={titleOf}
+            reported={stack.reported}
+            onPlanCreated={setFocusedPlan}
+          />
         </section>
       )}
     </>
@@ -586,7 +603,11 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-type RowProps = { titleOf: (id: string) => string; reported: boolean };
+type RowProps = {
+  titleOf: (id: string) => string;
+  reported: boolean;
+  onPlanCreated: (id: string) => void;
+};
 
 function Rows({ rows, ...props }: RowProps & { rows: Component[] }) {
   return (
@@ -673,20 +694,39 @@ function StatusDot({ status }: { status: Status }) {
   );
 }
 
-function ChangeDialog({ c, titleOf, reported }: RowProps & { c: Component }) {
+async function rememberPlan(queryClient: QueryClient, plan: Plan) {
+  await queryClient.cancelQueries({ queryKey: ['admin', 'stack', 'plans'] });
+  queryClient.setQueryData<Plan[]>(['admin', 'stack', 'plans'], (previous = []) =>
+    previous.some(({ id }) => id === plan.id) ? previous : [plan, ...previous],
+  );
+}
+
+function ChangeDialog({ c, titleOf, reported, onPlanCreated }: RowProps & { c: Component }) {
   const used = inUse(c);
   const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
   const command = `pnpm run infra -- add ${c.id}`;
+  const dialogSession = useRef<symbol>(undefined);
+  const createdPlan = useRef<Plan>(undefined);
+  const changeOpen = (next: boolean) => {
+    dialogSession.current = next ? Symbol() : undefined;
+    if (next) createdPlan.current = undefined;
+    setOpen(next);
+  };
   // One click makes a plan without the agent (like a marketplace's Install); it waits under "Plan
   // a change" for its connect card and approval, as the agent's plans do.
   const add = useMutation({
-    mutationFn: (mode: Mode) =>
+    mutationFn: ({ mode }: { mode: Mode; session: symbol | undefined }) =>
       api<Plan>('/api/admin/stack/plans', { method: 'POST', json: { component: c.id, mode } }),
-    onSuccess: async () => {
-      setOpen(false);
+    onSuccess: async (plan, { session }) => {
+      await rememberPlan(queryClient, plan);
+      if (session && session === dialogSession.current) {
+        createdPlan.current = plan;
+        changeOpen(false);
+      } else {
+        toast('Plan created');
+      }
       await queryClient.invalidateQueries({ queryKey: ['admin', 'stack', 'plans'] });
-      toast('Plan made: see Plan a change');
     },
     onError: (e) => toast.error(e.message),
   });
@@ -706,13 +746,22 @@ function ChangeDialog({ c, titleOf, reported }: RowProps & { c: Component }) {
   });
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
         <Button variant={used ? 'outline' : 'default'} size="sm">
           {used ? 'Change' : 'Add'}
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          const plan = createdPlan.current;
+          if (!plan) return;
+          createdPlan.current = undefined;
+          event.preventDefault();
+          // ORGFOLD-98: give focus to the created plan once the dialog releases it.
+          onPlanCreated(plan.id);
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {used ? 'Change' : 'Add'} {c.title}
@@ -736,7 +785,7 @@ function ChangeDialog({ c, titleOf, reported }: RowProps & { c: Component }) {
                 size="sm"
                 variant={m === 'skip' ? 'outline' : 'default'}
                 disabled={add.isPending}
-                onClick={() => add.mutate(m)}
+                onClick={() => add.mutate({ mode: m, session: dialogSession.current })}
               >
                 {VERB[m]}
               </Button>
@@ -800,7 +849,15 @@ function ModelBlock() {
   return ai.data ? <ModelSection ai={ai.data} /> : null;
 }
 
-function PlanSection({ components }: { components: Component[] }) {
+function PlanSection({
+  components,
+  focusedPlan,
+  onPlanCreated,
+}: {
+  components: Component[];
+  focusedPlan?: string;
+  onPlanCreated: (id: string) => void;
+}) {
   const byId = new Map(components.map((c) => [c.id, c]));
   const queryClient = useQueryClient();
   const [request, setRequest] = useState('');
@@ -815,8 +872,10 @@ function PlanSection({ components }: { components: Component[] }) {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin', 'stack', 'plans'] });
   const make = useMutation({
     mutationFn: () => api<Plan>('/api/admin/stack/plans', { method: 'POST', json: { request } }),
-    onSuccess: async () => {
+    onSuccess: async (plan) => {
       setRequest('');
+      await rememberPlan(queryClient, plan);
+      onPlanCreated(plan.id);
       await refresh();
     },
     onError: (e) => toast.error(e.message),
@@ -852,7 +911,13 @@ function PlanSection({ components }: { components: Component[] }) {
         {plans.data?.length ? (
           <ul className="divide-y" aria-label="Plans">
             {plans.data.map((p) => (
-              <PlanItem key={p.id} plan={p} byId={byId} onDone={refresh} />
+              <PlanItem
+                key={p.id}
+                plan={p}
+                byId={byId}
+                shouldFocus={p.id === focusedPlan}
+                onDone={refresh}
+              />
             ))}
           </ul>
         ) : null}
@@ -864,13 +929,19 @@ function PlanSection({ components }: { components: Component[] }) {
 function PlanItem({
   plan,
   byId,
+  shouldFocus,
   onDone,
 }: {
   plan: Plan;
   byId: Map<string, Component>;
+  shouldFocus: boolean;
   onDone: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
+  const title = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (shouldFocus) title.current?.focus();
+  }, [shouldFocus]);
   const [stale, setStale] = useState(false);
   const approve = useMutation({
     mutationFn: () => api<Plan>(`/api/admin/stack/plans/${plan.id}/approve`, { method: 'POST' }),
@@ -882,7 +953,14 @@ function PlanItem({
   return (
     <li className="space-y-3 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 basis-56 font-medium">{plan.request}</span>
+        <span
+          id={`stack-plan-${plan.id}`}
+          ref={title}
+          tabIndex={-1}
+          className="min-w-0 flex-1 basis-56 scroll-mt-24 rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {plan.request}
+        </span>
         <Badge variant={plan.status === 'approved' ? 'default' : 'secondary'}>
           {plan.status === 'ready' && !plan.actions.length ? 'Answered' : PLAN_STATUS[plan.status]}
         </Badge>

@@ -150,6 +150,7 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   const response = await created;
   expect(response.status()).toBe(201);
   const { id } = await response.json();
+  await expect(page.locator(`#stack-plan-${id}`)).toBeFocused();
   const card = page.getByRole('form', { name: /^Connect / }).filter({
     has: page.locator(`#connect-${id}-POSTHOG_KEY`),
   });
@@ -157,6 +158,47 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   await card.getByRole('button', { name: 'Save' }).click();
   const actions = page.getByRole('list', { name: 'Actions' }).filter({ has: card });
   await expect(actions.getByText('Ready to connect')).toBeVisible();
+
+  // A response from a dismissed dialog must leave a newly opened dialog in place.
+  const planPath = '**/api/admin/stack/plans';
+  let reportSaved!: (id: string) => void;
+  const saved = new Promise<string>((resolve) => {
+    reportSaved = resolve;
+  });
+  let deliver!: () => void;
+  const delivery = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  let failRefresh = false;
+  await page.route(planPath, async (route) => {
+    if (route.request().method() !== 'POST') {
+      if (failRefresh) return route.fulfill({ status: 503 });
+      return route.continue();
+    }
+    const delayed = await route.fetch();
+    reportSaved((await delayed.json()).id);
+    await delivery;
+    await route.fulfill({ response: delayed });
+  });
+  const addButton = add.getByRole('button', { name: 'Add' }).first();
+  const dialog = page.getByRole('dialog');
+  try {
+    await addButton.click();
+    await dialog.getByRole('button', { name: 'Connect the existing one' }).click();
+    const delayedPlanId = await saved;
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await addButton.click();
+    failRefresh = true;
+    deliver();
+    await expect(page.getByText('Plan created', { exact: true })).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect(page.locator(`#stack-plan-${delayedPlanId}`)).toBeAttached();
+    await page.keyboard.press('Escape');
+  } finally {
+    deliver();
+    await page.unroute(planPath);
+  }
 
   const integrations = page.getByRole('region', { name: 'Organization integrations' });
   await expect(integrations.getByText('Workflow automation (n8n)')).toBeVisible();
