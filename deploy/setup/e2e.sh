@@ -75,6 +75,7 @@ grep -F 'Agent sessions: 10 staff workspaces, 15 simultaneous sessions at peak.'
 grep -F 'Separate session host: 23 GiB RAM, 15 vCPU to start.' "$work/plan.log"
 grep -E 'Shared host: .*\([0-9]+ vCPU detected\)' "$work/plan.log"
 [ ! -e "$DEPLOY_ENV_FILE" ]
+dc exec -T server sh -c '! id deploy >/dev/null 2>&1 && test ! -e /opt/saas-infra && ! command -v docker >/dev/null'
 
 step "pnpm run infra -- --answers $answers --yes"
 node scripts/infra.mjs --answers "$answers" --yes

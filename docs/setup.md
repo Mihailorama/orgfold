@@ -360,13 +360,14 @@ fails when a compose profile or an `example.env` key has no catalog entry.
 `deploy/setup/e2e.sh` (workflow `Infra e2e`, on `main`, nightly-style manual runs and PRs labelled
 `infra-e2e`; it builds the images and runs a whole server, too heavy for every PR) starts a fresh
 Ubuntu container with sshd, root with a password, cloud-init's sshd drop-in and no Docker
-(Docker-in-Docker, the Kamal integration-test pattern), a registry with images built from the
-checkout and Mailpit. It runs `infra --answers ci.answers.json --yes` with `CADDY_TLS=internal`
-(Postgres, S3, Umami and the vault installed, SMTP connected), runs it again (nothing changes,
-the env file is not rewritten), runs `infra verify`, and checks from outside that only key login
-is offered, the firewall is on and HTTPS answers. Set `INFRA_E2E_SOURCE_BUILD=1` to build on
-the server and `INFRA_E2E_DEFER_SMTP=1` to verify the first owner's single-use sign-in in place
-of the test email. Not covered: `ssh-copy-id` with a typed
+(Docker-in-Docker, the Kamal integration-test pattern). The plan first sizes ten workspaces and
+fifteen peak sessions using the initial SSH admin, then confirms the fixture is still uninstalled.
+CI runs one fixture with a local registry and Mailpit and one with product images built on the
+target and SMTP deferred. Both run setup twice, verify the env file survives the retry, run
+`infra verify`, and check key-only SSH, the firewall and HTTPS. The registry fixture verifies
+email delivery. The source-build fixture checks pinned image IDs and the first owner's single-use
+sign-in. Use `INFRA_E2E_SOURCE_BUILD=1` and `INFRA_E2E_DEFER_SMTP=1` to run the latter locally.
+Not covered: `ssh-copy-id` with a typed
 password, real ACME certificates and DNS, the interactive questions, the vault push, the LLM
 check against a real provider, macOS as the operator machine.
 
