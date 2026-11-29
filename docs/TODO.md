@@ -25,8 +25,11 @@
   Managed Hermes workspaces have per-seat identity, private state, and explicit project and table
   grants (`docs/app-builders.md`). The separate operator-only Hermes deployment shares state.
   The private Qwen3.5 0.8B CPU provider on dev1 completed zero of ten synthetic tool workflows
-  in the provider preflight. Qualify a model and hardware configuration, then repeat the shared
-  project and CSV task through all ten managed dashboards before advertising capacity.
+  in the provider preflight. On the same host, Qwen3.5 2B with a five-vCPU, 8 GiB container
+  limit and a reported 65,536-token context passed one control workflow in 128 seconds.
+  All ten concurrent workflows hit the 120-second timeout on their first or second request.
+  Qualify a model and hardware configuration, then repeat the shared project and CSV task
+  through all ten managed dashboards before advertising capacity.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after
