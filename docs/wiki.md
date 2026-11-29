@@ -37,8 +37,16 @@ Tracker: ORGFOLD-121.
 
 Docmost keeps its own login (email and password). SSO (SAML, OIDC, LDAP) and two-factor are in its
 paid Business edition ([pricing](https://docmost.com/pricing), checked 2026-11-23), so it is not
-wired to the app's sign-in (docs/sso.md). The first visit asks for the workspace name and the
-first admin account: open the site right after the install and create it before anyone else can.
+wired to the app's sign-in (docs/sso.md). Only the operator with access to the deployment can
+create the first owner. Pass a private JSON file with `workspaceName`, `name`, `email` and
+`password` (at least eight characters) on stdin, then sign in on the wiki:
+
+```sh
+pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json
+```
+
+Use the environment name from the installation. The command sends the JSON over SSH to Docmost's
+loopback interface. The wiki's public address refuses first-owner setup.
 Invite people from **Settings → Members**. The installed Docmost can send invitations using the
 company's `smtps://` mail profile and sender. Set `DOCMOST_SMTP_*` and `DOCMOST_MAIL_FROM` in the
 encrypted deployment environment if the wiki needs its own mail configuration.

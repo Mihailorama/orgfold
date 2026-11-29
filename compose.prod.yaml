@@ -762,8 +762,8 @@ services:
         c.send(new s3.HeadBucketCommand(b)).catch(()=>c.send(new s3.CreateBucketCommand(b)))
         .catch((x)=>console.error("docmost: bucket "+b.Bucket+": "+x.name))' &&
         cd /app &&
-        NODE_OPTIONS="--require=/etc/orgfold/docmost-mail-log.cjs" exec pnpm start
-    configs: [{ source: docmost_mail_log, target: /etc/orgfold/docmost-mail-log.cjs }]
+        NODE_OPTIONS="--require=/etc/orgfold/docmost-runtime.cjs" exec pnpm start
+    configs: [{ source: docmost_runtime, target: /etc/orgfold/docmost-runtime.cjs }]
     environment:
       APP_URL: ${WIKI_PUBLIC_URL:-}
       APP_SECRET: ${DOCMOST_APP_SECRET:-}
@@ -1472,9 +1472,17 @@ networks:
 
 configs:
   # managed staff configs
-  docmost_mail_log:
+  docmost_runtime:
     content: |
       if (/[/]dist[/]main(?:[.]js)?$/.test(process.argv[1] ?? '')) {
+        // Fastify trusts proxy headers. The first-owner guard uses the actual socket peer.
+        const { SetupGuard } = require('/app/apps/server/dist/core/auth/guards/setup.guard.js');
+        const setup = SetupGuard.prototype.canActivate;
+        SetupGuard.prototype.canActivate = async function (context) {
+          const peer = context.switchToHttp().getRequest().raw.socket.remoteAddress;
+          if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer)) return false;
+          return setup.call(this, context);
+        };
         // Apply one complete profile so Compose overrides cannot mix hosts and credentials.
         const raw = process.env.DOCMOST_COMPANY_MAIL;
         delete process.env.DOCMOST_COMPANY_MAIL;

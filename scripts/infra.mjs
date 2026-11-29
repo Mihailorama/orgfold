@@ -22,6 +22,7 @@ import { companyLogoUrl } from '../config/company-logo.ts';
 //   pnpm run infra -- plan [<env>]               (or --dry-run) what would change; changes nothing
 //   pnpm run infra -- add <component> [<env>]    ask about one component, then apply
 //   pnpm run infra -- verify [<env>] [--org <id>]  health probe + each component's check
+//   pnpm run infra -- init-wiki [<env>] < owner.json  create Docmost's first owner over SSH
 // Options: --answers <file> (default deploy/setup/<env>.answers.json; <env> default production),
 // --yes (no questions: connect secrets from INFRA_<KEY> variables, or KEY=value lines on stdin
 // with --secrets-stdin), --rotate <KEY> (repeatable: regenerate a generated secret).
@@ -843,7 +844,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
  */
 export function command(words) {
   const rest = [...words];
-  const i = rest.findIndex((w) => ['plan', 'add', 'verify', 'apply'].includes(w));
+  const i = rest.findIndex((w) => ['plan', 'add', 'verify', 'apply', 'init-wiki'].includes(w));
   const cmd = i < 0 ? 'setup' : rest.splice(i, 1)[0];
   const only = cmd === 'add' ? rest.splice(i, 1)[0] : undefined;
   const planId = cmd === 'apply' ? rest.splice(i, 1)[0] : undefined;
@@ -963,7 +964,7 @@ async function main() {
     argv.filter((x, i) => !x.startsWith('--') && !VALUED.includes(argv[i - 1])),
   );
   const dry = cmd === 'plan' || argv.includes('--dry-run');
-  const interactive = !argv.includes('--yes') && cmd !== 'verify' && !dry;
+  const interactive = !argv.includes('--yes') && !['verify', 'init-wiki'].includes(cmd) && !dry;
   const envName = words[0] ?? 'production';
   const file = argv.includes('--answers')
     ? opt('--answers')
@@ -1005,6 +1006,34 @@ async function main() {
   const current = decrypt(envFile);
   if (cmd === 'verify')
     return verify(a, current, { org: opt('--org'), mail: argv.includes('--mail') });
+  if (cmd === 'init-wiki') {
+    if (modeOf(a, byId.wiki) !== 'install' || !current.DEPLOY_HOST || !current.DEPLOY_PATH) {
+      die('install the wiki before creating its first owner');
+    }
+    if (process.stdin.isTTY) die('pass the wiki owner JSON on stdin (docs/wiki.md)');
+    const bootstrap = `
+      import { readFileSync } from 'node:fs';
+      const address = new URL(process.env.APP_URL);
+      const response = await fetch('http://127.0.0.1:3000/api/auth/setup', {
+        method: 'POST',
+        headers: { host: address.host, origin: address.origin, 'content-type': 'application/json' },
+        body: readFileSync(0, 'utf8'),
+        signal: AbortSignal.timeout(15_000),
+      });
+      await response.body?.cancel();
+      process.exitCode = response.ok ? 0 : response.status === 403 ? 3 : 1;
+    `;
+    const result = ssh(
+      current.DEPLOY_HOST,
+      `cd ${q(current.DEPLOY_PATH)} && flock -n .deploy.lock docker compose exec -T docmost node --input-type=module -e ${q(bootstrap)}`,
+      { input: readFileSync(0, 'utf8'), capture: true },
+    );
+    if (result.status === 3)
+      die('Docmost refused first-owner setup (the workspace may already exist)');
+    if (result.status !== 0) die('Docmost setup failed; check the owner JSON and wiki health');
+    console.log('Docmost owner created. Sign in to the wiki with that account.');
+    return;
+  }
 
   const secrets = argv.includes('--secrets-stdin') ? parseDotenv(readFileSync(0, 'utf8')) : {};
   for (const [k, v] of Object.entries(process.env)) {

@@ -521,12 +521,12 @@ esac`,
   assert.ok(
     runtime.services.docmost.configs.some(
       ({ source, target }) =>
-        source === 'docmost_mail_log' && target === '/etc/orgfold/docmost-mail-log.cjs',
+        source === 'docmost_runtime' && target === '/etc/orgfold/docmost-runtime.cjs',
     ),
   );
   assert.match(
     runtime.services.docmost.command.at(-1),
-    /NODE_OPTIONS="--require=\/etc\/orgfold\/docmost-mail-log\.cjs" exec pnpm start/,
+    /NODE_OPTIONS="--require=\/etc\/orgfold\/docmost-runtime\.cjs" exec pnpm start/,
   );
   const partialOverride = wikiConfig({
     DOCMOST_SMTP_HOST: 'other.example.test',

@@ -754,6 +754,11 @@ test('the subcommand counts wherever it stands: a misplaced plan stays a dry run
     planId: 'p1',
     words: ['staging'],
   });
+  assert.deepEqual(command(['init-wiki', 'staging']), {
+    cmd: 'init-wiki',
+    ...none,
+    words: ['staging'],
+  });
   assert.deepEqual(command(['staging']), { cmd: 'setup', ...none, words: ['staging'] });
 });
 
