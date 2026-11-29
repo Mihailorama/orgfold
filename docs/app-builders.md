@@ -135,6 +135,24 @@ Managed staff dashboard chats start with the Orgfold toolset when a project key 
 A seat without a project key starts with chat only. The project and table grants still determine
 which data the Orgfold tools can access.
 
+To check basic tool calling before the team pilot, run the probe from the management checkout.
+Use the deployment host, directory and seat name for your installation:
+
+```sh
+ssh deploy@server.example.com '
+  cd /opt/orgfold &&
+  unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES &&
+  flock -sn .deploy.lock docker compose --env-file .env exec -T staff-first-agent timeout 60s python -
+' < scripts/staff-model-check.py
+```
+
+The probe uses that seat's configured model and credential. It sends a synthetic integer
+tool request and checks the structured response. It leaves company data, dashboard sessions
+and tools untouched. For a private model endpoint that uses HTTP, append `--allow-http` after
+`python -` to authorize sending the credential over that private network.
+A pass confirms basic tool calling. The 64,000-token context and ten-seat
+workload need their own tests.
+
 To connect a workspace to Orgfold project reads at deploy time, add its grant as described below,
 enable `mcp-server` in `FLAGS_ON` and set `STAFF_AGENT_PROJECT_KEY_FIRST` to the corresponding
 original key. The installer checks the digest against that exact user and membership before
