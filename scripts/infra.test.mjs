@@ -650,6 +650,50 @@ test('plan (dry run): key names only, no value, exact text', () => {
   assert.deepEqual(printed, []);
 });
 
+test('plan sizes employee agent sessions separately from the business stack', () => {
+  const a = { ...answers(), staffSizing: { seats: 10, peakSessions: 4 } };
+  assert.deepEqual(validateAnswers(a), []);
+  const out = render(a, {}, { secrets });
+  const text = plan({ a, current: {}, next: out.env, ...out, serverMiB: 32768, serverVcpus: 4 });
+  assert.match(text, /10 staff workspaces.*4 simultaneous sessions/);
+  assert.match(text, /Separate session host.*23 GiB RAM.*4 vCPU/);
+  assert.match(text, /Insufficient shared-host CPU headroom/);
+  assert.match(text, /separate CPU session host.*provider APIs/);
+  assert.match(text, /Size GPU inference separately/);
+  assert.match(text, /Conservative planning estimate/);
+  assert.equal(out.env.STAFF_AGENT_SEATS, undefined);
+
+  const small = plan({ a, current: {}, next: out.env, ...out, serverMiB: 8192, serverVcpus: 16 });
+  assert.match(small, /Insufficient shared-host RAM headroom/);
+  assert.doesNotMatch(small, /Insufficient shared-host CPU headroom/);
+
+  const current = {
+    ...out.env,
+    STAFF_AGENT_DOMAIN: 'agents.example.com',
+    STAFF_AGENT_SEATS: JSON.stringify({
+      seats: { first: { name: 'first' }, second: { name: 'second' } },
+    }),
+  };
+  const previous = render(answers(), current);
+  const existing = plan({ a: answers(), current, next: previous.env, ...previous });
+  assert.match(existing, /2 staff workspaces.*2 simultaneous sessions/);
+  assert.match(existing, /server CPU unknown/);
+});
+
+test('answers reject invalid staff sizing and allow zero seats for a base install', () => {
+  const a = answers();
+  for (const staffSizing of [
+    null,
+    { seats: 1.5, peakSessions: 1 },
+    { seats: 2, peakSessions: 3 },
+    { seats: 2, peakSessions: 0 },
+    { seats: '2', peakSessions: 1 },
+  ]) {
+    assert.match(validateAnswers({ ...a, staffSizing }).join('\n'), /staffSizing/);
+  }
+  assert.deepEqual(validateAnswers({ ...a, staffSizing: { seats: 0, peakSessions: 0 } }), []);
+});
+
 test('@apiKey follows the env names of config/ai-models.json', () => {
   const { providers } = JSON.parse(
     readFileSync(new URL('../config/ai-models.json', import.meta.url)),

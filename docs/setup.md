@@ -168,6 +168,26 @@ to grow, not a stop. Start on the server you have; when load or new components n
 at your provider (the data stays on its disk) or run a heavy component (CRM, support) on a second
 server and connect it.
 
+### Size staff agent sessions
+
+The installer asks how many employees need an agent workspace and how many sessions they expect to
+run at once. Enter `0` if you aren't planning employee workspaces. For unattended installation, add
+`"staffSizing": { "seats": 10, "peakSessions": 4 }` to the answers file. Re-run the plan when the
+team or expected peak changes. Existing managed assignments still count toward the RAM estimate.
+
+The plan shows a separate estimate for an agent-session host and an estimate for sharing the
+business server. Each managed workspace includes Hermes and its sign-in proxy. The RAM estimate
+covers their container limits with host headroom. The starting CPU estimate is one vCPU per
+simultaneous session, at least two for the session host, plus two for the business stack when
+shared. These are planning assumptions. Measure representative CPU, memory and disk I/O with
+the site's normal traffic, CRM and database running. The peak input does not limit concurrency.
+
+Even with Anthropic or OpenAI API inference, the harness and its tools use CPU, memory and storage
+where the sessions run. Consider a separate CPU server to isolate this workload from critical
+business services. The wizard estimates the host but does not provision a remote session host.
+Self-hosted model inference uses a separate GPU server with [its own sizing](llm-providers.md#on-prem-and-self-hosted-models).
+[ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/)
+
 ## What happens
 
 1. **Preflight** on your machine: the tools are there, the age key exists (created on the first

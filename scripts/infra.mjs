@@ -40,6 +40,7 @@ import {
 } from './company-mail.mjs';
 import { latestRelease } from './registry.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
+import { STAFF_WORKSPACE_MIB } from './staff-deploy.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const read = (f) => readFileSync(join(ROOT, f), 'utf8');
@@ -191,6 +192,16 @@ export function validateAnswers(a) {
     a.product?.logoUrl === undefined || typeof a.product.logoUrl === 'string',
     'product.logoUrl: an HTTPS image URL or an empty string',
   );
+  if (a.staffSizing !== undefined) {
+    const { seats, peakSessions } = a.staffSizing ?? {};
+    need(Number.isSafeInteger(seats) && seats >= 0, 'staffSizing.seats: a non-negative integer');
+    need(
+      Number.isSafeInteger(peakSessions) &&
+        peakSessions >= (seats > 0 ? 1 : 0) &&
+        peakSessions <= seats,
+      'staffSizing.peakSessions: from 1 to seats, or 0 when there are no seats',
+    );
+  }
   if (modeOf(a, byId.smtp) === 'skip')
     need(Boolean(a.operators), 'operators: name the first operator when deferring SMTP');
   for (const c of catalog) {
@@ -431,8 +442,26 @@ const ramOf = (a) =>
   catalog.reduce((sum, c) => sum + (modeOf(a, c) === 'install' ? (c.install?.ramMiB ?? 0) : 0), 0) +
   byId['llm-cli'].install.ramMiB; // always on: subscription sign-ins (render)
 
+function configuredStaffSeats(env) {
+  if (!env.STAFF_AGENT_DOMAIN || !env.STAFF_AGENT_SEATS) return 0;
+  try {
+    return Object.keys(JSON.parse(env.STAFF_AGENT_SEATS)?.seats ?? {}).length;
+  } catch {
+    die('invalid STAFF_AGENT_SEATS in the encrypted environment');
+  }
+}
+
 /** The plan: profiles and env KEY NAMES added (+), changed (~), removed (-), and RAM. */
-export function plan({ a, current, next, generated, missing = [], serverMiB, release }) {
+export function plan({
+  a,
+  current,
+  next,
+  generated,
+  missing = [],
+  serverMiB,
+  serverVcpus,
+  release,
+}) {
   const diff = (before, after) => [
     ...Object.keys(after).flatMap((k) =>
       !(k in before) ? [`+ ${k}`] : before[k] !== after[k] ? [`~ ${k}`] : [],
@@ -452,6 +481,7 @@ export function plan({ a, current, next, generated, missing = [], serverMiB, rel
   );
   const gib = (m) => `${(m / 1024).toFixed(1)} GiB`;
   const ram = ramOf(a);
+  const seats = Math.max(a.staffSizing?.seats ?? 0, configuredStaffSeats(next));
   const lines = [
     `Plan for ${a.env}: ${a.server.user}@${a.server.host}, https://${a.domain}, ${a.images.repo} ${release ?? a.images.version}${a.images.version === 'latest' ? ' (latest)' : ''}`,
     `  components: ${catalog
@@ -463,7 +493,7 @@ export function plan({ a, current, next, generated, missing = [], serverMiB, rel
     ...(missing.length
       ? [`  missing secrets: ${missing.map((k) => `INFRA_${k}`).join(', ')}`]
       : []),
-    `  RAM budget (mem_limit): ${gib(ram)}${serverMiB ? ` of ${gib(serverMiB)} on the server` : ', server RAM unknown'}`,
+    `  ${seats ? 'Business stack RAM budget' : 'RAM budget'} (mem_limit): ${gib(ram)}${serverMiB ? ` of ${gib(serverMiB)} on the server` : ', server RAM unknown'}`,
   ];
   // Limits are ceilings (idle use is about a third, docs/STACK.md), so this advises, never stops.
   if (serverMiB && ram > serverMiB * 0.9)
@@ -472,6 +502,25 @@ export function plan({ a, current, next, generated, missing = [], serverMiB, rel
       '  more components later a bigger server is recommended: resize it at your provider (data stays),',
       '  or run heavy components on a second server and connect them.',
     );
+  if (seats) {
+    const peak = a.staffSizing?.peakSessions || seats;
+    const sessionMiB = seats * STAFF_WORKSPACE_MIB;
+    const sessionVcpus = Math.max(2, peak);
+    const sharedVcpus = sessionVcpus + 2;
+    const recommendedGiB = (mib) => Math.ceil(mib / 0.9 / 1024);
+    lines.push(
+      `  Agent sessions: ${seats} staff workspaces, ${peak} simultaneous sessions at peak.`,
+      `  Separate session host: ${recommendedGiB(sessionMiB)} GiB RAM, ${sessionVcpus} vCPU to start.`,
+      `  Shared host: ${recommendedGiB(ram + sessionMiB)} GiB RAM, ${sharedVcpus} vCPU to start${serverVcpus ? ` (${serverVcpus} vCPU detected)` : ' (server CPU unknown)'}.`,
+      '  Conservative planning estimate. Check CPU, memory and disk I/O under the expected load.',
+      '  A separate CPU session host protects the site, database and CRM, including with provider APIs.',
+      '  Size GPU inference separately if you host the model yourself. This plan only estimates session hosting.',
+    );
+    if (serverMiB && ram + sessionMiB > serverMiB * 0.9)
+      lines.push('  Insufficient shared-host RAM headroom at these container limits.');
+    if (serverVcpus && sharedVcpus > serverVcpus)
+      lines.push('  Insufficient shared-host CPU headroom for the estimated concurrency.');
+  }
   return lines.join('\n');
 }
 
@@ -638,12 +687,18 @@ for the password itself (this tool never reads or stores it).`);
   step('harden'); // checks the effective sshd config itself (sshd -T)
 }
 
-function serverMiB(env) {
-  const r = ssh(env.DEPLOY_HOST, "awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo", {
-    capture: true,
-    timeout: 5,
-  });
-  return r.status === 0 ? Number(r.stdout.trim()) : undefined;
+function serverCapacity(env) {
+  const r = ssh(
+    env.DEPLOY_HOST,
+    "awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo; nproc || true",
+    {
+      capture: true,
+      timeout: 5,
+    },
+  );
+  if (r.status !== 0) return {};
+  const [serverMiB, serverVcpus] = r.stdout.trim().split(/\s+/).map(Number);
+  return { serverMiB, serverVcpus };
 }
 
 /** Build the llm-cli image on the target. Deployment applies managed logins under its lock. */
@@ -830,6 +885,34 @@ async function ask(a, current, secrets, only, approvedPlan) {
   else if (!approvedPlan) {
     a.server.host = await text('Server: IP, host name or ssh alias', a.server.host, '^[\\w.-]+$');
     a.server.admin = await text('Admin user (root, or passwordless sudo)', a.server.admin);
+    const initialSeats = Math.max(a.staffSizing?.seats ?? 0, configuredStaffSeats(current));
+    const seats = Number(
+      ok(
+        await p.text({
+          message: 'How many employees will have an agent workspace? (0 to skip staff sizing)',
+          initialValue: String(initialSeats),
+          validate: (value) =>
+            !/^\d+$/.test(value ?? '') || !Number.isSafeInteger(Number(value))
+              ? 'enter a non-negative whole number'
+              : undefined,
+        }),
+      ),
+    );
+    const peakSessions = seats
+      ? Number(
+          ok(
+            await p.text({
+              message: 'How many agent sessions may run at the same time at peak?',
+              initialValue: String(Math.min(a.staffSizing?.peakSessions || seats, seats)),
+              validate: (value) =>
+                !/^\d+$/.test(value ?? '') || Number(value) < 1 || Number(value) > seats
+                  ? `enter a whole number from 1 to ${seats}`
+                  : undefined,
+            }),
+          ),
+        )
+      : 0;
+    a.staffSizing = { seats, peakSessions };
     a.images.source = ok(
       await p.select({
         message: 'Where should the product images come from?',
@@ -1195,7 +1278,7 @@ async function main() {
     console.log(
       `Build on the target from Git commit ${source}. Commit any product changes you want included.`,
     );
-  console.log(plan({ a, current, next: out.env, ...out, serverMiB: serverMiB(out.env), release }));
+  console.log(plan({ a, current, next: out.env, ...out, ...serverCapacity(out.env), release }));
   if (dry) return;
   if (out.missing.length)
     die(`missing secrets: ${out.missing.map((k) => `INFRA_${k}`).join(', ')}`);

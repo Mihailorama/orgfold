@@ -12,6 +12,9 @@ const ref = (key) => `\${${key}:?set ${key}}`;
 const yaml = (value) => JSON.stringify(value);
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const keyPattern = /^[A-Za-z0-9._~+/=-]+$/;
+const STAFF_GATE_MIB = 64;
+const STAFF_AGENT_MIB = 2048;
+export const STAFF_WORKSPACE_MIB = STAFF_GATE_MIB + STAFF_AGENT_MIB;
 
 /** Also runs against old dotenv snapshots in the target's API container. Keep it self-contained. */
 export function staffCredentialOwners(env, hash) {
@@ -204,7 +207,7 @@ export function staffDeployment(env, compose) {
     services.push(
       container(`${network}-gate`, gateImage, {
         restart: 'unless-stopped',
-        mem_limit: '64m',
+        mem_limit: `${STAFF_GATE_MIB}m`,
         networks: [network],
         depends_on: {
           caddy: { condition: 'service_started' },
@@ -234,7 +237,7 @@ export function staffDeployment(env, compose) {
       }),
       container(`${network}-agent`, agentImage, {
         restart: 'unless-stopped',
-        mem_limit: '2g',
+        mem_limit: `${STAFF_AGENT_MIB}m`,
         networks: [network],
         command: ['gateway', 'run'],
         environment: {
