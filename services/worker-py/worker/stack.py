@@ -75,8 +75,7 @@ def plan_input(catalog: list[dict[str, Any]], modes: dict[str, str], request: st
 def parse_plan(
     text: str, catalog: list[dict[str, Any]], modes: dict[str, str]
 ) -> tuple[str, list[dict[str, str]]] | None:
-    """(reply, actions) from the model's JSON, or None when it is not usable. Actions outside the
-    catalog, with a mode it does not list, or that change nothing are dropped."""
+    """Parse a complete catalog plan, omitting duplicate and unchanged actions."""
     match = re.search(r"\{.*\}", text, re.DOTALL)
     try:
         get = obj(json.loads(match.group(0)) if match else None)
@@ -86,15 +85,21 @@ def parse_plan(
     if not reply:
         return None
     by_id = {c["id"]: c for c in catalog}
-    actions: list[dict[str, str]] = []
     raw: object = get.get("actions")
-    for item in cast(list[Any], raw) if isinstance(raw, list) else []:
+    if not isinstance(raw, list):
+        return None
+    seen: dict[str, str] = {}
+    for item in cast(list[Any], raw):
         a = obj(item)
-        c, mode = by_id.get(str(a.get("component"))), str(a.get("mode"))
-        if c is None or mode not in c["modes"] or modes.get(c["id"], "skip") == mode:
-            continue
-        if all(x["component"] != c["id"] for x in actions):
-            actions.append({"component": c["id"], "mode": mode})
+        component, mode = str(a.get("component")), str(a.get("mode"))
+        c = by_id.get(component)
+        if c is None or mode not in c["modes"] or seen.setdefault(component, mode) != mode:
+            return None
+    actions = [
+        {"component": component, "mode": mode}
+        for component, mode in seen.items()
+        if modes.get(component, "skip") != mode
+    ]
     return reply, actions
 
 
