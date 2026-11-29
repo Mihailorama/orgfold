@@ -39,8 +39,12 @@
   seats found the project and two read its brief. No seat reached the CSV or completed the task
   within the 16-minute limit. The provider reported no OOM. At `123e397`, a separate one-slot
   control ran the complete task with native Hermes, including the CSV read by table ID. It
-  returned the correct calculation in 389 seconds. Ten concurrent runs and the dashboard
-  workload still need end-to-end latency measurements before advertising capacity.
+  returned the correct calculation in 389 seconds. At `c14c792`, all ten ordinary members
+  signed in to their own Hermes dashboard through Caddy and Orgfold OIDC on an isolated Compose
+  stack. Each dashboard exposed only its own scheduled-job marker. All 90 ordered cross-seat
+  requests returned HTTP 403. The revoked member's next dashboard request returned HTTP 403 and
+  the second member retained access. That run exercised dashboard HTTP endpoints. Dashboard
+  chat with a real model still needs a ten-seat end-to-end measurement before advertising capacity.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after
