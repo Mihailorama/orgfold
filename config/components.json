@@ -659,7 +659,7 @@
       },
       "install": {
         "profile": "hermes",
-        "ramMiB": 1024,
+        "ramMiB": 2048,
         "site": "HERMES_PUBLIC_URL",
         "env": {
           "HERMES_PUBLIC_URL": "https://hermes.{domain}",

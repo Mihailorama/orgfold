@@ -99,7 +99,7 @@ PolyForm Noncommercial license needs a paid license per person for company use. 
   is set up by the stack.
 
 Measured on the demo on 2026-11-23: about 500 MiB right after start, about 710 MiB after a chat
-in the dashboard; the catalog budgets 1 GiB, the container limit is 2 GiB.
+in the dashboard. The catalog budgets the full 2 GiB container limit.
 
 ### Managed staff workspaces
 

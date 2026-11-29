@@ -60,7 +60,8 @@ Setup asks only for the base. Add other components later from Stack or with
    `pnpm run infra -- add llm` to configure that endpoint from the management checkout. Staff
    workflows that call tools need a provider endpoint with tool calling. See
    [model providers](llm-providers.md) and [staff workspaces](app-builders.md).
-3. The server's address (IP, host name or an alias from `~/.ssh/config`), and the admin user.
+3. The server's address (IP, host name or an alias from `~/.ssh/config`), the admin user, and the
+   [staff workspace and peak session counts](#size-staff-agent-sessions).
 4. The app's address. Setup uses the operator's email for the temporary address it derives from
    the server's public IPv4. For a domain you control, enter the email for public TLS or choose
    `internal` for an intranet that trusts Caddy's local CA.

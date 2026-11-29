@@ -687,18 +687,18 @@ for the password itself (this tool never reads or stores it).`);
   step('harden'); // checks the effective sshd config itself (sshd -T)
 }
 
-function serverCapacity(env) {
-  const r = ssh(
-    env.DEPLOY_HOST,
-    "awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo; nproc || true",
-    {
+function serverCapacity(a, env) {
+  const admin = `${a.server.admin}@${a.server.host}`;
+  for (const dest of new Set([env.DEPLOY_HOST, admin])) {
+    const r = ssh(dest, "awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo; nproc || true", {
       capture: true,
       timeout: 5,
-    },
-  );
-  if (r.status !== 0) return {};
-  const [serverMiB, serverVcpus] = r.stdout.trim().split(/\s+/).map(Number);
-  return { serverMiB, serverVcpus };
+    });
+    if (r.status !== 0) continue;
+    const [serverMiB, serverVcpus] = r.stdout.trim().split(/\s+/).map(Number);
+    return { serverMiB, serverVcpus };
+  }
+  return {};
 }
 
 /** Build the llm-cli image on the target. Deployment applies managed logins under its lock. */
@@ -1278,7 +1278,7 @@ async function main() {
     console.log(
       `Build on the target from Git commit ${source}. Commit any product changes you want included.`,
     );
-  console.log(plan({ a, current, next: out.env, ...out, ...serverCapacity(out.env), release }));
+  console.log(plan({ a, current, next: out.env, ...out, ...serverCapacity(a, out.env), release }));
   if (dry) return;
   if (out.missing.length)
     die(`missing secrets: ${out.missing.map((k) => `INFRA_${k}`).join(', ')}`);

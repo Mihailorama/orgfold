@@ -694,6 +694,52 @@ test('answers reject invalid staff sizing and allow zero seats for a base instal
   assert.deepEqual(validateAnswers({ ...a, staffSizing: { seats: 0, peakSessions: 0 } }), []);
 });
 
+test('fresh-server sizing probes the admin when the deploy user does not exist yet', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-sizing-admin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'absent.enc.env');
+  writeFileSync(
+    answersFile,
+    JSON.stringify({ ...answers(), staffSizing: { seats: 10, peakSessions: 10 } }),
+  );
+  for (const name of ['sops', 'age-keygen']) {
+    writeFileSync(join(dir, name), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  }
+  writeFileSync(
+    join(dir, 'ssh'),
+    `#!/bin/sh
+case "$1" in
+  -G) printf 'hostname 127.0.0.1\\n'; exit 0 ;;
+  -V) exit 0 ;;
+esac
+case " $* " in
+  *' root@203.0.113.10 '*MemTotal*) printf '24576\\n8\\n'; exit 0 ;;
+esac
+exit 1
+`,
+    { mode: 0o700 },
+  );
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/infra.mjs', 'plan', '--answers', answersFile],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: envFile,
+        SOPS_AGE_RECIPIENTS: 'fixture',
+      },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /24\.0 GiB on the server/);
+  assert.match(result.stdout, /8 vCPU detected/);
+  assert.match(result.stdout, /Insufficient shared-host CPU headroom/);
+  assert.throws(() => readFileSync(envFile), { code: 'ENOENT' });
+});
+
 test('@apiKey follows the env names of config/ai-models.json', () => {
   const { providers } = JSON.parse(
     readFileSync(new URL('../config/ai-models.json', import.meta.url)),
