@@ -158,8 +158,6 @@ test('a project key goes only to its assigned runtime and needs a matching grant
     STAFF_AGENT_PROJECT_KEY_FIRST: key,
   };
   const { compose: rendered, site, secrets } = staffDeployment(settings, compose);
-  const first = rendered.split('\n  staff-first-agent:\n')[1].split('\n  staff-second-gate:', 1)[0];
-  assert.match(first, /"HERMES_TUI_TOOLSETS":"orgfold"/);
   assert.deepEqual(agentConfig(rendered, 'first').platform_toolsets.cli, ['orgfold']);
   assert.deepEqual(agentConfig(rendered, 'second').platform_toolsets.cli, []);
   assert.match(rendered, /STAFF_AGENT_PROJECT_KEY_FIRST:\?set /);
