@@ -29,6 +29,7 @@ const outsideProjectId = randomUUID();
 const sharedTableId = randomUUID();
 const firstTableId = randomUUID();
 const outsideTableId = randomUUID();
+const inconsistentTableId = randomUUID();
 const binaryTableId = randomUUID();
 const largeTableId = randomUUID();
 const wideProjectId = randomUUID();
@@ -62,6 +63,7 @@ process.env.STAFF_AGENT_SEATS = JSON.stringify({
         tableIds: [
           sharedTableId,
           outsideTableId,
+          inconsistentTableId,
           ...(index === 0 ? [firstTableId, binaryTableId, largeTableId, ...wideTableIds] : []),
         ],
       },
@@ -390,6 +392,16 @@ describe('staff single sign-on', () => {
         ).ok,
       ).toBe(true);
     }
+    await withOrg(db, staffOrgId, (tx) =>
+      tx.insert(attachments).values({
+        id: inconsistentTableId,
+        orgId: staffOrgId,
+        projectId: outsideProjectId,
+        filename: 'inconsistent.csv',
+        size: 32,
+        contentType: 'text/csv',
+      }),
+    );
     const draftList = `/api/projects/${sharedProjectId}/staff-drafts`;
     const publish = (id: string, cookie = owner.cookie) =>
       app.inject({
@@ -599,6 +611,7 @@ describe('staff single sign-on', () => {
       });
       expect(workspace.projectNames[outsideProjectId]).toBeUndefined();
       expect(workspace.tableNames[outsideTableId]).toBeUndefined();
+      expect(workspace.tableNames[inconsistentTableId]).toBeUndefined();
       expect(workspace.tableNames[largeTableId]).toBeUndefined();
       expect(workspace.tableNames[firstTableId]).toBe(index === 0 ? 'review.tsv' : undefined);
       expect(

@@ -182,6 +182,7 @@ export async function staffWorkspaceAssignments(orgId?: string) {
           filename: attachments.filename,
         })
         .from(attachments)
+        .innerJoin(projects, eq(attachments.projectId, projects.id))
         .where(and(inArray(attachments.id, tableIds), eligibleStaffTable())),
     ]),
   );
