@@ -292,7 +292,7 @@ test('ORGFOLD-99: preserve manual Linear settings, and restore the prior tracker
   assert.equal(disabled.LINEAR_API_KEY, undefined);
 });
 
-test('apply keeps the installed images; ordinary setup builds the committed product on the target', (t) => {
+test('apply keeps installed images and source setup reuses matching builds on the target', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-apply-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const a = answers();
@@ -357,16 +357,28 @@ esac`,
   );
   executable(
     'docker',
-    `case "$*" in
+    `for arg do tag=$arg; done
+case "$*" in
   build*) test -f apps/api/Dockerfile && test ! -e .git
+          test -f "$DEPLOY_PATH/.source-build.lock"
+          if flock -n "$DEPLOY_PATH/.source-build.lock" true; then exit 1; fi
+          previous=
+          for arg do
+            if [ "$previous" = -t ]; then tag=$arg; break; fi
+            previous=$arg
+          done
+          touch "$ORGFOLD_TEST_DIR/$tag"
           echo "$*" >> "$ORGFOLD_TEST_DIR/trace";;
-  'image inspect '*-api) printf 'sha256:%064d\\n' 1;;
-  'image inspect '*-worker) printf 'sha256:%064d\\n' 2;;
-  'image inspect '*-web) printf 'sha256:%064d\\n' 3;;
+  'image inspect '*) test -f "$ORGFOLD_TEST_DIR/$tag"
+    case "$tag" in
+      *-api) printf 'sha256:%064d\\n' 1;;
+      *-worker) printf 'sha256:%064d\\n' 2;;
+      *-web) printf 'sha256:%064d\\n' 3;;
+    esac;;
   *) exit 1;;
 esac`,
   );
-  const apply = (verify, usePlan = true) =>
+  const apply = (verify, usePlan = true, siteUrl = 'https://site.example.test') =>
     spawnSync(
       process.execPath,
       [
@@ -381,10 +393,11 @@ esac`,
         env: {
           PATH: `${dir}:${process.env.PATH}`,
           SOPS_AGE_RECIPIENTS: 'inert-fixture',
+          DEPLOY_PATH: join(dir, 'installed'),
           DEPLOY_ENV_FILE: envFile,
           ORGFOLD_TEST_DIR: dir,
           ORGFOLD_TEST_VERIFY: verify,
-          VITE_SITE_URL: 'https://site.example.test',
+          VITE_SITE_URL: siteUrl,
         },
       },
     );
@@ -437,6 +450,14 @@ esac`,
       new RegExp(`^IMAGE_${name}=sha256:${String(i + 1).padStart(64, '0')}$`, 'm'),
     );
   }
+  const repeated = apply('pass', false);
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  const changedBuildArgs = apply('pass', false, 'https://new.example.test');
+  assert.equal(changedBuildArgs.status, 0, changedBuildArgs.stderr);
+  const builds = trace().filter((line) => line.startsWith('build '));
+  assert.equal(builds.length, 4);
+  assert.match(builds.at(-1), /VITE_SITE_URL=https:\/\/new\.example\.test.*apps\/web\/Dockerfile/);
   // The derived runtime changes must not broaden the approved canonical settings.
   writeFileSync(envFile, originalEnv);
   writeFileSync(answersFile, JSON.stringify(a));

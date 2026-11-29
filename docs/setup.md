@@ -163,6 +163,8 @@ server and connect it.
 
 Run the same command again: the answers are the defaults, secrets already in the env file are
 kept (you are asked whether to keep each connect secret), and the plan shows only what changes.
+In server build mode, the target reuses locally built images for the same Git commit and build
+arguments while those images are available.
 Generated values (database passwords, `BETTER_AUTH_SECRET`, S3 keys) stay unless you rotate one:
 
 ```sh

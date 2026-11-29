@@ -11,7 +11,7 @@
 // Secrets travel only on the stdin of `ssh ... sh -s`: never in argv, never printed.
 // Design and server layout: docs/deploy.md, ADR 0016.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -154,7 +154,8 @@ const FILES = {
 const head = `set -eu
 # The staged release owns this generated SMTP profile, even if the shell exports a value.
 unset DOCMOST_COMPANY_MAIL
-mkdir -p ${q(dir)} && cd ${q(dir)}
+mkdir -p ${q(dir)}
+cd ${q(dir)}
 `;
 const locked = `trap 'exit 2' EXIT
 ${head}umask 077
@@ -487,17 +488,24 @@ function buildSource(commit) {
           return value ? [`--build-arg ${q(`${key}=${value}`)}`] : [];
         })
         .join(' ');
-      const buildId = randomUUID();
       const builds = Object.entries(dockerfiles).map(([name, dockerfile]) => {
-        const tag = q(`orgfold-source:${commit}-${buildId}-${name}`);
         const args =
           name === 'web'
             ? `--build-arg VITE_RELEASE=${q(commit)} --build-arg VITE_SENTRY_RELEASE=${q(commit)} ${webArgs}`
             : `--build-arg GIT_SHA=${q(commit)}`;
-        return `docker build ${args} -f ${q(dockerfile)} -t ${tag} . </dev/null >&2
-docker image inspect --format '{{.Id}}' ${tag}`;
+        // ORGFOLD-134: keep the same image for a setup retry with the same build inputs.
+        const buildId = createHash('sha256').update(JSON.stringify([dir, args])).digest('hex');
+        const tag = q(`orgfold-source:${commit}-${buildId}-${name}`);
+        const inspect = `docker image inspect --format '{{.Id}}' ${tag}`;
+        return `if ! id=$(${inspect} 2>/dev/null); then
+  docker build ${args} -f ${q(dockerfile)} -t ${tag} . </dev/null >&2
+  id=$(${inspect})
+fi
+printf '%s\\n' "$id"`;
       });
-      const script = `set -eu
+      const script = `${head}umask 077
+exec 9>.source-build.lock
+flock 9
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 tar -xf - -C "$scratch"

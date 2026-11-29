@@ -84,6 +84,11 @@ sum=$(sha256sum <"$DEPLOY_ENV_FILE")
 node scripts/infra.mjs --answers "$answers" --yes | tee "$work/rerun.log"
 grep -q 'env keys: no change' "$work/rerun.log"
 [ "$sum" = "$(sha256sum <"$DEPLOY_ENV_FILE")" ] || { echo "FAIL: env file rewritten" >&2; exit 1; }
+if [ "${INFRA_E2E_SOURCE_BUILD:-0}" = 1 ]; then
+  [ "$release" = "$(dc exec -T server cat /opt/saas-infra/release.env)" ] ||
+    { echo "FAIL: source release images changed on retry" >&2; exit 1; }
+  echo 'OK: source release manifest unchanged on retry'
+fi
 
 step "pnpm run infra -- verify"
 if [ "${INFRA_E2E_DEFER_SMTP:-0}" = 1 ]; then
