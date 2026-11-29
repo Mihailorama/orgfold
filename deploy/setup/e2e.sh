@@ -138,7 +138,8 @@ if [ "${INFRA_E2E_DEFER_SMTP:-0}" = 1 ]; then
   echo "OK: setup link signed in the owner once without SMTP"
 else
   curl -fsS "http://127.0.0.1:$E2E_MAILPIT_PORT/api/v1/search?query=subject:Self-check" |
-    jq -e '.messages | length > 0' >/dev/null && echo "OK: the self-check mail arrived"
+    jq -e '.messages | length > 0' >/dev/null
+  echo "OK: the self-check mail arrived"
 fi
 echo
 echo "INFRA E2E PASSED"
