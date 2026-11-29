@@ -254,8 +254,9 @@ still a description of a user's problem; use Plane on-prem where that is not all
 `pnpm run infra -- add linear`, enter the team UUID, and supply a personal API key with
 Read, Create issues and Create comments permissions scoped to that team. For manual deployments,
 set `TRACKER=linear`, `LINEAR_TEAM_ID` and `LINEAR_API_KEY`. Verification reads the authenticated
-user and the configured team. New items use the team's default status and existing matching
-workspace or team labels. Reports and support summaries are sent to Linear when enabled.
+user and the configured team. If verification fails, follow the CLI's guidance on the key, its
+team scope, the team UUID or the provider's rate limit. New items use the team's default status and
+existing matching workspace or team labels. Reports and support summaries are sent to Linear when enabled.
 Linear issue changes do not send automatic replies to support conversations.
 [Linear API key permissions](https://linear.app/docs/api-and-webhooks).
 

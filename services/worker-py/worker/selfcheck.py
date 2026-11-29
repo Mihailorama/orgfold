@@ -36,6 +36,10 @@ class Skipped(Exception):
     pass
 
 
+class CheckFailed(Exception):
+    """An operator-facing diagnostic that contains no provider data."""
+
+
 def _s3() -> S3:
     return S3(
         endpoint=settings.S3_ENDPOINT,
@@ -141,13 +145,25 @@ async def run(check: str, arg: str | None) -> str:
     if check == "linear":
         import httpx2
 
-        from worker.tracker import Linear, connect
+        from worker.tracker import Linear, TrackerError
 
-        async with httpx2.AsyncClient(timeout=15) as http:
-            tracker = await connect(http)
-            if not isinstance(tracker, Linear):
-                raise ValueError("Linear tracker is not configured")
-            await tracker.identity()
+        if settings.TRACKER != "linear" or not (
+            settings.LINEAR_TEAM_ID and settings.LINEAR_API_KEY
+        ):
+            raise CheckFailed("Configure Linear and its team UUID and API key.")
+        async with httpx2.AsyncClient(timeout=15, follow_redirects=False) as http:
+            try:
+                await Linear(settings.LINEAR_TEAM_ID, settings.LINEAR_API_KEY, http).identity()
+            except TrackerError as error:
+                message = {
+                    401: "Check the Linear API key.",
+                    403: "Check the key's Read permission and team scope in Linear.",
+                    429: "Linear rate limit reached. Retry later.",
+                }.get(
+                    error.status or 0,
+                    "Check the team UUID, key permissions and Linear availability.",
+                )
+                raise CheckFailed(message) from None
         return "authenticated viewer and team are reachable"
     if check == "twenty":
         import httpx2
@@ -190,6 +206,9 @@ def main(argv: list[str]) -> int:
     except Skipped as err:
         print(f"{check}: skipped, {err}")
         return SKIP
+    except CheckFailed as err:
+        print(f"{check}: FAILED, {err}", file=sys.stderr)
+        return 1
     except Exception as err:  # one line for the operator: the class only, never values
         print(f"{check}: FAILED, {type(err).__name__}", file=sys.stderr)
         return 1

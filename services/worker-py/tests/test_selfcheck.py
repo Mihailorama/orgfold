@@ -85,6 +85,82 @@ def test_unconfigured_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
+    ("status", "payload", "expected", "diagnostic"),
+    [
+        (
+            200,
+            {
+                "data": {
+                    "viewer": {"id": "fixture-user"},
+                    "team": {"id": "fixture-team", "key": "APP"},
+                }
+            },
+            0,
+            "authenticated viewer and team are reachable",
+        ),
+        (401, {"private": "upstream-value"}, 1, "Check the Linear API key"),
+        (403, {"private": "upstream-value"}, 1, "Check the key's Read permission and team scope"),
+        (429, {"private": "upstream-value"}, 1, "Linear rate limit reached"),
+        (200, {"errors": [{"message": "upstream-value"}]}, 1, "Check the team UUID"),
+        (302, {"private": "upstream-value"}, 1, "Check the team UUID"),
+    ],
+)
+def test_connected_linear_selfcheck(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    payload: object,
+    expected: int,
+    diagnostic: str,
+) -> None:
+    monkeypatch.setattr(settings, "TRACKER", "linear")
+    monkeypatch.setattr(settings, "LINEAR_TEAM_ID", "fixture-team")
+    monkeypatch.setattr(settings, "LINEAR_API_KEY", "fixture-token")
+    requested: list[httpx2.Request] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requested.append(request)
+        return httpx2.Response(
+            status, json=payload, headers={"Location": "https://other.example.test"}
+        )
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+
+    def make_client(*, timeout: int, follow_redirects: bool) -> httpx2.AsyncClient:
+        assert timeout > 0 and not follow_redirects
+        return client
+
+    monkeypatch.setattr(httpx2, "AsyncClient", make_client)
+
+    assert selfcheck.main(["linear"]) == expected
+    [request] = requested
+    assert request.url == "https://api.linear.app/graphql"
+    assert request.headers["authorization"] == "fixture-token"
+    assert b"query TrackerIdentity" in request.content and b"mutation" not in request.content
+    stdout, stderr = capsys.readouterr()
+    assert diagnostic in stdout + stderr
+    assert all(
+        v not in stdout + stderr for v in ["fixture-token", "fixture-team", "upstream-value"]
+    )
+
+
+def test_linear_selfcheck_does_not_contact_another_tracker(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from worker.tracker import Plane
+
+    async def unexpected_plane_request(**_options: str) -> None:
+        pytest.fail("Linear verification must not contact Plane")
+
+    monkeypatch.setattr(Plane, "connect", unexpected_plane_request)
+    monkeypatch.setattr(settings, "TRACKER", "plane")
+    for name in ("PLANE_API_URL", "PLANE_WORKSPACE", "PLANE_PROJECT_ID", "PLANE_API_TOKEN"):
+        monkeypatch.setattr(settings, name, "unused-fixture")
+    assert selfcheck.main(["linear"]) == 1
+    assert "Configure Linear and its team UUID and API key" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
     ("status", "payload", "expected"),
     [
         (200, {"data": {"people": []}}, 0),
