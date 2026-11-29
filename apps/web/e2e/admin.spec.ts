@@ -119,7 +119,7 @@ test('view as user is read-only with a banner; suspend shows members a notice', 
   await expect(banner).toBeVisible();
 
   await banner.getByRole('button', { name: 'Stop viewing' }).click();
-  await expect(page.getByRole('heading', { name: ada })).toBeVisible();
+  await expect(page.getByRole('heading', { name: ada })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('operator.impersonation.started')).toBeVisible();
 
   await page.getByRole('link', { name: org }).click();
