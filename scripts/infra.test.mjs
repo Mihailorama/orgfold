@@ -770,12 +770,9 @@ test('ORGFOLD-98: setup preserves the manually managed backup overlay', () => {
 test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sidecar', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-backup-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const answersFile = join(dir, 'answers.json');
   const envFile = join(dir, 'fixture.env');
   const sshLog = join(dir, 'ssh.log');
   const dockerLog = join(dir, 'docker.log');
-  writeFileSync(answersFile, '{"env":"fixture"}');
-  writeFileSync(join(dir, 'age-keygen'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   writeFileSync(join(dir, 'sops'), '#!/bin/sh\ncat "$DEPLOY_ENV_FILE"\n', { mode: 0o700 });
   writeFileSync(
     join(dir, 'ssh'),
@@ -788,13 +785,12 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
     { mode: 0o700 },
   );
   const run = (command, status = '0', overrides = {}) =>
-    spawnSync(process.execPath, ['scripts/infra.mjs', command, '--answers', answersFile], {
+    spawnSync(process.execPath, ['scripts/infra.mjs', command, 'fixture'], {
       encoding: 'utf8',
       env: {
         ...process.env,
         PATH: `${dir}:${process.env.PATH}`,
         DEPLOY_ENV_FILE: envFile,
-        SOPS_AGE_RECIPIENTS: 'fixture',
         BACKUP_SSH_LOG: sshLog,
         BACKUP_SSH_STATUS: status,
         BACKUP_DOCKER_LOG: dockerLog,
@@ -802,6 +798,10 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
       },
     });
   const destination = 'DEPLOY_HOST=deploy@fixture\nDEPLOY_PATH=/opt/my stack\n';
+  const missing = run('backup', '0', { DEPLOY_HOST: 'local' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /not found: use this installation's encrypted environment/);
+  assert.throws(() => readFileSync(sshLog), { code: 'ENOENT' });
   writeFileSync(envFile, destination);
   const unconfigured = run('backup');
   assert.equal(unconfigured.status, 1);

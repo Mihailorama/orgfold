@@ -149,7 +149,8 @@ Alert thresholds in `infra/otel/alerts.yml` assume these schedules; change both 
 From the checkout used to manage a remote installation, run `pnpm run infra -- backup` for a
 full Postgres backup and an app bucket copy. Run `pnpm run infra -- verify-backup` to compare a
 scratch Postgres restore with the source. Append the environment name when it differs from
-`production`. Stack displays both commands when the server uses the overlay.
+`production`. The commands use the installation's encrypted environment. Stack displays
+both commands when the server uses the overlay.
 
 After updating an existing installation to a release with these commands, refresh the backup
 sidecar from its deploy directory with

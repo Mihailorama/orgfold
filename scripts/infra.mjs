@@ -960,6 +960,35 @@ function installedRelease(env) {
   return manifest;
 }
 
+function runBackup(cmd, envFile) {
+  if (!existsSync(envFile))
+    die(`${envFile} not found: use this installation's encrypted environment`);
+  const current = decrypt(envFile);
+  const host = process.env.DEPLOY_HOST ?? current.DEPLOY_HOST;
+  const project = process.env.COMPOSE_PROJECT_NAME ?? current.COMPOSE_PROJECT_NAME;
+  const path = process.env.DEPLOY_PATH ?? current.DEPLOY_PATH ?? (project && `/opt/${project}`);
+  if (!current.COMPOSE_FILE?.split(':').includes('compose.backup.yaml') || !host || !path) {
+    die('configure the backup overlay on this installation first (docs/backups.md)');
+  }
+  const exec = 'docker compose exec -T backup';
+  const compatible = `${exec} printenv STACK_BACKUP_OPERATIONS | grep -qx 1`;
+  const action =
+    cmd === 'backup'
+      ? `${exec} /backup/bin/backup.sh full && ${exec} /backup/bin/objects.sh backup`
+      : `${exec} /backup/bin/restore-check.sh`;
+  const run = `${compatible} || {
+  echo "Start the updated backup sidecar before running this command (docs/backups.md)" >&2
+  exit 1
+}
+${action}`;
+  const command = `cd ${q(path)} && flock -n -E 5 .deploy.lock sh -c ${q(run)}`;
+  const result =
+    host === 'local' ? spawnSync('sh', ['-c', command], { stdio: 'inherit' }) : ssh(host, command);
+  if (result.status === 5)
+    die('another operation holds the installation lock; retry after it finishes');
+  if (result.status !== 0) die(`${cmd} failed on the target; inspect the output above`);
+}
+
 async function main() {
   process.chdir(ROOT);
   const argv = process.argv.slice(2).filter((x) => x !== '--');
@@ -970,12 +999,14 @@ async function main() {
     argv.filter((x, i) => !x.startsWith('--') && !VALUED.includes(argv[i - 1])),
   );
   const dry = cmd === 'plan' || argv.includes('--dry-run');
-  const backup = cmd === 'backup' || cmd === 'verify-backup';
-  if (cmd === 'init-wiki' && dry) die('init-wiki cannot be run with --dry-run');
-  if (backup && dry) die(`${cmd} cannot be run with --dry-run`);
-  const interactive =
-    !backup && !argv.includes('--yes') && !['verify', 'init-wiki'].includes(cmd) && !dry;
   const envName = words[0] ?? 'production';
+  if (cmd === 'backup' || cmd === 'verify-backup') {
+    if (dry) die(`${cmd} cannot be run with --dry-run`);
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(envName)) die(`invalid environment name: ${envName}`);
+    return runBackup(cmd, process.env.DEPLOY_ENV_FILE ?? `deploy/env/${envName}.enc.env`);
+  }
+  if (cmd === 'init-wiki' && dry) die('init-wiki cannot be run with --dry-run');
+  const interactive = !argv.includes('--yes') && !['verify', 'init-wiki'].includes(cmd) && !dry;
   const file = argv.includes('--answers')
     ? opt('--answers')
     : `deploy/setup/${envName}.answers.json`;
@@ -1014,34 +1045,6 @@ async function main() {
     if (err) die(err);
   }
   const current = decrypt(envFile);
-  if (backup) {
-    const host = process.env.DEPLOY_HOST ?? current.DEPLOY_HOST;
-    const project = process.env.COMPOSE_PROJECT_NAME ?? current.COMPOSE_PROJECT_NAME;
-    const path = process.env.DEPLOY_PATH ?? current.DEPLOY_PATH ?? (project && `/opt/${project}`);
-    if (!current.COMPOSE_FILE?.split(':').includes('compose.backup.yaml') || !host || !path) {
-      die('configure the backup overlay on this installation first (docs/backups.md)');
-    }
-    const exec = 'docker compose exec -T backup';
-    const compatible = `${exec} printenv STACK_BACKUP_OPERATIONS | grep -qx 1`;
-    const action =
-      cmd === 'backup'
-        ? `${exec} /backup/bin/backup.sh full && ${exec} /backup/bin/objects.sh backup`
-        : `${exec} /backup/bin/restore-check.sh`;
-    const run = `${compatible} || {
-      echo "Start the updated backup sidecar before running this command (docs/backups.md)" >&2
-      exit 1
-    }
-    ${action}`;
-    const command = `cd ${q(path)} && flock -n -E 5 .deploy.lock sh -c ${q(run)}`;
-    const result =
-      host === 'local'
-        ? spawnSync('sh', ['-c', command], { stdio: 'inherit' })
-        : ssh(host, command);
-    if (result.status === 5)
-      die('another operation holds the installation lock; retry after it finishes');
-    if (result.status !== 0) die(`${cmd} failed on the target; inspect the output above`);
-    return;
-  }
   if (cmd === 'verify')
     return verify(a, current, { org: opt('--org'), mail: argv.includes('--mail') });
   if (cmd === 'init-wiki') {
