@@ -9,10 +9,12 @@ for (const file of ['../../.env', '../../.env.example']) {
 // The operator console spec (e2e/admin.spec.ts) signs up this operator; the API it starts below
 // inherits the list. Set here once, so the test workers see the same address.
 process.env.E2E_OPERATOR_EMAIL ??= `operator-${Date.now()}@example.com`;
+process.env.E2E_STACK_OPERATOR_EMAIL ??= `stack-operator-${Date.now()}@example.com`;
 process.env.E2E_SSO_OPERATOR_EMAIL ??= `sso-operator-${Date.now()}@example.com`;
 process.env.E2E_SETUP_OPERATOR_EMAIL ??= `setup-operator-${Date.now()}@example.com`;
 process.env.OPERATOR_EMAILS ??= [
   process.env.E2E_OPERATOR_EMAIL,
+  process.env.E2E_STACK_OPERATOR_EMAIL,
   process.env.E2E_SSO_OPERATOR_EMAIL,
   process.env.E2E_SETUP_OPERATOR_EMAIL,
 ].join(',');
