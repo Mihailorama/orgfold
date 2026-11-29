@@ -118,7 +118,7 @@ const llmCliTag = (project, source) =>
 export const modeOf = (a, c) =>
   c.modes.length === 1 ? c.modes[0] : (a.components?.[c.id]?.mode ?? 'skip');
 
-/** Allowed values of the LLM fields, from config/ai-models.json (API providers only). */
+/** Allowed values of the LLM fields, from config/ai-models.json. */
 function choices(key, ca) {
   if (key === 'AI_CONTOUR') return Object.keys(models.contours);
   const rows = (models.contours[ca.AI_CONTOUR] ?? []).filter((r) => {
@@ -146,7 +146,16 @@ export function expandField(f, ca) {
   const env = id.toUpperCase();
   return [
     ...(p.baseUrlEnv
-      ? [{ key: `${env}_BASE_URL`, prompt: 'Base URL of the endpoint', validate: '^https?://' }]
+      ? [
+          {
+            key: `${env}_BASE_URL`,
+            prompt:
+              p.kind === 'local'
+                ? 'Base URL of the separate GPU server'
+                : 'Base URL of the endpoint',
+            validate: '^https?://',
+          },
+        ]
       : []),
     ...('apiKeyEnv' in p ? [{ ...f, key: `${env}_API_KEY` }] : []),
   ];

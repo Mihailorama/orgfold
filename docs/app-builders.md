@@ -124,9 +124,10 @@ STAFF_AGENT_MODEL_KEY_SECOND=<second-inference-key>
 
 Re-run `pnpm run infra -- <environment>` to deploy. The installer generates the OAuth callbacks,
 sign-in proxies, dashboard routes and named storage. For internal TLS, use the same app CA the
-base install saved on the server and trust it in staff browsers. Use a separate inference
-credential for each seat. For a private Ollama endpoint that accepts any key, give each seat a
-different random value and keep the endpoint on your private network.
+base install saved on the server and trust it in staff browsers. Connect a tool-capable API or a
+model server on a separate GPU host. Use a separate inference credential for each seat. For a
+private Ollama endpoint that accepts any key, give each seat a different random value and keep
+the endpoint on your private network.
 
 Docker allocates a separate network for each seat. If setup reports `all predefined address pools
 have been fully subnetted`, provide enough free, non-overlapping Docker subnets before retrying.

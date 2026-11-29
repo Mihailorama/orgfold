@@ -53,12 +53,13 @@ Setup asks only for the base. Add other components later from Stack or with
 
 1. The product: its name (the app's `APP_NAME`) and a sentence or two about it, and your e-mail:
    the operator console's admin (`OPERATOR_EMAILS`, docs/admin.md).
-2. Connect an AI model after setup in **Stack → Model** (docs/admin.md). You can sign in to a
-   ChatGPT or Claude subscription or enter an API key. Setup runs llm-cli (2 GiB) for subscription
-   sign-ins and builds its image on the server from `services/llm-cli` (docs/llm-providers.md).
-   You can also run `pnpm run infra -- add llm` to configure a model from the terminal. For
-   subscriptions, it uses `claude setup-token` or opens Codex's device-code sign-in with a
-   temporary `CODEX_HOME`.
+2. Connect an AI model after setup. Use **Stack → Model** for the planner's provider API key or a supported
+   ChatGPT or Claude CLI subscription. The subscription bridge runs in llm-cli on the Orgfold
+   server and sends requests to the vendor. For self-hosted inference, run the model on a separate
+   GPU server, on your own infrastructure or with a GPU hosting provider. Run
+   `pnpm run infra -- add llm` to configure that endpoint from the management checkout. Staff
+   workflows that call tools need a provider endpoint with tool calling. See
+   [model providers](llm-providers.md) and [staff workspaces](app-builders.md).
 3. The server's address (IP, host name or an alias from `~/.ssh/config`), and the admin user.
 4. The app's address. Setup uses the operator's email for the temporary address it derives from
    the server's public IPv4. For a domain you control, enter the email for public TLS or choose
@@ -79,15 +80,15 @@ The run ends with a receipt: what is installed and where, what is connected, and
 added yet with the command that adds it. Each component below can be added later: **install** it
 on the server, **connect** one you already have, or **skip** it.
 
-| Component | Install (on the server)                      | Connect                                      | Skip                         |
-| --------- | -------------------------------------------- | -------------------------------------------- | ---------------------------- |
-| Postgres  | Postgres 17 (`db` profile)                   | owner URL, app URL, Temporal's role          | -                            |
-| S3        | SeaweedFS (`s3` profile), `s3.<domain>`      | endpoint, bucket, keys (AWS, R2, ...)        | -                            |
-| SMTP      | -                                            | `SMTP_URL`, verified sender                  | First sign-in via setup link |
-| Analytics | Umami (`analytics`), `umami.<domain>`        | PostHog key and host                         | off                          |
-| LLM       | llm-cli for a subscription (Claude, ChatGPT) | provider, model, key (config/ai-models.json) | AI features off              |
-| Vault     | Vaultwarden (`vault`), `vault.<domain>`      | Bitwarden Cloud or your Vaultwarden          | -                            |
-| CRM       | Twenty (`crm`), `crm.<domain>`               | your Twenty: address and API key             | no CRM                       |
+| Component | Install (on the server)                 | Connect                                                 | Skip                         |
+| --------- | --------------------------------------- | ------------------------------------------------------- | ---------------------------- |
+| Postgres  | Postgres 17 (`db` profile)              | owner URL, app URL, Temporal's role                     | -                            |
+| S3        | SeaweedFS (`s3` profile), `s3.<domain>` | endpoint, bucket, keys (AWS, R2, ...)                   | -                            |
+| SMTP      | -                                       | `SMTP_URL`, verified sender                             | First sign-in via setup link |
+| Analytics | Umami (`analytics`), `umami.<domain>`   | PostHog key and host                                    | off                          |
+| LLM       | -                                       | Provider API, CLI subscription or separate GPU endpoint | AI features off              |
+| Vault     | Vaultwarden (`vault`), `vault.<domain>` | Bitwarden Cloud or your Vaultwarden                     | -                            |
+| CRM       | Twenty (`crm`), `crm.<domain>`          | your Twenty: address and API key                        | no CRM                       |
 
 For managed S3, enter the complete endpoint, including any path prefix, for example
 `https://storage.example.com/storage/v1/s3`. Enter the complete browser upload endpoint too.
