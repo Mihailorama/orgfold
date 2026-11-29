@@ -24,6 +24,15 @@ const env = {
   BETTER_AUTH_SECRET: 'b'.repeat(64),
 };
 
+test('managed staff proxy bounds the lifetime of a connection authorized at upgrade', () => {
+  const caddy = readFileSync(new URL('../deploy/Caddyfile', import.meta.url), 'utf8');
+  const staffProxy = caddy.split('(staff_workspace) {')[1].split('\n{$APP_DOMAIN}', 1)[0];
+  assert.match(
+    staffProxy,
+    /forward_auth api:3000 [\s\S]+reverse_proxy \{args\[2\]\} \{\s+stream_timeout 1m\b/,
+  );
+});
+
 test('managed seats get distinct state and credentials with ingress through the existing gate', () => {
   const out = staffDeployment(env, compose);
   assert.match(

@@ -150,6 +150,9 @@ Set `SSO_STAFF_AGENT_GATE_SECRET`. A deployment with a hand-written gateway also
 callbacks in `SSO_STAFF_AGENT_GATE_REDIRECT_URIS`. The `staff-agent-gate` client gives each assigned
 member their own `agent-workspace:<seat>` group. Removing a member from the staff organization
 denies the next authorized gateway request, and organization suspension and 2FA apply.
+Dashboard WebSockets through `staff_workspace` reconnect once per minute, and the gateway checks
+current membership on each reconnect. After removal, an already open WebSocket can stay connected
+until its current minute ends.
 For a seat configured as a name string in an earlier build, add the membership ID before the
 employee signs in. The API starts with the old configuration and keeps that seat and any old
 project grant without a membership ID disabled.

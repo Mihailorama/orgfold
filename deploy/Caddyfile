@@ -58,7 +58,9 @@
 					header_up Authorization "Bearer {http.request.header.X-Auth-Request-Access-Token}"
 					header_up -Cookie
 				}
+				# Upgraded connections must reconnect through live membership checks.
 				reverse_proxy {args[2]} {
+					stream_timeout 1m
 					header_up Authorization "Bearer {args[3]}"
 					header_up -Cookie
 					header_up -X-Auth-Request-Access-Token
