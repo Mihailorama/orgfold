@@ -779,14 +779,14 @@ services:
       DISABLE_TELEMETRY: "true"
       # Invitations and password resets; no host = no mail (copy the invite link by hand).
       MAIL_DRIVER: smtp
-      # The deploy stages all company fields together. An empty staged credential is deliberate.
-      SMTP_HOST: ${DOCMOST_COMPANY_SMTP_HOST-${DOCMOST_SMTP_HOST:-}}
-      SMTP_PORT: ${DOCMOST_COMPANY_SMTP_PORT-${DOCMOST_SMTP_PORT:-587}}
-      SMTP_SECURE: ${DOCMOST_COMPANY_SMTP_SECURE-${DOCMOST_SMTP_SECURE:-false}}
-      SMTP_USERNAME: ${DOCMOST_COMPANY_SMTP_USERNAME-${DOCMOST_SMTP_USERNAME:-}}
-      SMTP_PASSWORD: ${DOCMOST_COMPANY_SMTP_PASSWORD-${DOCMOST_SMTP_PASSWORD:-}}
-      MAIL_FROM_ADDRESS: ${DOCMOST_COMPANY_MAIL_FROM_ADDRESS-${DOCMOST_MAIL_FROM:-}}
-      MAIL_FROM_NAME: ${DOCMOST_COMPANY_MAIL_FROM_NAME:-Docmost}
+      DOCMOST_COMPANY_MAIL: ${DOCMOST_COMPANY_MAIL:-}
+      SMTP_HOST: ${DOCMOST_SMTP_HOST:-}
+      SMTP_PORT: ${DOCMOST_SMTP_PORT:-587}
+      SMTP_SECURE: ${DOCMOST_SMTP_SECURE:-false}
+      SMTP_USERNAME: ${DOCMOST_SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${DOCMOST_SMTP_PASSWORD:-}
+      MAIL_FROM_ADDRESS: ${DOCMOST_MAIL_FROM:-}
+      MAIL_FROM_NAME: Docmost
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/health"]
       interval: 10s
@@ -1474,8 +1474,20 @@ configs:
   # managed staff configs
   docmost_mail_log:
     content: |
-      // The pinned Docmost SMTP driver logs recipient addresses and raw SMTP replies.
       if (/[/]dist[/]main(?:[.]js)?$/.test(process.argv[1] ?? '')) {
+        // Apply one complete profile so Compose overrides cannot mix hosts and credentials.
+        const raw = process.env.DOCMOST_COMPANY_MAIL;
+        delete process.env.DOCMOST_COMPANY_MAIL;
+        if (raw) {
+          let profile;
+          try { profile = JSON.parse(raw); } catch { throw new Error('Invalid Docmost company mail profile'); }
+          for (const key of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD', 'MAIL_FROM_ADDRESS', 'MAIL_FROM_NAME']) {
+            if (typeof profile?.[key] !== 'string') throw new Error('Invalid Docmost company mail profile');
+            process.env[key] = profile[key];
+          }
+          process.env.SMTP_SECURE = 'true';
+        }
+        // The pinned SMTP driver logs recipient addresses and raw SMTP replies.
         const { SmtpDriver } = require('/app/apps/server/dist/integrations/mail/drivers/smtp.driver.js');
         const send = SmtpDriver.prototype.sendMail;
         if (typeof send !== 'function') throw new Error('Docmost SMTP driver changed');

@@ -6,6 +6,7 @@ export const solidtimeMailKeys = [
 ];
 
 export const docmostMailKeys = [
+  'DOCMOST_COMPANY_MAIL',
   'DOCMOST_COMPANY_SMTP_HOST',
   'DOCMOST_COMPANY_SMTP_PORT',
   'DOCMOST_COMPANY_SMTP_SECURE',
@@ -106,12 +107,13 @@ export function docmostMail(env) {
   return {
     SMTP_URL: smtp,
     MAIL_FROM: sender,
-    DOCMOST_COMPANY_SMTP_HOST: url.hostname.replace(/^\[|\]$/g, ''),
-    DOCMOST_COMPANY_SMTP_PORT: Number(url.port) ? url.port : '465',
-    DOCMOST_COMPANY_SMTP_SECURE: 'true',
-    DOCMOST_COMPANY_SMTP_USERNAME: username,
-    DOCMOST_COMPANY_SMTP_PASSWORD: password,
-    DOCMOST_COMPANY_MAIL_FROM_ADDRESS: address,
-    DOCMOST_COMPANY_MAIL_FROM_NAME: name,
+    DOCMOST_COMPANY_MAIL: JSON.stringify({
+      SMTP_HOST: url.hostname.replace(/^\[|\]$/g, ''),
+      SMTP_PORT: Number(url.port) ? url.port : '465',
+      SMTP_USERNAME: username,
+      SMTP_PASSWORD: password,
+      MAIL_FROM_ADDRESS: address,
+      MAIL_FROM_NAME: name,
+    }),
   };
 }

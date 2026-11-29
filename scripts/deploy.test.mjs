@@ -478,9 +478,8 @@ esac`,
     'COMPOSE_PROFILES=llm-cli,docmost\nSMTP_URL=smtps://company:p%24ss%23word@smtp.example.test\nMAIL_FROM=Orbit <mail@example.test>\n';
   staffConfig = companySmtps;
   run('old.example.test', 'd', ['--version', 'v7', '--skip-backup']);
-  assert.match(read('secrets.env'), /^DOCMOST_COMPANY_SMTP_HOST="smtp\.example\.test"$/m);
-  assert.match(read('secrets.env'), /^DOCMOST_COMPANY_SMTP_PASSWORD="p\$\$ss#word"$/m);
-  assert.match(read('secrets.env'), /^DOCMOST_COMPANY_MAIL_FROM_NAME="Orbit"$/m);
+  assert.match(read('secrets.env'), /^DOCMOST_COMPANY_MAIL=/m);
+  assert.doesNotMatch(read('secrets.env'), /^DOCMOST_COMPANY_SMTP_/m);
   const wikiConfig = (overrides) =>
     JSON.parse(
       execFileSync(
@@ -507,11 +506,12 @@ esac`,
     );
   const runtime = wikiConfig();
   const wiki = runtime.services.docmost.environment;
-  assert.equal(wiki.SMTP_SECURE, 'true');
-  assert.equal(wiki.SMTP_PORT, '465');
   // Compose's config output escapes dollars so the rendered file can be used as input again.
-  assert.equal(wiki.SMTP_PASSWORD, 'p$$ss#word');
-  assert.equal(wiki.MAIL_FROM_ADDRESS, 'mail@example.test');
+  const profile = JSON.parse(wiki.DOCMOST_COMPANY_MAIL);
+  assert.equal(profile.SMTP_PORT, '465');
+  assert.equal(profile.SMTP_HOST, 'smtp.example.test');
+  assert.equal(profile.SMTP_PASSWORD, 'p$$ss#word');
+  assert.equal(profile.MAIL_FROM_ADDRESS, 'mail@example.test');
   assert.ok(
     runtime.services.docmost.configs.some(
       ({ source, target }) =>
@@ -525,10 +525,10 @@ esac`,
   const partialOverride = wikiConfig({
     DOCMOST_SMTP_HOST: 'other.example.test',
     DOCMOST_SMTP_SECURE: 'false',
+    DOCMOST_COMPANY_SMTP_HOST: 'other-derived.example.test',
   }).services.docmost.environment;
-  assert.equal(partialOverride.SMTP_HOST, 'smtp.example.test');
-  assert.equal(partialOverride.SMTP_SECURE, 'true');
-  assert.equal(partialOverride.SMTP_PASSWORD, wiki.SMTP_PASSWORD);
+  assert.equal(partialOverride.DOCMOST_COMPANY_MAIL, wiki.DOCMOST_COMPANY_MAIL);
+  assert.equal(partialOverride.SMTP_PASSWORD, '');
 
   staffConfig = `${read('secrets.env')}DOCMOST_SMTP_HOST=smtp.dedicated.example.test\n`;
   run('old.example.test', 'e', ['--version', 'v8', '--skip-backup']);
