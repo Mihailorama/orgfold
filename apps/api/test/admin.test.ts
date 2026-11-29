@@ -583,6 +583,25 @@ describe('stack (docs/admin.md "Stack")', () => {
       'local-dev-twenty-key',
     );
     expect(() => openSecret(cipher, `stack-plan/${plan.id}/crm/OTHER`)).toThrow();
+    // crm is not added (crm:skip in STACK_MODES of .env.example): removing it plans nothing.
+    const same = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'skip' });
+    expect(same.statusCode).toBe(409);
+  });
+
+  it('claims an approved plan once across CLI processes and locks its connection fields', async () => {
+    const made = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'connect' });
+    expect(made.statusCode).toBe(201);
+    const plan = made.json() as { id: string };
+    const enter = (values: object) =>
+      call(op, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/crm`, { values });
+    expect(
+      (
+        await enter({
+          TWENTY_API_URL: 'https://crm.example.com',
+          TWENTY_API_KEY: 'local-dev-twenty-key',
+        })
+      ).statusCode,
+    ).toBe(200);
     // Changed after approval: approved again before it can run.
     await db.update(stackPlans).set({ status: 'approved' }).where(eq(stackPlans.id, plan.id));
     const cli = stackCli;
@@ -615,9 +634,6 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).json()).toMatchObject({
       status: 'ready',
     });
-    // crm is not added (crm:skip in STACK_MODES of .env.example): removing it plans nothing.
-    const same = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'skip' });
-    expect(same.statusCode).toBe(409);
   }, 60_000); // Exercises the real SSH-side CLI across independent Node processes.
 
   it('stores the connection default as part of the approved plan', async () => {
