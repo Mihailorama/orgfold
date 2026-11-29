@@ -773,11 +773,18 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
   const answersFile = join(dir, 'answers.json');
   const envFile = join(dir, 'fixture.env');
   const sshLog = join(dir, 'ssh.log');
+  const dockerLog = join(dir, 'docker.log');
   writeFileSync(answersFile, '{"env":"fixture"}');
+  writeFileSync(join(dir, 'age-keygen'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   writeFileSync(join(dir, 'sops'), '#!/bin/sh\ncat "$DEPLOY_ENV_FILE"\n', { mode: 0o700 });
   writeFileSync(
     join(dir, 'ssh'),
     '#!/bin/sh\n[ "$1" = -V ] && exit 0\nprintf "%s\\n" "$@" > "$BACKUP_SSH_LOG"\nexit "$BACKUP_SSH_STATUS"\n',
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    join(dir, 'docker'),
+    '#!/bin/sh\nif [ "$5" = printenv ]; then echo 1; else printf "%s\\n" "$PWD" "$*" > "$BACKUP_DOCKER_LOG"; fi\n',
     { mode: 0o700 },
   );
   const run = (command, status = '0', overrides = {}) =>
@@ -790,6 +797,7 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
         SOPS_AGE_RECIPIENTS: 'fixture',
         BACKUP_SSH_LOG: sshLog,
         BACKUP_SSH_STATUS: status,
+        BACKUP_DOCKER_LOG: dockerLog,
         ...overrides,
       },
     });
@@ -819,6 +827,21 @@ test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sid
   assert.match(check, /deploy@staging\ncd '\/opt\/staging'/);
   assert.match(check, /backup \/backup\/bin\/restore-check\.sh/);
   assert.doesNotMatch(check, /\/backup\/bin\/restore\.sh/);
+  writeFileSync(
+    envFile,
+    'DEPLOY_HOST=deploy@fixture\nCOMPOSE_PROJECT_NAME=ops-fixture\nCOMPOSE_FILE=compose.yaml:compose.backup.yaml\n',
+  );
+  const defaultPath = run('verify-backup');
+  assert.equal(defaultPath.status, 0, defaultPath.stderr);
+  const defaultRemote = readFileSync(sshLog, 'utf8');
+  assert.match(defaultRemote, /cd '\/opt\/ops-fixture'/);
+  const local = run('verify-backup', '0', { DEPLOY_HOST: 'local', DEPLOY_PATH: dir });
+  assert.equal(local.status, 0, local.stderr);
+  assert.equal(readFileSync(sshLog, 'utf8'), defaultRemote);
+  assert.equal(
+    readFileSync(dockerLog, 'utf8'),
+    `${dir}\ncompose exec -T backup /backup/bin/restore-check.sh\n`,
+  );
 });
 
 test('ORGFOLD-98: an init-wiki dry run never reads owner credentials or invokes SSH', (t) => {

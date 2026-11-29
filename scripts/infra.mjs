@@ -1016,7 +1016,8 @@ async function main() {
   const current = decrypt(envFile);
   if (backup) {
     const host = process.env.DEPLOY_HOST ?? current.DEPLOY_HOST;
-    const path = process.env.DEPLOY_PATH ?? current.DEPLOY_PATH;
+    const project = process.env.COMPOSE_PROJECT_NAME ?? current.COMPOSE_PROJECT_NAME;
+    const path = process.env.DEPLOY_PATH ?? current.DEPLOY_PATH ?? (project && `/opt/${project}`);
     if (!current.COMPOSE_FILE?.split(':').includes('compose.backup.yaml') || !host || !path) {
       die('configure the backup overlay on this installation first (docs/backups.md)');
     }
@@ -1031,7 +1032,11 @@ async function main() {
       exit 1
     }
     ${action}`;
-    const result = ssh(host, `cd ${q(path)} && flock -n -E 5 .deploy.lock sh -c ${q(run)}`);
+    const command = `cd ${q(path)} && flock -n -E 5 .deploy.lock sh -c ${q(run)}`;
+    const result =
+      host === 'local'
+        ? spawnSync('sh', ['-c', command], { stdio: 'inherit' })
+        : ssh(host, command);
     if (result.status === 5)
       die('another operation holds the installation lock; retry after it finishes');
     if (result.status !== 0) die(`${cmd} failed on the target; inspect the output above`);
