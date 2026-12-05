@@ -10,6 +10,6 @@
     "typecheck:fast": "tsrs --noEmit -p ."
   },
   "devDependencies": {
-    "@types/node": "^22.19.0"
+    "@types/node": "^22.20.7"
   }
 }
