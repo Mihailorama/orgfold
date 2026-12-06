@@ -19,7 +19,7 @@ import { ACCEPTANCE_REQUIRED, hasAccepted, LEGAL } from './legal.ts';
 import { mfaGuard } from './mfa.ts';
 import { operatorGuard } from './operator-guard.ts';
 import { assertAllowedEmail } from './signup-guard.ts';
-import { ssoClaims, ssoClientIds } from './sso.ts';
+import { hashSsoToken, requireStaffMfa, ssoClaims, ssoClientIds, staffToolId } from './sso.ts';
 import { type CrmEvent, startCrmSync, startSendEmail } from './temporal.ts';
 
 /** Renders in the request's language and starts the worker's SendEmailWorkflow; that is all. */
@@ -105,7 +105,10 @@ export const auth = betterAuth({
   trustedOrigins: allowedOrigins,
   database: drizzleAdapter(db, { provider: 'pg', schema }),
   // Lifetime from config/legal.json: the cookie policy states the same duration (docs/legal.md).
-  session: { expiresIn: LEGAL.sessionDays * 24 * 60 * 60 },
+  session: {
+    expiresIn: LEGAL.sessionDays * 24 * 60 * 60,
+    additionalFields: { mfaVerified: { type: 'boolean', defaultValue: false, input: false } },
+  },
   // The CRM person is synced once the email is verified (here, or below for SSO users the IdP
   // vouches for): an unverified sign-up must not claim a CRM person who has that email.
   // Referral the sign-up came with (docs/growth.md); only a well-formed code is stored.
@@ -126,6 +129,16 @@ export const auth = betterAuth({
   // Disposable addresses (signup-guard.ts) are refused on every user write: email sign-up, SSO,
   // operator-created users and an email change. Invitations are checked in organizationHooks.
   databaseHooks: {
+    session: {
+      create: {
+        before: async (data, ctx) => {
+          const path = ctx?.path;
+          const verified =
+            path === '/two-factor/verify-totp' || path === '/two-factor/verify-backup-code';
+          return { data: { ...data, mfaVerified: verified } };
+        },
+      },
+    },
     user: {
       create: {
         // A code sign-up sends no name; mails and invitations greet by it, so start with the
@@ -303,9 +316,23 @@ export const auth = betterAuth({
       scopes: ['openid', 'profile', 'email', 'offline_access', 'groups'],
       allowDynamicClientRegistration: false,
       cachedTrustedClients: ssoClientIds,
-      customIdTokenClaims: ({ user, metadata }) => ssoClaims(user, !!metadata?.staffSso),
-      customUserInfoClaims: ({ user, jwt }) =>
-        ssoClaims(user, ssoClientIds.has(String(jwt.azp ?? jwt.client_id))),
+      storeTokens: { hash: hashSsoToken },
+      // This runs before token creation, including refresh and requests without openid.
+      customTokenResponseFields: async ({ user, metadata, grantType, verificationValue }) => {
+        const toolId = staffToolId(metadata);
+        if (!toolId) return {};
+        if (!user) throw new APIError('FORBIDDEN', { message: 'staff sign-in required' });
+        if (grantType === 'authorization_code') {
+          await requireStaffMfa(user.id, verificationValue?.sessionId);
+        }
+        await ssoClaims(user, toolId);
+        return {};
+      },
+      customIdTokenClaims: ({ user, metadata }) => ssoClaims(user, staffToolId(metadata)),
+      customUserInfoClaims: ({ user, jwt }) => {
+        const toolId = String(jwt.azp ?? jwt.client_id);
+        return ssoClaims(user, ssoClientIds.has(toolId) ? toolId : undefined);
+      },
     }),
   ],
   // Rate limiting is done by @fastify/rate-limit backed by Redis (shared across replicas).

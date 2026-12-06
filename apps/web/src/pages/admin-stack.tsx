@@ -23,6 +23,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { authClient } from '@/lib/auth';
@@ -196,6 +203,8 @@ function StackBody({ stack }: { stack: Stack }) {
           ) : null;
         })}
 
+      <TeamToolAccess />
+
       {free.length > 0 && (
         <section className="space-y-3" aria-labelledby="stack-add">
           <div className="space-y-1">
@@ -210,6 +219,172 @@ function StackBody({ stack }: { stack: Stack }) {
         </section>
       )}
     </>
+  );
+}
+
+type ToolRole = 'member' | 'admin';
+type TeamAccess = {
+  operator: boolean;
+  tools: {
+    id: string;
+    name: string;
+    connected: boolean;
+    roles: ToolRole[];
+    role: ToolRole | null;
+  }[];
+};
+type Person = { id: string; email: string; name: string };
+
+function TeamToolAccess() {
+  const cache = useQueryClient();
+  const [search, setSearch] = useState('');
+  const [person, setPerson] = useState<Person>();
+  const q = search.trim();
+  const people = useQuery({
+    queryKey: ['admin', 'stack', 'people', q],
+    queryFn: () =>
+      api<{ items: Person[] }>(`/api/admin/users?${new URLSearchParams({ q, limit: '10' })}`),
+    enabled: q.length >= 2 && !person,
+  });
+  const access = useQuery({
+    queryKey: ['admin', 'stack', 'access', person?.id],
+    queryFn: () => api<TeamAccess>(`/api/admin/stack/access/${encodeURIComponent(person!.id)}`),
+    enabled: !!person,
+  });
+  const change = useMutation({
+    mutationFn: ({ id, tool, role }: { id: string; tool: string; role: ToolRole | null }) =>
+      api(`/api/admin/stack/access/${encodeURIComponent(id)}/${encodeURIComponent(tool)}`, {
+        method: 'PUT',
+        json: { role },
+      }),
+    onSuccess: async (_, { id, role }) => {
+      await cache.invalidateQueries({ queryKey: ['admin', 'stack', 'access', id] });
+      toast.success(role ? 'Tool access saved' : 'Tool access revoked');
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
+  return (
+    <Section
+      title="Team tool access"
+      description="Choose which tools each team member can open. After you revoke access, existing sessions end when the tool expires them."
+    >
+      <div className="space-y-3">
+        {person ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="min-w-0 break-all text-sm">
+                {person.name} ({person.email})
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setPerson(undefined);
+                  setSearch('');
+                }}
+              >
+                Change person
+              </Button>
+            </div>
+            <QueryView query={access} errorTitle="Could not load tool access">
+              {({ operator, tools }) => (
+                <>
+                  {operator && (
+                    <p className="text-sm text-muted-foreground">
+                      Operators have access to all tools. Removing a saved grant affects access only
+                      after this person stops being an operator.
+                    </p>
+                  )}
+                  {tools.length ? (
+                    <div className="space-y-2">
+                      {tools.map((tool) => (
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2"
+                          key={tool.id}
+                        >
+                          <Label htmlFor={`tool-access-${tool.id}`}>
+                            {tool.name}
+                            {!tool.connected && ' (disconnected)'}
+                          </Label>
+                          <Select
+                            value={tool.role ?? 'none'}
+                            disabled={change.isPending}
+                            onValueChange={(value) =>
+                              change.mutate({
+                                id: person.id,
+                                tool: tool.id,
+                                role: tool.roles.find((role) => role === value) ?? null,
+                              })
+                            }
+                          >
+                            <SelectTrigger id={`tool-access-${tool.id}`}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">No access</SelectItem>
+                              {tool.roles.map((role) => (
+                                <SelectItem
+                                  key={role}
+                                  value={role}
+                                  disabled={!tool.connected || operator}
+                                >
+                                  {role === 'admin' ? 'Admin' : 'Member'}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    !operator && (
+                      <p className="text-sm text-muted-foreground">
+                        No connected tools support team access yet.
+                      </p>
+                    )
+                  )}
+                </>
+              )}
+            </QueryView>
+          </>
+        ) : (
+          <>
+            <Label htmlFor="stack-access-person">Find a person</Label>
+            <Input
+              id="stack-access-person"
+              placeholder="Search by name or email"
+              value={search}
+              maxLength={200}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            {q.length >= 2 && (
+              <QueryView query={people} errorTitle="Could not search users">
+                {({ items }) =>
+                  items.length ? (
+                    <ul className="space-y-1">
+                      {items.map((item) => (
+                        <li key={item.id}>
+                          <Button
+                            variant="ghost"
+                            className="h-auto max-w-full whitespace-normal break-all text-left"
+                            onClick={() => setPerson(item)}
+                          >
+                            {item.name} ({item.email})
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">No matching users.</p>
+                  )
+                }
+              </QueryView>
+            )}
+          </>
+        )}
+      </div>
+    </Section>
   );
 }
 

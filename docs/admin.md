@@ -54,6 +54,12 @@ the account's role to `user`.
   session created by the user, not by an operator), created.
 - **User**: organizations and roles, sign-in methods, passkeys, active sessions (start, expiry,
   IP, device; never tokens; operator views marked), and the operator actions on this account.
+- **Team tool access** (ORGFOLD-97): in Stack, find an existing person and choose Member, Admin
+  (when supported), or No access for each tool with team SSO enabled. Grafana maps Member to Viewer.
+  Operators already have access to every tool. Changing access requires an operator session
+  verified with a two-factor code. Team members also need a verified email and two-factor authentication. The platform audit records `operator.staff_tool.grant` and
+  `operator.staff_tool.revoke`. Revocation stops new and refreshed tokens. A session the tool
+  already opened lasts until the tool expires it.
 - **Stack**: every available component of `config/components.json` (its `title`), grouped as
   application, base, product tools and team tools, with how it runs here (on this server,
   connected, not added) and whether it answers now: the database and Redis by a query, S3 by

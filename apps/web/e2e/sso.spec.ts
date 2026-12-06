@@ -1,30 +1,41 @@
 // Staff single sign-on (docs/sso.md): a signed-out operator opens Grafana, is sent to the app's
 // sign-in, signs in once (code, then two-factor) and lands in Grafana as Admin, no Grafana login.
-import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { expect, type Page, test } from '@playwright/test';
 import * as OTPAuth from 'otpauth';
 import { acceptTerms, signIn } from './mail';
 
 const grafana = process.env.E2E_GRAFANA_URL;
 test.skip(!grafana, 'needs Grafana started for SSO (docs/sso.md "Test it")');
-test.describe.configure({ timeout: 120_000 });
+test.describe.configure({ timeout: 180_000 });
 
-test('an operator signs in to Grafana through the app', async ({ browser }) => {
+async function enroll(page: Page, email: string, organization: string) {
+  await signIn(page, email);
+  await acceptTerms(page);
+  await page.getByLabel('Organization name').fill(organization);
+  await page.getByRole('button', { name: 'Create organization' }).click();
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await page.goto('/settings/security');
+  await page.getByRole('button', { name: 'Set up two-factor' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  const secret = (await page.getByTestId('totp-secret').textContent()) ?? '';
+  const totp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret) });
+  await page.getByLabel('Code from the app').fill(totp.generate());
+  await page.getByRole('button', { name: 'Turn on' }).click();
+  const backupCode = await page
+    .getByRole('list', { name: 'Backup codes' })
+    .getByRole('listitem')
+    .first()
+    .textContent();
+  await page.getByRole('button', { name: 'Done' }).click();
+  return backupCode!;
+}
+
+test('Stack grants and revokes team access to Grafana', async ({ browser }) => {
   const email = process.env.E2E_SSO_OPERATOR_EMAIL!;
   // Tools need what the operator console needs: an operator with two-factor on.
   const setup = await (await browser.newContext()).newPage();
-  await signIn(setup, email);
-  await acceptTerms(setup);
-  await setup.getByLabel('Organization name').fill('Ops');
-  await setup.getByRole('button', { name: 'Create organization' }).click();
-  await expect(setup.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
-  await setup.goto('/settings/security');
-  await setup.getByRole('button', { name: 'Set up two-factor' }).click();
-  await setup.getByRole('button', { name: 'Continue' }).click();
-  const secret = (await setup.getByTestId('totp-secret').textContent()) ?? '';
-  const totp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret) });
-  await setup.getByLabel('Code from the app').fill(totp.generate());
-  await setup.getByRole('button', { name: 'Turn on' }).click();
-  await setup.getByRole('button', { name: 'Done' }).click();
+  const backupCode = await enroll(setup, email, 'Ops');
 
   // A fresh browser: Grafana sends it to the app, which asks for the sign-in.
   const page = await (await browser.newContext()).newPage();
@@ -32,9 +43,8 @@ test('an operator signs in to Grafana through the app', async ({ browser }) => {
   await expect(page).toHaveURL(/\/sign-in\?.*client_id=grafana/);
   await signIn(page, email, { open: false });
   await expect(page.getByRole('heading', { name: 'Two-factor authentication' })).toBeVisible();
-  // A new time step: the setup's code is spent (each TOTP code works once, mfa.ts).
-  await page.waitForTimeout(((30 - (Math.floor(Date.now() / 1000) % 30)) % 30) * 1000 + 1000);
-  await page.getByLabel('Authentication code').fill(totp.generate());
+  await page.getByRole('button', { name: 'Use a backup code' }).click();
+  await page.getByLabel('Backup code').fill(backupCode);
   await page.getByRole('button', { name: 'Verify' }).click();
 
   // Grafana's first sign-in also creates its user and keys: give it time.
@@ -44,4 +54,37 @@ test('an operator signs in to Grafana through the app', async ({ browser }) => {
   expect((await me.json()).email).toBe(email);
   const orgs = await (await page.request.get(`${grafana}/api/user/orgs`)).json();
   expect(orgs[0].role).toBe('Admin');
+
+  const memberEmail = `sso-member-${randomUUID()}@example.com`;
+  const memberContext = await browser.newContext();
+  const member = await memberContext.newPage();
+  await enroll(member, memberEmail, 'SSO Team');
+  await setup.goto('/admin/stack');
+  await setup.getByLabel('Find a person').fill(memberEmail);
+  await setup.getByRole('button', { name: new RegExp(memberEmail) }).click();
+  const role = setup.getByRole('combobox', { name: 'Grafana' });
+  await role.click();
+  await setup.getByRole('option', { name: 'Member', exact: true }).click();
+  await expect(role).toHaveText('Member');
+
+  await member.goto(`${grafana}/login`);
+  await expect(member).toHaveURL(new RegExp(`^${grafana}/(?!login)`), { timeout: 30_000 });
+  const memberOrgs = await (await member.request.get(`${grafana}/api/user/orgs`)).json();
+  expect(memberOrgs[0].role).toBe('Viewer');
+
+  await role.click();
+  await setup.getByRole('option', { name: 'No access' }).click();
+  await expect(role).toHaveText('No access');
+  await memberContext.clearCookies({ name: /^grafana_/ });
+  const refused = member.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === '/login/generic_oauth' &&
+      url.searchParams.has('code') &&
+      url.searchParams.has('state')
+    );
+  });
+  await member.goto(`${grafana}/login`);
+  await refused;
+  expect((await member.request.get(`${grafana}/api/user`)).status()).toBe(401);
 });

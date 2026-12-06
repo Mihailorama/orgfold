@@ -643,6 +643,11 @@ class PrivacyActivities:
             ),
             ("two_factor", "select * from two_factor where user_id = $1", [uid]),
             ("passkey", "select * from passkey where user_id = $1", [uid]),
+            (
+                "staff_tool_grants",
+                "select tool_id, role from staff_tool_grants where user_id = $1",
+                [uid],
+            ),
             # Lite Telegram support: which Telegram user and topic (deleted with the user).
             (
                 "telegram_support_users",
