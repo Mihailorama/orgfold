@@ -1,12 +1,8 @@
-// Staff single sign-on (docs/sso.md): the app is the OpenID Connect provider for the web UIs of
-// the bundled tools (Grafana, Temporal UI, Langfuse, ...). Only operators (OPERATOR_EMAILS) get
-// tokens for these clients; they carry `groups: ["operators"]` for the tools' role mapping.
-// A client exists when both SSO_<ID>_SECRET and SSO_<ID>_REDIRECT_URIS are set; the API writes
-// it at start (syncSsoClients), so there is no client admin UI and nothing to click.
+// Staff single sign-on into the tools (docs/sso.md, ORGFOLD-97).
 import { createHash } from 'node:crypto';
-import { oauthClient } from '@app/db';
+import { oauthClient, session, staffToolGrants } from '@app/db';
 import { APIError } from 'better-auth/api';
-import { inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from './db.ts';
 import { env } from './env.ts';
 import { isListedOperator } from './operator-guard.ts';
@@ -21,6 +17,22 @@ export const SSO_TOOLS = [
   'postiz',
   'oauth2-proxy',
 ] as const;
+
+export const STAFF_TOOL_ROLES = ['member', 'admin'] as const;
+type StaffToolRole = (typeof STAFF_TOOL_ROLES)[number];
+
+// Dedicated clients with a supported team access policy. Shared gates stay operator-only.
+const teamTools = {
+  grafana: { name: 'Grafana', roles: STAFF_TOOL_ROLES },
+} satisfies Partial<
+  Record<
+    (typeof SSO_TOOLS)[number],
+    {
+      name: string;
+      roles: readonly StaffToolRole[];
+    }
+  >
+>;
 
 export const OPERATORS_GROUP = 'operators';
 
@@ -42,8 +54,30 @@ export const ssoClients = SSO_TOOLS.flatMap((id) => {
 });
 export const ssoClientIds = new Set<string>(ssoClients.map((c) => c.id));
 
+export const staffTools = Object.entries(teamTools).map(([id, tool]) => ({
+  id,
+  ...tool,
+  connected: ssoClientIds.has(id),
+}));
+
+export async function requireStaffMfa(userId: string, sessionId?: string | null) {
+  const [proof] = sessionId
+    ? await db
+        .select({ verified: session.mfaVerified, impersonatedBy: session.impersonatedBy })
+        .from(session)
+        .where(and(eq(session.id, sessionId), eq(session.userId, userId)))
+    : [];
+  if (!proof?.verified || proof.impersonatedBy) {
+    throw new APIError('FORBIDDEN', { message: 'sign in again with two-factor authentication' });
+  }
+}
+
 /** Better Auth's stored form of a client secret (its default: SHA-256, base64url). */
 const hashSecret = (s: string) => createHash('sha256').update(s).digest('base64url');
+
+// Older refresh tokens were issued without session-level MFA and must no longer resolve.
+export const hashSsoToken = (token: string, type: string) =>
+  hashSecret(type === 'refresh_token' ? `staff-mfa-v1:${token}` : token);
 
 /**
  * Upserts the configured clients and disables the ones no longer configured, so removing the
@@ -65,7 +99,7 @@ export async function syncSsoClients() {
       skipConsent: true,
       requirePKCE: false,
       disabled: false,
-      metadata: TOOL_METADATA,
+      metadata: { staffSso: true, toolId: c.id },
       updatedAt: now,
     };
     await db
@@ -83,22 +117,35 @@ export async function syncSsoClients() {
   return { clients: ssoClients.length };
 }
 
-/** The client's metadata that marks a staff tool (its token needs an operator). */
-export const TOOL_METADATA = { staffSso: true } as const;
-
-/**
- * Claims for a token of a staff tool, or a refusal: only an operator now (the list, not a stored
- * role) with two-factor on, as for the operator console (docs/admin.md). The code was already
- * issued, but without these claims no token comes out.
- */
-export function ssoClaims(
-  u: { email: string; emailVerified: boolean; twoFactorEnabled?: boolean | null },
-  isTool: boolean,
-) {
-  if (!isTool) return {};
-  if (!isListedOperator(u)) throw new APIError('FORBIDDEN', { message: 'not an operator' });
-  if (!u.twoFactorEnabled) {
-    throw new APIError('FORBIDDEN', { message: 'turn on two-factor authentication first' });
+export function staffToolId(metadata?: Record<string, unknown> | null) {
+  if (!metadata?.staffSso) return;
+  if (typeof metadata.toolId !== 'string' || !ssoClientIds.has(metadata.toolId)) {
+    throw new APIError('FORBIDDEN', { message: 'tool single sign-on is unavailable' });
   }
-  return { groups: [OPERATORS_GROUP] };
+  return metadata.toolId;
+}
+
+export async function ssoClaims(
+  u: { id: string; email: string; emailVerified: boolean; twoFactorEnabled?: boolean | null },
+  toolId?: string,
+) {
+  if (!toolId) return {};
+  if (!u.emailVerified || !u.twoFactorEnabled) {
+    throw new APIError('FORBIDDEN', {
+      message: 'verify your email and turn on two-factor authentication',
+    });
+  }
+  if (isListedOperator(u)) return { groups: [OPERATORS_GROUP], tool_role: 'admin' };
+
+  const tool = staffTools.find((t) => t.id === toolId);
+  if (tool) {
+    const [grant] = await db
+      .select({ role: staffToolGrants.role })
+      .from(staffToolGrants)
+      .where(and(eq(staffToolGrants.userId, u.id), eq(staffToolGrants.toolId, toolId)));
+    if (grant && tool.roles.includes(grant.role)) {
+      return { groups: ['staff'], tool_role: grant.role };
+    }
+  }
+  throw new APIError('FORBIDDEN', { message: 'you do not have access to this tool' });
 }

@@ -3,20 +3,23 @@
 The app is the OpenID Connect provider for the web UIs of the tools around it (Grafana,
 Vaultwarden, Temporal UI, Langfuse, ...). An operator signs in to the app once (email code, then
 two-factor) and opens every tool without a separate account or password there. Customers never
-see this: it is for the team that runs the product. Tracker: SAASSTARTER-97.
+see this: it is for the team that runs the product. Tracker: ORGFOLD-97.
 
 This is the opposite direction of `OIDC_*` in `.env.example`, where the app signs its users in
 with _your_ IdP. Both can be on at once.
 
 ## Who gets in
 
-Only an operator (docs/admin.md: listed in `OPERATOR_EMAILS`, verified address) with two-factor
-on, the same bar as the operator console. Anyone else can finish the app's sign-in, but the token
-request for a tool is refused (403, `apps/api/src/sso.ts`), so the tool never lets them in. A tool
-gets `groups: ["operators"]` in the ID token and from UserInfo for its role mapping.
+Operators listed in `OPERATOR_EMAILS` have access to all tools by default. In **Stack → Team tool
+access**, an operator can grant an existing user access to an individual tool. Grafana offers Member
+(Viewer) and Admin. The shared gate admits operators only. Every user needs a verified email and
+a session verified by a two-factor code. If Orgfold signed you in using a remembered device, open the tool from a
+private browser window and enter your two-factor code. An ID token and UserInfo carry `tool_role` for the tool and a group of
+`operators` or `staff`.
 
-Remove someone from `OPERATOR_EMAILS` (and restart the API) and they get no new tokens. Sessions a
-tool already created live on until that tool expires them; sign them out there if it matters.
+Revoking access stops new and refreshed tokens for that tool. Remove an operator from
+`OPERATOR_EMAILS` and restart the API to remove their default access. Existing sessions last
+until the tool expires them. On upgrade, users sign in with a two-factor code when a tool next needs a token.
 
 ## How it works
 
@@ -45,7 +48,7 @@ What each tool's free edition offers was checked against its source or docs on 2
 
 | Tool                                              | How                                                      | Settings                                                                                                                                                                                                                                                                                          |
 | ------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Grafana                                           | Native generic OAuth, Admin from `groups`                | `docker-compose.yml` (`GRAFANA_SSO=true`); covered by `e2e/sso.spec.ts`                                                                                                                                                                                                                           |
+| Grafana                                           | Native generic OAuth, Viewer or Admin from `tool_role`   | `docker-compose.yml` (`GRAFANA_SSO=true`); covered by `e2e/sso.spec.ts`                                                                                                                                                                                                                           |
 | Vaultwarden                                       | Native OIDC                                              | `compose.prod.yaml` `vault` (on when `SSO_VAULTWARDEN_SECRET` is set); the master password still unlocks the vault                                                                                                                                                                                |
 | Temporal UI                                       | Native OIDC                                              | `TEMPORAL_AUTH_ENABLED=true`, `TEMPORAL_AUTH_TYPE=oidc`, `TEMPORAL_AUTH_PROVIDER_URL` and `TEMPORAL_AUTH_ISSUER_URL` = the issuer, `TEMPORAL_AUTH_CLIENT_ID=temporal-ui`, `TEMPORAL_AUTH_CLIENT_SECRET`, `TEMPORAL_AUTH_CALLBACK_URL=<ui>/auth/sso/callback`, scopes `openid`, `email`, `profile` |
 | Langfuse                                          | Native custom OIDC                                       | `AUTH_CUSTOM_CLIENT_ID=langfuse`, `AUTH_CUSTOM_CLIENT_SECRET`, `AUTH_CUSTOM_ISSUER` = the issuer, `AUTH_CUSTOM_NAME`; callback `<langfuse>/api/auth/callback/custom`; `AUTH_DISABLE_USERNAME_PASSWORD=true` once it works                                                                         |
