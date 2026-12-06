@@ -75,16 +75,21 @@ test('Stack grants and revokes team access to Grafana', async ({ browser }) => {
   await role.click();
   await setup.getByRole('option', { name: 'No access' }).click();
   await expect(role).toHaveText('No access');
+  expect((await member.request.get(`${grafana}/api/user`)).status()).toBe(200);
+  await member.goto('about:blank');
   await memberContext.clearCookies({ name: /^grafana_/ });
-  const refused = member.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return (
-      url.pathname === '/login/generic_oauth' &&
-      url.searchParams.has('code') &&
-      url.searchParams.has('state')
-    );
-  });
-  await member.goto(`${grafana}/login`);
-  await refused;
+
+  // Follow one sign-in attempt; Grafana can automatically retry after an OAuth error.
+  const next = async (url: string) => {
+    const response = await member.request.get(url, { maxRedirects: 0 });
+    expect(response.status()).toBe(302);
+    return new URL(response.headers().location!, url);
+  };
+  const authorization = await next(`${grafana}/login/generic_oauth`);
+  const callback = await next(authorization.href);
+  expect(callback.pathname).toBe('/login/generic_oauth');
+  expect(callback.searchParams.get('code')).toBeTruthy();
+  expect(callback.searchParams.get('state')).toBeTruthy();
+  expect((await next(callback.href)).pathname).toBe('/login');
   expect((await member.request.get(`${grafana}/api/user`)).status()).toBe(401);
 });
