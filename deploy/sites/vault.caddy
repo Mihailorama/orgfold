@@ -4,6 +4,7 @@
 # stays closed until you set your address).
 {$VAULT_PUBLIC_URL} {
 	tls {$CADDY_TLS}
+	import strip_gate_cookie
 	@admin {
 		path /admin /admin/*
 		not remote_ip {$VAULT_ADMIN_IPS}

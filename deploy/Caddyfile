@@ -4,6 +4,12 @@
 # /data/caddy/pki/authorities/local/root.crt from the caddy_data volume).
 # Edited? `pnpm run deploy` copies it and reloads Caddy without dropping connections.
 
+(strip_gate_cookie) {
+	# Shared operator credentials go to the gate only. Keep the upstream's own cookies.
+	request_header Cookie "(^|;[ \t]*)_oauth2_proxy(_[^=;]+)?=[^;]*" ""
+	request_header Cookie "^;[ \t]*" ""
+}
+
 # A site only operators may open (tools without a login of their own): `import gated <upstream>`.
 # Caddy asks the gate (oauth2-proxy, profile gate, docs/sso.md) on every request; without a valid
 # cookie the visitor goes to GATE_PUBLIC_URL to sign in with the app, then comes back.
@@ -19,9 +25,7 @@
 				redir {$GATE_PUBLIC_URL}/oauth2/start?rd={scheme}://{host}{uri} 302
 			}
 		}
-		# Shared operator credentials go to the gate only. Keep the upstream's own cookies.
-		request_header Cookie "(^|;[ \t]*)_oauth2_proxy(_[^=;]+)?=[^;]*" ""
-		request_header Cookie "^;[ \t]*" ""
+		import strip_gate_cookie
 	}
 }
 (gated) {
@@ -32,6 +36,7 @@
 
 {$APP_DOMAIN} {
 	tls {$CADDY_TLS}
+	import strip_gate_cookie
 	encode zstd gzip
 
 	# The web container already sends CSP, HSTS, nosniff and Referrer-Policy on every response

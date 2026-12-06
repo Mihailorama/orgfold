@@ -1,5 +1,6 @@
 # Profile observability: public Grafana, which authenticates against Orgfold (ORGFOLD-97).
 {$GRAFANA_PUBLIC_URL} {
 	tls {$CADDY_TLS}
+	import strip_gate_cookie
 	reverse_proxy grafana:3000
 }

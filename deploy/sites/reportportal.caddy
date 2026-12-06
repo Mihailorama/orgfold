@@ -2,5 +2,6 @@
 # ReportPortal has its own logins and API keys (CI sends results with one), so no gate in front.
 {$REPORTPORTAL_PUBLIC_URL} {
 	tls {$CADDY_TLS}
+	import strip_gate_cookie
 	reverse_proxy rp-gateway:8080
 }
