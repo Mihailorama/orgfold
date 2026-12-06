@@ -167,6 +167,12 @@ export function validateAnswers(a) {
       continue;
     }
     need(ca.mode === 'skip' || c.available !== false, `${at}: not available yet (docs/TODO.md)`);
+    if (c.id === 'ops' && ca.mode === 'install') {
+      need(
+        a.tls !== 'internal',
+        `${at}: the staff sign-in gate needs a publicly trusted HTTPS certificate`,
+      );
+    }
     for (const r of c.requires?.[ca.mode] ?? []) {
       const [id, mode] = r.split(':');
       need(modeOf(a, byId[id]) === mode, `${at}: ${ca.mode} needs ${id} ${mode}`);

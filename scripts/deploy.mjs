@@ -12,6 +12,7 @@
 // Design and server layout: docs/deploy.md, ADR 0016.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { registryDigest } from './registry.mjs';
 
 process.chdir(new URL('..', import.meta.url).pathname);
@@ -164,8 +165,24 @@ const images = {
 };
 // Profile booking (Cal.diy, compose.prod.yaml): its image comes from the same release.
 if (profiles.includes('booking')) images.caldiy = await digest('caldiy');
+const observabilityFiles = profiles.includes('observability')
+  ? ['infra/otel', 'infra/grafana'].flatMap((dir) =>
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name)),
+    )
+  : [];
+const deployFiles = {
+  ...FILES,
+  ...Object.fromEntries(observabilityFiles.map((file) => [file, file])),
+};
 // Caddy sites of the enabled on-box profiles (deploy/sites/<profile>.caddy).
-const sites = profiles.filter((p) => existsSync(`deploy/sites/${p}.caddy`));
+// Older ops profiles were loopback-only. A missing public URL must not break Caddy or expose the UI.
+const sites = profiles.filter(
+  (p) =>
+    (p !== 'ops' || Boolean(env.OPS_PUBLIC_URL && profiles.includes('gate'))) &&
+    existsSync(`deploy/sites/${p}.caddy`),
+);
 const release = `${Object.entries(images)
   .map(([k, v]) => `IMAGE_${k.toUpperCase()}=${v}`)
   .join('\n')}\nRELEASE_VERSION=${version ?? 'pinned'}\n`;
@@ -174,8 +191,8 @@ console.log(`deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n$
 // Phase 1: stage the new files as *.next and pull the images. Nothing running changes, so a
 // failure here needs no rollback.
 const staged = `${head}umask 022
-mkdir -p infra/backup/bin
-${Object.entries(FILES)
+mkdir -p ${[...new Set(Object.keys(deployFiles).map(dirname))].map(q).join(' ')}
+${Object.entries(deployFiles)
   .map(([to, from]) => put(`${to}.next`, readFileSync(from)))
   .join('\n')}
 rm -rf sites.next && mkdir -p sites sites.next
@@ -221,7 +238,7 @@ docker compose exec -T backup /backup/bin/backup.sh diff`);
 // would take the running release down. If it fails, the release state goes back (exit 3).
 const code = run(
   `${head}[ ! -f release.good.env ] || cp release.good.env release.prev.env
-for f in ${Object.keys(FILES).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
+for f in ${Object.keys(deployFiles).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
 # same directory inode (bind-mounted into caddy), new contents
 rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" sites/; done; rmdir sites.next
 umask 077

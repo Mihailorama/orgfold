@@ -63,6 +63,8 @@ services:
       UMAMI_PUBLIC_URL: ${UMAMI_PUBLIC_URL:-}
       CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-}
       GATE_PUBLIC_URL: ${GATE_PUBLIC_URL:-}
+      OPS_PUBLIC_URL: ${OPS_PUBLIC_URL:-}
+      GRAFANA_PUBLIC_URL: ${GRAFANA_PUBLIC_URL:-}
       OPENHANDS_PUBLIC_URL: ${OPENHANDS_PUBLIC_URL:-}
       BOLT_PUBLIC_URL: ${BOLT_PUBLIC_URL:-}
       HERMES_PUBLIC_URL: ${HERMES_PUBLIC_URL:-}
@@ -123,12 +125,14 @@ services:
       - S3_BUCKET
       - S3_ACCESS_KEY_ID
       - S3_SECRET_ACCESS_KEY
-      - OTEL_EXPORTER_OTLP_ENDPOINT
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-${OBSERVABILITY_OTLP_ENDPOINT:-}}
       - SENTRY_DSN
       - OIDC_ISSUER
       - OIDC_CLIENT_ID
       - OIDC_CLIENT_SECRET
       # Staff SSO into the tools (docs/sso.md): one secret + callback list per tool on this host.
+      - SSO_GRAFANA_SECRET
+      - SSO_GRAFANA_REDIRECT_URIS
       - SSO_VAULTWARDEN_SECRET
       - SSO_VAULTWARDEN_REDIRECT_URIS
       - SSO_OAUTH2_PROXY_SECRET
@@ -151,6 +155,8 @@ services:
       - APP_NAME
       # operator console, Stack page: modes, sender, and the install.site key of each on-box tool
       - STACK_MODES
+      - OPS_PUBLIC_URL
+      - GRAFANA_PUBLIC_URL
       # "Connect a model": subscription sign-ins run in llm-cli (docs/admin.md)
       - LLM_CLI_URL=${LLM_CLI_URL:-http://llm-cli:8080}
       - LLM_CLI_TOKEN
@@ -216,7 +222,7 @@ services:
       - S3_BUCKET
       - S3_ACCESS_KEY_ID
       - S3_SECRET_ACCESS_KEY
-      - OTEL_EXPORTER_OTLP_ENDPOINT
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-${OBSERVABILITY_OTLP_ENDPOINT:-}}
       - SENTRY_DSN
       - AI_CONTENT_BUCKET
       - AI_CONTENT_RETENTION_DAYS
@@ -422,6 +428,7 @@ services:
       POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:?set TEMPORAL_DB_PASSWORD}
       BIND_ON_IP: 0.0.0.0
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/production-sql.yaml
+      PROMETHEUS_ENDPOINT: 0.0.0.0:8000
     volumes:
       ["./temporal-dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/production-sql.yaml:ro"]
     healthcheck:
@@ -446,7 +453,7 @@ services:
     depends_on:
       temporal: { condition: service_healthy }
 
-  # --- profile ops: Temporal Web UI, loopback only (ssh -L 8233:127.0.0.1:8233 <server>).
+  # --- profile ops: Temporal Web UI through the staff gate. Loopback for SSH administration.
   temporal-ui:
     profiles: [ops]
     image: temporalio/ui:2.58.1
@@ -457,6 +464,70 @@ services:
     ports: ["127.0.0.1:${TEMPORAL_UI_PORT:-8233}:8233"]
     depends_on:
       temporal-namespace: { condition: service_completed_successfully }
+
+  # --- profile observability: private collectors and Grafana with native staff OAuth (ORGFOLD-97).
+  otel-collector:
+    profiles: [observability]
+    restart: unless-stopped
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    logging: *logging
+    mem_limit: 384m
+    command: ["--config=/etc/otel/collector.yaml"]
+    volumes: [./infra/otel/collector.yaml:/etc/otel/collector.yaml:ro]
+
+  jaeger:
+    profiles: [observability]
+    restart: unless-stopped
+    image: jaegertracing/jaeger:2.23.0
+    logging: *logging
+    mem_limit: 512m # in-memory trace store; restart drops traces
+
+  prometheus:
+    profiles: [observability]
+    restart: unless-stopped
+    image: prom/prometheus:v3.15.1
+    logging: *logging
+    mem_limit: 512m
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--web.enable-otlp-receiver"]
+    volumes:
+      - ./infra/otel/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/otel/alerts.yml:/etc/prometheus/alerts.yml:ro
+
+  grafana:
+    profiles: [observability]
+    restart: unless-stopped
+    image: grafana/grafana:13.3.0
+    logging: *logging
+    mem_limit: 512m
+    depends_on: [prometheus, jaeger]
+    environment:
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SERVER_ROOT_URL: ${GRAFANA_PUBLIC_URL:-}
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: ${APP_NAME:-Orgfold}
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: grafana
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ${SSO_GRAFANA_SECRET:-}
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid email profile groups
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: ${BETTER_AUTH_URL:-https://${APP_DOMAIN}}/api/auth/oauth2/authorize
+      # Same trusted application network as web: these server-to-server calls never leave it.
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: http://api:3000/api/auth/oauth2/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: http://api:3000/api/auth/oauth2/userinfo
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true"
+      GF_AUTH_GENERIC_OAUTH_AUTO_LOGIN: "true"
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: contains(groups[*], 'operators') && 'Admin' || tool_role == 'admin' && 'Admin' || tool_role == 'member' && 'Viewer'
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./infra/grafana/datasources.prod.yaml:/etc/grafana/provisioning/datasources/orgfold.yaml:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
 
   # --- profile db: Postgres on this host (tier S). Tier M: managed Postgres, drop the profile and
   # point DATABASE_URL / MIGRATION_DATABASE_URL / TEMPORAL_DB_* at it. Back it up (docs/deploy.md).
@@ -797,6 +868,7 @@ services:
       OAUTH2_PROXY_CLIENT_SECRET: ${SSO_OAUTH2_PROXY_SECRET:-}
       OAUTH2_PROXY_REDIRECT_URL: ${GATE_PUBLIC_URL:-}/oauth2/callback
       OAUTH2_PROXY_COOKIE_SECRET: ${GATE_COOKIE_SECRET:-}
+      OAUTH2_PROXY_COOKIE_NAME: _oauth2_proxy
       OAUTH2_PROXY_COOKIE_DOMAINS: .${APP_DOMAIN}
       OAUTH2_PROXY_WHITELIST_DOMAINS: .${APP_DOMAIN}
       OAUTH2_PROXY_EMAIL_DOMAINS: "*"
@@ -1235,6 +1307,7 @@ services:
     networks: [seo]
 
 volumes:
+  grafana_data:
   caddy_data:
   caddy_config:
   pgdata:
