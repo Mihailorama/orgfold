@@ -152,6 +152,7 @@ export function AdminShell() {
   const onOrgs = useLocation({
     select: (l) => l.pathname === '/admin' || l.pathname.startsWith('/admin/orgs'),
   });
+  const onStack = useLocation({ select: (l) => l.pathname === '/admin/stack' });
   const me = useQuery({
     queryKey: ['admin', 'me'],
     queryFn: () => api<{ id: string; email: string }>('/api/admin/me'),
@@ -240,7 +241,7 @@ export function AdminShell() {
           <Link to="/admin/stack">Stack</Link>
         </header>
         <main className="flex-1 p-4 md:p-8">
-          {ai.data && !ai.data.connected && !skipped ? (
+          {!onStack && ai.data && !ai.data.connected && !skipped ? (
             <ConnectModelStep
               ai={ai.data}
               onSkip={() => {
