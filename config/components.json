@@ -376,12 +376,18 @@
       "title": "Workflow console (Temporal UI)",
       "processor": false,
       "tier": "optional",
-      "description": "Temporal Web UI on the server's loopback",
+      "description": "Temporal Web UI for operators signed in through Orgfold (docs/sso.md)",
       "modes": ["install", "skip"],
-      "available": false,
+      "requires": {
+        "install": ["gate:install"]
+      },
       "install": {
         "profile": "ops",
-        "ramMiB": 128
+        "ramMiB": 128,
+        "site": "OPS_PUBLIC_URL",
+        "env": {
+          "OPS_PUBLIC_URL": "https://ops.{domain}"
+        }
       }
     },
     {
@@ -426,9 +432,20 @@
       "id": "observability",
       "title": "Monitoring",
       "tier": "optional",
-      "description": "Errors (Sentry/GlitchTip DSN) and OTLP traces/metrics",
-      "modes": ["connect", "skip"],
-      "available": false
+      "description": "Grafana dashboards, metrics and traces with Orgfold staff sign-in (docs/sso.md)",
+      "modes": ["install", "skip"],
+      "install": {
+        "profile": "observability",
+        "ramMiB": 1920,
+        "site": "GRAFANA_PUBLIC_URL",
+        "env": {
+          "GRAFANA_PUBLIC_URL": "https://grafana.{domain}",
+          "SSO_GRAFANA_SECRET": "{hex:32}",
+          "SSO_GRAFANA_REDIRECT_URIS": "{GRAFANA_PUBLIC_URL}/login/generic_oauth",
+          "OBSERVABILITY_OTLP_ENDPOINT": "http://otel-collector:4318"
+        },
+        "rotate": ["SSO_GRAFANA_SECRET"]
+      }
     },
     {
       "id": "support",

@@ -53,6 +53,7 @@ test('the catalog covers every prod profile and example.env key', () => {
     'vault',
     'analytics',
     'ops',
+    'observability',
     'pii',
     'llm-cli',
     'booking',
@@ -179,7 +180,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, gate skip, openhands skip, bolt skip, hermes skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, ops skip, observability skip, gate skip, openhands skip, bolt skip, hermes skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
@@ -220,6 +221,54 @@ test('@apiKey follows the env names of config/ai-models.json', () => {
   const config = readFileSync(new URL('../infra/llm-cli/config.json', import.meta.url), 'utf8');
   for (const file of ['claude-1.token', 'codex-1.auth.json'])
     assert.ok(config.includes(file), file);
+});
+
+test('Grafana setup registers its native OAuth callback and rotates only on request', () => {
+  const a = answers();
+  a.components.observability = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const first = render(a, {}, { secrets }).env;
+  assert.equal(first.GRAFANA_PUBLIC_URL, 'https://grafana.app.example.com');
+  assert.equal(
+    first.SSO_GRAFANA_REDIRECT_URIS,
+    'https://grafana.app.example.com/login/generic_oauth',
+  );
+  assert.equal(first.OBSERVABILITY_OTLP_ENDPOINT, 'http://otel-collector:4318');
+  assert.match(first.SSO_GRAFANA_SECRET, /^[0-9a-f]{64}$/);
+  assert.equal(render(a, first).env.SSO_GRAFANA_SECRET, first.SSO_GRAFANA_SECRET);
+  assert.notEqual(
+    render(a, first, { rotate: ['SSO_GRAFANA_SECRET'] }).env.SSO_GRAFANA_SECRET,
+    first.SSO_GRAFANA_SECRET,
+  );
+  a.components.observability = { mode: 'skip' };
+  const off = render(a, first).env;
+  assert.equal(off.SSO_GRAFANA_SECRET, undefined);
+  assert.equal(off.GRAFANA_PUBLIC_URL, undefined);
+});
+
+test('Temporal UI setup wires the public console through the shared staff sign-in client', () => {
+  const a = answers();
+  a.components.ops = { mode: 'install' };
+  assert.ok(validateAnswers(a).includes('components.ops: install needs gate install'));
+  a.components.gate = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  assert.match(
+    validateAnswers({ ...a, tls: 'internal' }).join('\n'),
+    /components\.ops: .*trusted HTTPS certificate/,
+  );
+  const first = render(a, {}, { secrets }).env;
+  assert.equal(first.OPS_PUBLIC_URL, 'https://ops.app.example.com');
+  assert.equal(
+    first.SSO_OAUTH2_PROXY_REDIRECT_URIS,
+    'https://auth.app.example.com/oauth2/callback',
+  );
+  assert.match(first.SSO_OAUTH2_PROXY_SECRET, /^[0-9a-f]{64}$/);
+  const rerun = render(a, first, { secrets }).env;
+  assert.equal(rerun.SSO_OAUTH2_PROXY_SECRET, first.SSO_OAUTH2_PROXY_SECRET);
+  a.components.ops = { mode: 'skip' };
+  const after = render(a, first, { secrets }).env;
+  assert.equal(after.OPS_PUBLIC_URL, undefined);
+  assert.equal(after.SSO_OAUTH2_PROXY_SECRET, first.SSO_OAUTH2_PROXY_SECRET);
 });
 
 test('llm-cli always runs for the console sign-ins; a model set here runs the stack agent', () => {

@@ -3,7 +3,7 @@
 The app is the OpenID Connect provider for the web UIs of the tools around it (Grafana,
 Vaultwarden, Temporal UI, Langfuse, ...). An operator signs in to the app once (email code, then
 two-factor) and opens every tool without a separate account or password there. Customers never
-see this: it is for the team that runs the product. Tracker: SAASSTARTER-97.
+see this: it is for the team that runs the product. Tracker: ORGFOLD-97.
 
 This is the opposite direction of `OIDC_*` in `.env.example`, where the app signs its users in
 with _your_ IdP. Both can be on at once.
@@ -43,20 +43,28 @@ tool already created live on until that tool expires them; sign them out there i
 
 What each tool's free edition offers was checked against its source or docs on 2026-11-13.
 
-| Tool                                              | How                                                      | Settings                                                                                                                                                                                                                                                                                          |
-| ------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Grafana                                           | Native generic OAuth, Admin from `groups`                | `docker-compose.yml` (`GRAFANA_SSO=true`); covered by `e2e/sso.spec.ts`                                                                                                                                                                                                                           |
-| Vaultwarden                                       | Native OIDC                                              | `compose.prod.yaml` `vault` (on when `SSO_VAULTWARDEN_SECRET` is set); the master password still unlocks the vault                                                                                                                                                                                |
-| Temporal UI                                       | Native OIDC                                              | `TEMPORAL_AUTH_ENABLED=true`, `TEMPORAL_AUTH_TYPE=oidc`, `TEMPORAL_AUTH_PROVIDER_URL` and `TEMPORAL_AUTH_ISSUER_URL` = the issuer, `TEMPORAL_AUTH_CLIENT_ID=temporal-ui`, `TEMPORAL_AUTH_CLIENT_SECRET`, `TEMPORAL_AUTH_CALLBACK_URL=<ui>/auth/sso/callback`, scopes `openid`, `email`, `profile` |
-| Langfuse                                          | Native custom OIDC                                       | `AUTH_CUSTOM_CLIENT_ID=langfuse`, `AUTH_CUSTOM_CLIENT_SECRET`, `AUTH_CUSTOM_ISSUER` = the issuer, `AUTH_CUSTOM_NAME`; callback `<langfuse>/api/auth/callback/custom`; `AUTH_DISABLE_USERNAME_PASSWORD=true` once it works                                                                         |
-| GlitchTip                                         | OpenID Connect through django-allauth                    | Django admin, Social applications: provider "OpenID Connect", client `glitchtip`, settings `{"server_url": "<issuer>/.well-known/openid-configuration"}`                                                                                                                                          |
-| Postiz                                            | Generic OAuth (UserInfo)                                 | `POSTIZ_GENERIC_OAUTH=true`, `POSTIZ_OAUTH_AUTH_URL`, `POSTIZ_OAUTH_TOKEN_URL`, `POSTIZ_OAUTH_USERINFO_URL`, `POSTIZ_OAUTH_CLIENT_ID=postiz`, `POSTIZ_OAUTH_CLIENT_SECRET`; callback `<postiz>/settings`                                                                                          |
-| Prometheus, Jaeger, Mailpit, SeaweedFS, Promptfoo | No login of their own: put oauth2-proxy in front (below) | client `oauth2-proxy`                                                                                                                                                                                                                                                                             |
-| Twenty, Chatwoot CE, Plane CE, Cal.diy, Docmost   | SSO is a paid edition or removed                         | own login stays; oauth2-proxy can only add a gate in front                                                                                                                                                                                                                                        |
-| Umami, SerpBear, OpenSEO                          | No OIDC at all                                           | as above                                                                                                                                                                                                                                                                                          |
+| Tool                                              | How                                                      | Settings                                                                                                                                                                                                                  |
+| ------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Grafana                                           | Native generic OAuth, Admin from `groups`                | `observability` installer profile registers `grafana` and exposes `https://grafana.<app domain>`                                                                                                                          |
+| Vaultwarden                                       | Native OIDC                                              | `compose.prod.yaml` `vault` (on when `SSO_VAULTWARDEN_SECRET` is set); the master password still unlocks the vault                                                                                                        |
+| Temporal UI                                       | Staff sign-in gate                                       | `ops` installer profile uses the `gate` client and publishes `https://ops.<app domain>`                                                                                                                                   |
+| Langfuse                                          | Native custom OIDC                                       | `AUTH_CUSTOM_CLIENT_ID=langfuse`, `AUTH_CUSTOM_CLIENT_SECRET`, `AUTH_CUSTOM_ISSUER` = the issuer, `AUTH_CUSTOM_NAME`; callback `<langfuse>/api/auth/callback/custom`; `AUTH_DISABLE_USERNAME_PASSWORD=true` once it works |
+| GlitchTip                                         | OpenID Connect through django-allauth                    | Django admin, Social applications: provider "OpenID Connect", client `glitchtip`, settings `{"server_url": "<issuer>/.well-known/openid-configuration"}`                                                                  |
+| Postiz                                            | Generic OAuth (UserInfo)                                 | `POSTIZ_GENERIC_OAUTH=true`, `POSTIZ_OAUTH_AUTH_URL`, `POSTIZ_OAUTH_TOKEN_URL`, `POSTIZ_OAUTH_USERINFO_URL`, `POSTIZ_OAUTH_CLIENT_ID=postiz`, `POSTIZ_OAUTH_CLIENT_SECRET`; callback `<postiz>/settings`                  |
+| Prometheus, Jaeger, Mailpit, SeaweedFS, Promptfoo | No login of their own: put oauth2-proxy in front (below) | client `oauth2-proxy`                                                                                                                                                                                                     |
+| Twenty, Chatwoot CE, Plane CE, Cal.diy, Docmost   | SSO is a paid edition or removed                         | own login stays; oauth2-proxy can only add a gate in front                                                                                                                                                                |
+| Umami, SerpBear, OpenSEO                          | No OIDC at all                                           | as above                                                                                                                                                                                                                  |
 
-Only Grafana runs end to end in CI. The other native rows follow each tool's own documentation;
-when you switch one on, sign in once by hand and keep its local login until that works.
+The installer generates Grafana's OAuth secret and callback, and configures the OpenTelemetry collector
+for the Orgfold API and worker. If you already set `OTEL_EXPORTER_OTLP_ENDPOINT`, it takes precedence.
+Temporal UI reuses the gate's OAuth client. Choose **Staff sign-in gate** and **Workflow console** in
+setup to publish it. Existing loopback-only Temporal deployments keep working without a public URL.
+The Temporal UI gate needs public HTTPS trusted by the gate container. Grafana exchanges tokens and
+reads UserInfo over the application network, so it also works with a private Caddy CA that the browser
+trusts. Point the generated subdomains at the same server and list the operator accounts during setup.
+
+Only Grafana runs end to end in CI. Langfuse, GlitchTip and Postiz currently ship as local Compose
+profiles. Their notes above describe upstream sign-in options for separately configured installs.
 
 ## A tool without a login: the gate (oauth2-proxy behind Caddy)
 
