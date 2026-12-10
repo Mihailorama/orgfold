@@ -1,4 +1,4 @@
-# Set up the infrastructure: `pnpm run infra`
+# Install Orgfold
 
 One command on your Mac (or Linux machine) takes a fresh VPS to the running, verified stack:
 it asks a few questions, prepares the server, writes the encrypted settings, deploys and checks
@@ -6,7 +6,23 @@ every component. Re-run it any time: it shows what would change and keeps everyt
 generated. Decision and alternatives: [ADR 0032](adr/0032-infra-setup.md). The deploy it drives:
 [deploy.md](deploy.md).
 
-## Before you start
+## Start on a Mac
+
+Have your VPS address and administrator login ready. Open Terminal and run the setup command
+provided with the Orgfold release. It prepares the Mac, then asks you where to install Orgfold.
+The first run sets up the database and file storage on your VPS automatically.
+Choose the temporary web address and set up email later if you do not have a domain or mail
+provider yet. At the end, open the private one-time link in your browser.
+
+For a checkout of this repository, use `bash scripts/setup-mac.sh`. Release instructions can point
+the same launcher at the full GitHub commit and published tag using `--ref <commit> --version <tag>`.
+The command downloads the matching source archive and container images. A Git checkout can also
+build images on the server. The launcher prepares the local runtime and dependencies without administrator
+access or Homebrew. Node, SOPS and age downloads are pinned by checksum. The package manager comes
+from the project manifest. See [ORGFOLD-89](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-89/)
+and [ORGFOLD-131](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-131/).
+
+## Installation details
 
 - **A server**: Debian 12+ or Ubuntu 22.04+, 4 GB RAM or more (the plan prints what your choices
   need), a public IP, and SSH as `root` (or a user with passwordless `sudo`). A password is fine:
@@ -14,9 +30,9 @@ generated. Decision and alternatives: [ADR 0032](adr/0032-infra-setup.md). The d
 - **An app address**. Leave it blank in interactive setup to derive a temporary `sslip.io`
   address from a single public IPv4 target (ORGFOLD-130). Alternatively, point your domain
   and the required service subdomains at the server. Setup checks DNS before provisioning.
-- **On your machine**: Node 22.18+, pnpm, OpenSSH, [sops](https://github.com/getsops/sops) and
-  [age](https://github.com/FiloSottile/age): `brew install sops age`. An SSH key
-  (`ssh-keygen -t ed25519` if `~/.ssh/id_ed25519.pub` does not exist). No Docker needed.
+- **On your machine**: OpenSSH and an SSH key. If you do not already have a key,
+  `ssh-keygen -t ed25519` creates one. On a Mac, the launcher prepares the rest. When running
+  the infrastructure command directly, install Node 22.18+, pnpm, SOPS and age separately.
 - For each component you **connect** rather than install: its URL and credentials (SMTP server,
   managed Postgres or S3, PostHog key, LLM provider key).
 
@@ -34,7 +50,7 @@ Set up two-factor authentication and add a passkey so you can sign in again whil
 deferred. Choose **Open Stack** to see which setup steps you can do later: domain, email and
 payments. Connect email to enable emailed codes and invitations.
 
-## One command
+## Run the infrastructure command directly
 
 ```sh
 pnpm i
@@ -193,11 +209,13 @@ Self-hosted model inference uses a separate GPU server with [its own sizing](llm
 
 ## What happens
 
-1. **Preflight** on your machine: the tools are there, the age key exists (created on the first
-   run, its public half written into `.sops.yaml`), the domain and the subdomains resolve to the
-   server (`node:dns`).
-2. **Plan**: the profiles and env **key names** that are added, changed or removed, and the RAM
-   budget. Nothing has changed yet; confirm to continue. `pnpm run infra -- plan` stops here.
+1. **Preflight** checks the tools on this machine and where the app's web address resolves.
+2. **Review** shows the target server, web address, admin email, services, and how the team will
+   sign in. Choose **Install Orgfold** to prepare the server and run the checks. **Cancel** exits
+   cleanly and leaves the server and saved settings as they were. The first run creates the
+   encryption key and updates `.sops.yaml` after you confirm. For a technical preview with profiles
+   and environment key names, run `pnpm run infra -- plan`.
+   [ORGFOLD-145](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-145/)
 3. **State**: `deploy/setup/<env>.answers.json` (choices, hosts, URLs, never a secret) and
    `deploy/env/<env>.enc.env` (every setting and secret, encrypted with sops; values generated with
    `crypto.randomBytes` and piped into sops on stdin, never written in plain text). Commit both.

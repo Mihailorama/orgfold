@@ -15,12 +15,13 @@ import { createHash } from 'node:crypto';
 import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { docmostMail, docmostMailKeys, solidtimeMail, solidtimeMailKeys } from './company-mail.mjs';
 import { latestRelease, registryDigest } from './registry.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 import { staffCredentialOwners, staffDeployment } from './staff-deploy.mjs';
 
-process.chdir(new URL('..', import.meta.url).pathname);
+process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const USAGE =
   'usage: pnpm run deploy -- <env> (--version <tag> [--source <commit>] | --rollback | --status)';
 const die = (msg) => {

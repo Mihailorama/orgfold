@@ -186,9 +186,13 @@
       "id": "smtp",
       "title": "Mail (SMTP)",
       "tier": "core",
-      "description": "Transactional mail (sign-in codes, invitations)",
+      "description": "Send invitations and sign-in codes by email",
       "modes": ["skip", "connect"],
-      "labels": { "skip": "Do it later (first sign-in via a setup link)" },
+      "ask": "Connect team email now?",
+      "labels": {
+        "skip": "Do it later (use the owner setup link)",
+        "connect": "Connect my email provider"
+      },
       "connect": [
         {
           "key": "SMTP_URL",

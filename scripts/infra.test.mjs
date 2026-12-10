@@ -15,6 +15,7 @@ import {
   connectionFields,
   expandField,
   freshEnvError,
+  installationReview,
   option,
   plan,
   previewAddress,
@@ -686,6 +687,56 @@ test('plan sizes employee agent sessions separately from the business stack', ()
   const existing = plan({ a: answers(), current, next: previous.env, ...previous });
   assert.match(existing, /2 staff workspaces.*2 simultaneous sessions/);
   assert.match(existing, /server CPU unknown/);
+});
+
+test('installation review describes the actual server, sign-in and services without exposing configuration', () => {
+  const a = answers();
+  a.product = { name: 'AIDAE Marketplace' };
+  a.operators = 'owner@example.test';
+  a.components.smtp = { mode: 'skip' };
+  a.components.analytics = { mode: 'skip' };
+  a.components.llm = { mode: 'skip' };
+  const out = render(a);
+  const review = installationReview({
+    a,
+    current: {},
+    next: out.env,
+    serverMiB: 8192,
+  });
+  assert.match(review, /^Review your Orgfold installation/);
+  assert.match(review, /App name +AIDAE Marketplace/);
+  assert.match(review, /Server +203\.0\.113\.10\n.*Web address +https:\/\/app\.example\.com/);
+  assert.match(review, /Admin email +owner@example\.test/);
+  assert.match(
+    review,
+    /Will be installed on this server\n.*Orgfold web app and background services/,
+  );
+  assert.match(review, /Database \(Postgres\)/);
+  assert.match(review, /File storage \(S3\)/);
+  assert.match(review, /First sign-in uses a one-time link in this terminal/);
+  assert.match(review, /Team invitations become available after you connect email/);
+  assert.match(review, /password sign-in after it verifies that your key works/);
+  assert.doesNotMatch(review, /profiles:|env keys:|SMTP_URL|mem_limit|ghcr\.io|Not added yet/);
+  for (const key of out.generated) assert.ok(!review.includes(out.env[key]), `${key} leaked`);
+
+  const existing = render(answers(), {}, { secrets }).env;
+  const update = answers();
+  update.tls = 'internal';
+  update.components.analytics = { mode: 'skip' };
+  const changed = installationReview({
+    a: update,
+    current: existing,
+    next: render(update, existing).env,
+    dnsWarning: 'technical DNS details',
+  });
+  assert.match(changed, /Review Orgfold setup changes/);
+  assert.match(changed, /Will use your existing services\n.*Mail \(SMTP\)/);
+  assert.match(changed, /Will stop using these services\n.*Product analytics/);
+  assert.match(changed, /provider will send sign-in codes and team invitations/);
+  assert.match(changed, /Private certificate/);
+  assert.match(changed, /private address needs name resolution or a tunnel/);
+  assert.doesNotMatch(changed, /one-time link|technical DNS details/);
+  for (const value of Object.values(secrets)) assert.ok(!changed.includes(value), 'a value leaked');
 });
 
 test('answers reject invalid staff sizing and allow zero seats for a base install', () => {

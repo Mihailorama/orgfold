@@ -15,7 +15,8 @@ import {
 import { BlockList, isIPv4 } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { companyLogoUrl } from '../config/company-logo.ts';
 // One-command infrastructure setup (docs/setup.md, ADR 0032). Components: config/components.json.
 //   pnpm run infra [-- <env>]                    questions, then bootstrap, deploy, verify
@@ -30,7 +31,7 @@ import { companyLogoUrl } from '../config/company-logo.ts';
 // with --secrets-stdin), --rotate <KEY> (repeatable: regenerate a generated secret).
 // The answers file holds choices, hosts and URLs, never a secret. Secrets go only into
 // deploy/env/<env>.enc.env (DEPLOY_ENV_FILE), piped into sops on stdin. Nothing prints a value:
-// plans show key names. SSH: your ssh config and agent (DEPLOY_SSH_CONFIG: another config file).
+// Dry-run plans show key names. SSH: your ssh config and agent (DEPLOY_SSH_CONFIG: another config file).
 import {
   docmostMail,
   docmostMailKeys,
@@ -42,7 +43,7 @@ import { latestRelease } from './registry.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 import { STAFF_WORKSPACE_MIB } from './staff-deploy.mjs';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (f) => readFileSync(join(ROOT, f), 'utf8');
 export const catalog = JSON.parse(read('config/components.json')).components;
 const byId = Object.fromEntries(catalog.map((c) => [c.id, c]));
@@ -477,10 +478,7 @@ export function plan({
   const keys = diff(current, next).map((l) =>
     generated.includes(l.slice(2)) && l[0] !== '-' ? `${l} (generated)` : l,
   );
-  const gib = (m) => `${(m / 1024).toFixed(1)} GiB`;
-  const ram = ramOf(a);
-  const seats = Math.max(a.staffSizing?.seats ?? 0, configuredStaffSeats(next));
-  const lines = [
+  return [
     `Plan for ${a.env}: ${a.server.user}@${a.server.host}, https://${a.domain}, ${a.images.repo} ${release ?? a.images.version}${a.images.version === 'latest' ? ' (latest)' : ''}`,
     `  components: ${catalog
       .filter((c) => c.available !== false)
@@ -491,7 +489,19 @@ export function plan({
     ...(missing.length
       ? [`  missing secrets: ${missing.map((k) => `INFRA_${k}`).join(', ')}`]
       : []),
-    `  ${seats ? 'Business stack RAM budget' : 'RAM budget'} (mem_limit): ${gib(ram)}${serverMiB ? ` of ${gib(serverMiB)} on the server` : ', server RAM unknown'}`,
+    ...capacityLines({ a, next, serverMiB, serverVcpus, technical: true }),
+  ].join('\n');
+}
+
+function capacityLines({ a, next, serverMiB, serverVcpus, technical }) {
+  const gib = (m) => `${(m / 1024).toFixed(1)} GiB`;
+  const ram = ramOf(a);
+  const seats = Math.max(a.staffSizing?.seats ?? 0, configuredStaffSeats(next));
+  const label = technical
+    ? `${seats ? 'Business stack RAM budget' : 'RAM budget'} (mem_limit):`
+    : 'Memory budget for Orgfold';
+  const lines = [
+    `  ${label} ${gib(ram)}${serverMiB ? ` of ${gib(serverMiB)} on the server` : technical ? ', server RAM unknown' : ''}`,
   ];
   // Limits are ceilings (idle use is about a third, docs/STACK.md), so this advises, never stops.
   if (serverMiB && ram > serverMiB * 0.9)
@@ -523,7 +533,54 @@ export function plan({
         '  Concurrent sessions in the same workspace share its memory limit. Test for restarts under load.',
       );
   }
-  return lines.join('\n');
+  return lines;
+}
+
+// ORGFOLD-145: show what the installer will do before it changes the server.
+export function installationReview({ a, current, next, serverMiB, serverVcpus, dnsWarning }) {
+  const updating = Boolean(current.DEPLOY_HOST);
+  const components = catalog.filter((c) => c.available !== false);
+  const installed = components
+    .filter((c) => modeOf(a, c) === 'install')
+    .map((c) => (c.id === 'core' ? 'Orgfold web app and background services' : c.title));
+  const connected = components.filter((c) => modeOf(a, c) === 'connect').map((c) => c.title);
+  const previous = modesOf(current.STACK_MODES);
+  const removed = components
+    .filter((c) => previous[c.id] && previous[c.id] !== 'skip' && modeOf(a, c) === 'skip')
+    .map((c) => c.title);
+  return [
+    updating ? 'Review Orgfold setup changes' : 'Review your Orgfold installation',
+    `  App name     ${stripVTControlCharacters(next.APP_NAME ?? 'Orgfold').replace(/\s+/g, ' ')}`,
+    `  Server       ${a.server.host}`,
+    `  Web address  https://${a.domain}`,
+    `  HTTPS        ${a.tls === 'internal' ? 'Private certificate' : 'Public certificate'}`,
+    ...(a.operators ? [`  Admin email  ${a.operators.split(',').join(', ')}`] : []),
+    '',
+    updating ? 'Will run on this server' : 'Will be installed on this server',
+    ...installed.map((title) => `  • ${title}`),
+    '  • Tools for connecting AI subscriptions later',
+    ...(connected.length
+      ? ['', 'Will use your existing services', ...connected.map((title) => `  • ${title}`)]
+      : []),
+    ...(removed.length
+      ? ['', 'Will stop using these services', ...removed.map((title) => `  • ${title}`)]
+      : []),
+    '',
+    ...(modeOf(a, byId.smtp) === 'skip'
+      ? [
+          updating
+            ? 'Email is deferred. You can sign in with a passkey you already added.'
+            : 'Email is deferred. First sign-in uses a one-time link in this terminal.',
+          'Team invitations become available after you connect email.',
+        ]
+      : ['Your email provider will send sign-in codes and team invitations.']),
+    'Setup configures the firewall for SSH and web traffic. It disables SSH',
+    'password sign-in after it verifies that your key works.',
+    ...(dnsWarning
+      ? ['This private address needs name resolution or a tunnel on devices that use it.']
+      : []),
+    ...capacityLines({ a, next, serverMiB, serverVcpus, technical: false }),
+  ].join('\n');
 }
 
 // --- side effects: sops, ssh, dns -------------------------------------------------------------
@@ -590,6 +647,10 @@ function preflight(interactive) {
     die(
       '.sops.yaml has no age public key yet: run `pnpm run infra` once, or set SOPS_AGE_RECIPIENTS',
     );
+  return () => prepareEncryption(fallback);
+}
+
+function prepareEncryption(fallback) {
   const keyFile = process.env.SOPS_AGE_KEY_FILE ?? fallback;
   if (!existsSync(keyFile)) {
     mkdirSync(dirname(keyFile), { recursive: true, mode: 0o700 });
@@ -653,8 +714,8 @@ async function checkDns(a, env) {
   }
   if (!wrong.length) return;
   const msg = `DNS does not point at the server (${server.join(' ')}): ${wrong.join('; ')}`;
-  if (a.tls === 'internal') console.warn(`  warning: ${msg}`);
-  else die(`${msg}. Add A/AAAA records, wait for them to resolve, run again.`);
+  if (a.tls === 'internal') return msg;
+  die(`${msg}. Add A/AAAA records, wait for them to resolve, run again.`);
 }
 
 function bootstrap(a, env, interactive) {
@@ -674,8 +735,8 @@ function bootstrap(a, env, interactive) {
   provider shows, then \`ssh ${admin}\` once and accept it. Host keys are never skipped.`);
     }
     if (!interactive) die(`no key login as ${admin}: run ssh-copy-id ${admin} once`);
-    console.log(`No key login as ${admin} yet. ssh-copy-id installs your public key; OpenSSH asks
-for the password itself (this tool never reads or stores it).`);
+    console.log(`SSH will ask for the server password for ${admin}.
+Orgfold will add your public key for future connections.`);
     if (spawnSync('ssh-copy-id', [...sshArgs(), admin], { stdio: 'inherit' }).status !== 0) {
       die('ssh-copy-id failed (no key yet? ssh-keygen -t ed25519)');
     }
@@ -813,16 +874,29 @@ function vaultPush(a, env, generated) {
 
 async function ask(a, current, secrets, only, approvedPlan) {
   const p = await import('@clack/prompts');
+  const setup = !only && !approvedPlan;
+  const cancellation = 'Cancelled. Your server and saved setup settings were left as they were.';
   const ok = (v) => {
     if (!p.isCancel(v)) return v;
-    p.cancel('Nothing changed.');
+    p.cancel(cancellation);
     process.exit(1);
   };
   const check = (re) => (v) =>
     re && !new RegExp(re).test(v ?? '') ? 'does not look right' : undefined;
   const text = async (message, initialValue, re) =>
     ok(await p.text({ message, initialValue, validate: check(re) }));
-  p.intro(`Infrastructure for ${a.env}`);
+  const textDefault = async (message, defaultValue, re) =>
+    ok(
+      await p.text({
+        message,
+        defaultValue,
+        placeholder: defaultValue,
+        validate: (value) => check(re)(value || defaultValue),
+      }),
+    );
+  p.intro(setup ? 'Set up Orgfold' : `Update Orgfold on ${a.env}`);
+  if (setup)
+    p.log.info('Choose where Orgfold will run. You can review your answers before installing.');
   // Setup asks only the base (product, server, domain, mail, where data lives); every other
   // component comes later through `add <component>` (the action the stack console calls).
   const askable = catalog.filter(
@@ -839,7 +913,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
       ca.mode = c.modes[0];
     } else ca.mode = ok(await p.select({ message, options, initialValue }));
     if (ca.mode !== 'connect') return;
-    if (c.offers?.length) p.log.info(offersText(c.offers));
+    if (only && c.offers?.length) p.log.info(offersText(c.offers));
     for (const f of connectionFields(c, ca)) {
       if (!f.secret) {
         const list = choices(f.key, ca);
@@ -853,7 +927,13 @@ async function ask(a, current, secrets, only, approvedPlan) {
                 initialValue: list.includes(ca[f.key]) ? ca[f.key] : list[0],
               }),
             )
-          : await text(f.prompt, initial, f.validate);
+          : await text(
+              setup && f.key === 'MAIL_FROM'
+                ? 'Email address your team will see as the sender'
+                : f.prompt,
+              initial,
+              f.validate,
+            );
       } else if (
         secrets[f.key] === undefined &&
         (!current[f.key] ||
@@ -866,27 +946,35 @@ async function ask(a, current, secrets, only, approvedPlan) {
       }
     }
   };
-  if (!only && !approvedPlan) {
+  if (setup) {
+    a.server.host = await text(
+      'Server address from your hosting panel (IP or hostname)',
+      a.server.host,
+      '^[\\w.-]+$',
+    );
+    a.server.admin = await textDefault(
+      'Administrator login from your hosting panel',
+      a.server.admin,
+      '^[a-z_][a-z0-9_-]*$',
+    );
     a.product ??= {};
-    a.product.name = await text(
-      'What is the product called?',
-      a.product.name ?? current.APP_NAME ?? 'Workspace',
+    a.product.name = await textDefault(
+      'Name shown to your team',
+      String(a.product.name ?? current.APP_NAME ?? 'Orgfold'),
       '^[^$\\n]+$',
     );
     a.product.description = await text(
-      'Describe it in a sentence or two (landing page, search results)',
+      'Short description of your workspace (optional)',
       a.product.description ?? '',
     );
     a.operators = await text(
-      'Your e-mail: you sign in to the operator console with it (comma-separate more)',
+      'Administrator email for signing into Orgfold (use commas for multiple addresses)',
       a.operators ?? current.OPERATOR_EMAILS ?? '',
       '^[^@\\s,]+@[^@\\s,]+(,[^@\\s,]+@[^@\\s,]+)*$',
     );
   }
   if (only) await component(byId[only]);
   else if (!approvedPlan) {
-    a.server.host = await text('Server: IP, host name or ssh alias', a.server.host, '^[\\w.-]+$');
-    a.server.admin = await text('Admin user (root, or passwordless sudo)', a.server.admin);
     const initialSeats = Math.max(a.staffSizing?.seats ?? 0, configuredStaffSeats(current));
     const count = async (message, fallback, minimum) => {
       const defaultValue = String(fallback);
@@ -921,18 +1009,22 @@ async function ask(a, current, secrets, only, approvedPlan) {
         )
       : 0;
     a.staffSizing = { seats, peakSessions };
-    a.images.source = ok(
-      await p.select({
-        message: 'Where should the product images come from?',
-        initialValue: a.images.source ?? (current.DEPLOY_HOST ? 'registry' : 'server'),
-        options: [
-          { value: 'server', label: 'Build this Git checkout on the server' },
-          { value: 'registry', label: 'Use published release images' },
-        ],
-      }),
-    );
+    if (existsSync(join(ROOT, '.git'))) {
+      a.images.source = ok(
+        await p.select({
+          message: 'Which version of Orgfold should be installed?',
+          initialValue: a.images.source ?? (current.DEPLOY_HOST ? 'registry' : 'server'),
+          options: [
+            { value: 'server', label: 'Build from this checkout' },
+            { value: 'registry', label: 'Use the published release' },
+          ],
+        }),
+      );
+    } else {
+      a.images.source = 'registry';
+    }
     a.domain = await text(
-      'Address of the app, e.g. app.example.com. Leave blank for a temporary address.',
+      'Web address for Orgfold. Press Enter for a temporary address, or enter your own.',
       a.domain,
     );
     if (!a.domain) {
@@ -941,11 +1033,43 @@ async function ask(a, current, secrets, only, approvedPlan) {
       p.log.info(`Temporary address: https://${a.domain}`);
       a.tls = a.operators.split(',')[0];
     } else {
-      a.tls = await text('E-mail for Let\'s Encrypt ("internal": own CA)', a.tls, '@|^internal$');
+      a.tls = await text(
+        'Email for HTTPS certificates (enter "internal" for private access)',
+        a.tls,
+        '@|^internal$',
+      );
     }
-    for (const c of askable.filter((c) => c.group === 'base')) await component(c);
+    const automatic = new Set(
+      process.env.ORGFOLD_FIRST_RUN === '1' && !current.DEPLOY_HOST
+        ? ['postgres', 's3'].filter((id) => !a.components[id])
+        : [],
+    );
+    if (automatic.size === 2) {
+      p.log.info('Orgfold will set up the database and file storage on your server.');
+    }
+    for (const c of askable.filter((c) => c.group === 'base')) {
+      if (automatic.has(c.id)) a.components[c.id] = { mode: 'install' };
+      else await component(c);
+    }
   }
-  return () => p.confirm({ message: 'Apply this plan?' }).then((v) => v === true);
+  return async () => {
+    const action = setup && !current.DEPLOY_HOST ? 'Install Orgfold' : 'Apply setup changes';
+    const choice = await p.select({
+      message: 'Continue or cancel?',
+      initialValue: 'cancel',
+      options: [
+        { value: 'continue', label: action, hint: 'start setup and check the web address' },
+        {
+          value: 'cancel',
+          label: 'Cancel',
+          hint: 'keep the server and saved settings as they are',
+        },
+      ],
+    });
+    if (choice === 'continue') return true;
+    p.cancel(cancellation);
+    return false;
+  };
 }
 
 /**
@@ -1141,14 +1265,14 @@ async function main() {
     server: { host: '', admin: 'root', user: 'deploy' },
     domain: '',
     tls: '',
-    // Always the newest release, looked up at each run; a fixed tag only by editing the answers.
-    images: { repo: UPSTREAM, version: 'latest' },
+    // A published Mac setup command pairs its source archive with the same image release.
+    images: { repo: UPSTREAM, version: process.env.ORGFOLD_SETUP_RELEASE ?? 'latest' },
     components: {},
   };
   // An answers file may leave the images out: the newest upstream release (docs/setup.md).
   a.images = { repo: UPSTREAM, version: 'latest', ...a.images };
   const envFile = process.env.DEPLOY_ENV_FILE ?? `deploy/env/${a.env}.enc.env`;
-  preflight(interactive);
+  const prepareKey = preflight(interactive);
   if (!existsSync(envFile)) {
     const remote = saved && `${saved.server.user}@${saved.server.host}`;
     const env = `/opt/${saved?.project}/.env`;
@@ -1275,22 +1399,32 @@ async function main() {
   const rotateErr = rotateErrors(rotate);
   if (rotateErr.length) die(rotateErr.join('\n'));
   if (out.invalid.length) die(`invalid value (format, or contains $): ${out.invalid.join(', ')}`);
-  await checkDns(a, out.env);
+  const dnsWarning = await checkDns(a, out.env);
   const release =
     releaseToKeep?.RELEASE_VERSION ??
     source ??
     (a.images.version === 'latest'
       ? await latestRelease(a.images.repo).catch((err) => die(err.message))
       : a.images.version);
-  if (source && !releaseToKeep)
+  const capacity = serverCapacity(a, out.env);
+  if (interactive && cmd === 'setup') {
     console.log(
-      `Build on the target from Git commit ${source}. Commit any product changes you want included.`,
+      `\n${installationReview({ a, current, next: out.env, ...capacity, dnsWarning })}\n`,
     );
-  console.log(plan({ a, current, next: out.env, ...out, ...serverCapacity(a, out.env), release }));
+    if (source)
+      console.log(`Orgfold will build the checked-in code from ${source.slice(0, 12)}.\n`);
+  } else {
+    if (dnsWarning) console.warn(`  warning: ${dnsWarning}`);
+    if (source && !releaseToKeep)
+      console.log(
+        `Build on the target from Git commit ${source}. Commit any product changes you want included.`,
+      );
+    console.log(plan({ a, current, next: out.env, ...out, ...capacity, release }));
+  }
   if (dry) return;
   if (out.missing.length)
     die(`missing secrets: ${out.missing.map((k) => `INFRA_${k}`).join(', ')}`);
-  if (confirm && !(await confirm())) process.exit(1);
+  if (confirm && !(await confirm())) return;
   if (domainChanged) {
     const smtp = ssh(current.DEPLOY_HOST, `cd ${q(current.DEPLOY_PATH)} && ${byId.smtp.verify}`, {
       capture: true,
@@ -1299,6 +1433,7 @@ async function main() {
       die('mail verification on the current domain failed; fix it before changing the app address');
   }
 
+  prepareKey?.();
   const attempt = randomUUID();
   if (planId) {
     if (!/^[0-9a-f]{64}$/.test(expectedApproval ?? ''))
