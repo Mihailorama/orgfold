@@ -14,6 +14,7 @@ import { privacyChoicesLabel, showPrivacyChoices, track } from '@/lib/analytics'
 import { authClient } from '@/lib/auth';
 import { useAuthConfig } from '@/lib/brand';
 import { legalUrl } from '@/lib/legal';
+import { clearOwnerSetup, readOwnerSetup } from '@/lib/owner-setup';
 
 /** Centered card used by the sign-in, two-factor and invitation pages. */
 export function AuthLayout(props: { title: string; description: string; children: ReactNode }) {
@@ -93,6 +94,7 @@ export function SignInPage() {
   const navigate = useNavigate();
   const { redirect } = useSearch({ from: '/sign-in' });
   const [email, setEmail] = useState<string | null>(null);
+  const [setup, setSetup] = useState(readOwnerSetup);
   const [code, setCode] = useState('');
   const [error, setError] = useState<string>();
   const [wait, setWait] = useState(0);
@@ -141,24 +143,64 @@ export function SignInPage() {
     setWait(RESEND_AFTER);
   }
 
-  async function verify(otp: string) {
-    if (!email) return;
+  async function verify(otp: string, account = email) {
+    if (!account) return;
+    if (setup) {
+      clearOwnerSetup();
+      setSetup(undefined);
+    }
     setPending(true);
-    const { data, error } = await authClient.signIn.emailOtp({ email, otp, referralCode: ref });
-    setPending(false);
+    const result = await authClient.signIn
+      .emailOtp({ email: account, otp, referralCode: ref })
+      .catch(() => null)
+      .finally(() => setPending(false));
+    if (!result)
+      return toast.error('Could not reach the server. Check the connection and try again.');
+    const { data, error } = result;
     if (error) {
       setCode('');
+      if (setup)
+        return toast.error(
+          'Setup link expired or was already used. Try a passkey or request a fresh setup link.',
+        );
       return setError(codeError(error));
     }
+    // ORGFOLD-130: the first owner needs account security before opening Stack.
+    const destination = setup ? '/settings/security?finishSetup=true' : redirect;
     // Account with 2FA: the code was right, the authenticator step is next (no session yet).
     if ('twoFactorRedirect' in data && data.twoFactorRedirect) {
-      return navigate({ to: '/two-factor', search: { redirect } });
+      return navigate({ to: '/two-factor', search: { redirect: destination } });
     }
     // ponytail: "new" = created by this sign-in (within a minute); the API does not say it.
     const created = 'user' in data ? new Date(data.user.createdAt).getTime() : 0;
     if (Date.now() - created < 60_000) track('signup_completed');
     else track('signin_completed');
-    goTo(navigate, redirect ?? '/');
+    goTo(navigate, destination ?? '/');
+  }
+
+  if (setup) {
+    return (
+      <AuthLayout title="Sign in to finish setup" description={setup.email}>
+        {error && (
+          <p role="alert" className="mb-4 text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <Button disabled={pending} onClick={() => verify(setup.otp, setup.email)}>
+          Sign in
+        </Button>
+        <Button
+          disabled={pending}
+          variant="link"
+          onClick={() => {
+            clearOwnerSetup();
+            setSetup(undefined);
+          }}
+        >
+          Use another sign-in method
+        </Button>
+      </AuthLayout>
+    );
   }
 
   if (email) {
@@ -172,7 +214,7 @@ export function SignInPage() {
             verify(code);
           }}
         >
-          <div className="space-y-2">
+          <div className="ph-no-capture ph-no-record space-y-2">
             <Label htmlFor="code">Code</Label>
             <InputOTP
               id="code"

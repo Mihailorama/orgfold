@@ -1,12 +1,57 @@
 # Known limitations / backlog
 
+- **Stack plan: bind apply and rollback to a single verified approval**
+  ([ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/), found 2026-11-28).
+  The CLI claims the exact approval, blocks edits while applying, and verifies components
+  before advancing the good image manifest. The database and admin API checks cover
+  competing applies and edits. The deploy lock serializes direct deploy, rollback and acceptance,
+  and rollback restores the env, Compose and Caddy files from the verified manifest snapshot.
+  Connection changes invalidate plans even when component modes match. At `cd05453`, a clean
+  Compose installation on Contabo dev1 verified TOTP approval, Docmost activation, rejection
+  of repeated apply, and rollback after the GLPI connection check failed. Rollback kept the
+  app images and restored the verified settings. On dev1 at `1c0d7ca`, the planner used a live
+  Codex completion to draft a two-action plan. After 2FA approval, the installer connected a
+  separate native Twenty instance, installed Docmost, verified both, and refused a repeat apply.
+  At `0632562`, dev1 restored Postgres, application objects and a Chatwoot attachment after
+  deleting the source volumes. The encrypted S3 repository stayed on a separate host. Public
+  cloud connectors and the production repository still need acceptance checks.
 - **Hermes on a subscription runs without tools** (ORGFOLD-122) (docs/app-builders.md). llm-cli
   answers text only (`services/llm-cli/src/server.ts` ignores `tools`, rejects `tool` messages and
   never streams), so Hermes on llm-cli chats but cannot run commands, browse or save memories.
-  Fix options: tool calling in llm-cli (map OpenAI `tools` to the CLI's own tool protocol, which
-  conflicts with the no-tools rule that keeps the logins unreadable) or a separate, scoped llm-cli
-  token for Hermes without access to `/logins` before any tool path is opened. Until then the full
-  agent needs `HERMES_LLM_*` pointed at a provider with tool calling.
+  The default Hermes credential is scoped to inference. For tool calling the full agent needs
+  `HERMES_LLM_*` pointed at a provider that supports it.
+- **Validate the ten-seat staff workload with a tool-capable provider**
+  ([ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/), recorded 2026-11-28).
+  Managed Hermes workspaces have per-seat identity, private state, and explicit project and table
+  grants (`docs/app-builders.md`). The separate operator-only Hermes deployment shares state.
+  At `7107ffb`, a native Hermes script job read a shared project. The owner then removed its
+  seat's membership. The next tool request in the same run and the next due run both received
+  HTTP 401. The other seat retained access and the denied requests added no successful read audit.
+  The private Qwen3.5 0.8B CPU provider on dev1 completed zero of ten synthetic tool workflows
+  in the initial provider preflight. With `reasoning_effort=none`, the 0.8B control finished in
+  220 seconds and one of ten concurrent workflows completed. The other nine exceeded the
+  120-second per-request timeout. On the same host, Qwen3.5 2B with a five-vCPU, 8 GiB container
+  limit and a reported 65,536-token context passed one control workflow in 128 seconds.
+  All ten concurrent workflows hit the 120-second timeout on their first or second request.
+  With `reasoning_effort=none` on the same provider and hardware, the control finished in
+  96 seconds and all ten concurrent workflows finished within 341 seconds. Ollama reported
+  65,536 tokens per slot. The preflight used short synthetic inputs and scripted tool replies.
+  A separate native Hermes CLI run at `870afa5` asked each seat to read an Orgfold project and
+  its uploaded CSV through live tools. The first model turn used about 3,500 input tokens. Six
+  seats found the project and two read its brief. No seat reached the CSV or completed the task
+  within the 16-minute limit. The provider reported no OOM. At `123e397`, a separate one-slot
+  control ran the complete task with native Hermes, including the CSV read by table ID. It
+  returned the correct calculation in 389 seconds. At `c14c792`, all ten ordinary members
+  signed in to their own Hermes dashboard through Caddy and Orgfold OIDC on an isolated Compose
+  stack. Each dashboard exposed only its own scheduled-job marker. All 90 ordered cross-seat
+  requests returned HTTP 403. The revoked member's next dashboard request returned HTTP 403 and
+  the second member retained access. That run exercised dashboard HTTP endpoints.
+  On the same revision, ten native Hermes sessions shared the one-slot CPU provider. Four found
+  the project, two read its brief and one read its CSV. No session returned a result within
+  16 minutes. A later Chromium rehearsal verified that Hermes stored the submitted prompt
+  through HTTPS and OIDC. The run stopped before a model answer. Use dev1 for deployment and
+  access checks. Measure the ten-seat dashboard workload with a tool-capable provider API or
+  a separate GPU host before advertising capacity.
 - **Typecheck: tsc 7 runs only on release tags** (ORGFOLD-120) (ADR 0011). On v0.3.0, tsc rejected
   `admin-stack.ts`: tsrs kept the literal type of a narrowed `c.group` (`=== 'base' || === 'product'`),
   tsc widened it to string. Fixed in code with `find()` over a const tuple, but it surfaced only after

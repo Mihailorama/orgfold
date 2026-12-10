@@ -94,6 +94,23 @@ comes back as a tool result with `isError: true` and the route's error text.
 
 Recipe in AGENTS.md, "Recipe: expose a tool over MCP".
 
+### Staff workspaces
+
+With `mcp-server` enabled, a [staff workspace key](app-builders.md#staff-workspace-identity-and-access)
+also connects to `/mcp` using the bearer header. `find_company_sources` searches shared project
+names by a case-insensitive substring and returns the IDs and names of granted sources.
+It returns up to ten projects and ten table entries per project. A `moreProjects` or `moreTables`
+flag indicates additional matches. `get_company_project` takes a project `id`
+and returns the brief if the workspace has a read grant. With a table grant, `read_company_table`
+takes the project `id` and either the exact `filename` or `tableId`. It returns the shared CSV or
+TSV as text. Use `tableId` if several eligible tables shared with the workspace have the same name.
+With an explicit draft grant,
+`propose_company_project_update` takes a project `id`, a `description` and the `revision`
+returned by the project read. It returns a draft ID if the description still has that revision.
+Each call checks the current grant and membership and records the result in the audit log.
+An organization owner reviews and publishes the proposal on the project page.
+See [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/).
+
 ## Calling external tools
 
 An AI purpose can let the model call tools on remote MCP servers that an organization connects.

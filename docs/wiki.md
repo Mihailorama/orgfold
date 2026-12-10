@@ -37,10 +37,25 @@ Tracker: ORGFOLD-121.
 
 Docmost keeps its own login (email and password). SSO (SAML, OIDC, LDAP) and two-factor are in its
 paid Business edition ([pricing](https://docmost.com/pricing), checked 2026-11-23), so it is not
-wired to the app's sign-in (docs/sso.md). The first visit asks for the workspace name and the
-first admin account: open the site right after the install and create it before anyone else can.
-Then invite people from Settings, Members. With `DOCMOST_SMTP_*` set Docmost mails the invitation;
-without them, copy the invite link and send it yourself.
+wired to the app's sign-in (docs/sso.md). On the installed wiki's Stack card, **Set up wiki owner**
+shows the operator command. Pass a private JSON file with `workspaceName`, `name`, `email` and
+`password` (at least eight characters) on stdin, then sign in on the wiki:
+
+```sh
+pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json
+```
+
+Use the environment name from the installation. The command sends the JSON over SSH to Docmost's
+loopback interface after verifying that the running wiki has the setup guard. If it asks for an
+upgrade, deploy the current Orgfold release before continuing. The wiki's public address refuses
+first-owner setup. You can also pipe JSON directly from a protected password-manager entry.
+Invite people from **Settings → Members**. The installed Docmost can send invitations using the
+company's `smtps://` mail profile and sender. Set `DOCMOST_SMTP_*` and `DOCMOST_MAIL_FROM` in the
+encrypted deployment environment if the wiki needs its own mail configuration.
+`DOCMOST_SMTP_SECURE=true` uses implicit TLS for that connection. Orgfold does not copy its
+STARTTLS settings to Docmost because Docmost cannot require STARTTLS. If the wiki has no mail
+configured, copy the invitation link and send it yourself.
+[ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
 
 ## Usage data
 

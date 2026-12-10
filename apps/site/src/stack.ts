@@ -365,4 +365,6 @@ export const notShown = [
   // OpenSEO's own state store and proxy, shown as part of OpenSEO.
   'rustfs/rustfs',
   'nginx',
+  // Optional installer profile. The production landing catalog is maintained separately.
+  'solidtime/solidtime',
 ];

@@ -29,6 +29,7 @@ RUN pnpm --filter web build
 # Static files + /api reverse proxy; runs as non-root on port 8080.
 FROM nginxinc/nginx-unprivileged:1.31-alpine
 ENV S3_PUBLIC_ORIGIN=http://localhost:8333 SENTRY_PUBLIC_ORIGIN=""
+ENV APP_LOGO_ENABLED=0
 # Space-separated origins of the enabled analytics sinks, added to the CSP (empty = none).
 ENV ANALYTICS_ORIGINS=""
 # Consent regime (docs/product-analytics.md#consent): opt-in | opt-out, plus the edge's country

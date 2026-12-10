@@ -22,6 +22,14 @@ jobs:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'infra-e2e')
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source-build: "0"
+            defer-smtp: "0"
+          - source-build: "1"
+            defer-smtp: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -39,3 +47,6 @@ jobs:
           install -m 755 sops age/age age/age-keygen "$bin/"
           echo "$bin" >> "$GITHUB_PATH"
       - run: deploy/setup/e2e.sh
+        env:
+          INFRA_E2E_SOURCE_BUILD: ${{ matrix.source-build }}
+          INFRA_E2E_DEFER_SMTP: ${{ matrix.defer-smtp }}

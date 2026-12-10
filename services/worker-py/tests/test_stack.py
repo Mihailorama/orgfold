@@ -3,6 +3,8 @@
 import json
 import uuid
 from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from runpy import run_path
 from typing import Any
 
 import asyncpg
@@ -13,7 +15,8 @@ from worker import settings
 from worker.activities import ModelChoice
 from worker.ai import AllowedModel, Completion, Gateway, Message
 from worker.s3 import S3
-from worker.stack import StackActivities, StackPlan, load_catalog, parse_modes, parse_plan
+from worker.stack import StackActivities, StackPlan, load_catalog, parse_modes
+from worker.stack_draft import parse_plan
 
 CATALOG = load_catalog(settings.COMPONENTS_FILE)
 MODES = "core:install,postgres:install,s3:install,smtp:connect,crm:skip,vault:install"
@@ -26,16 +29,11 @@ def test_parse_plan_keeps_only_catalog_actions_that_change_something():
             "actions": [
                 {"component": "crm", "mode": "install"},
                 {"component": "crm", "mode": "install"},  # duplicate
-                {"component": "core", "mode": "skip"},  # never the base
-                {"component": "postgres", "mode": "connect"},
-                {"component": "langfuse", "mode": "install"},  # not available yet
-                {"component": "smtp", "mode": "skip"},  # not a mode smtp has
                 {"component": "vault", "mode": "install"},  # already so
-                {"component": "rm -rf", "mode": "install"},
             ],
         }
     )
-    assert parse_plan(f"Sure:\n{text}", CATALOG, parse_modes(MODES)) == (
+    assert parse_plan(f"```json\n{text}\n```", CATALOG, parse_modes(MODES)) == (
         "Plan.",
         [{"component": "crm", "mode": "install"}],
     )
@@ -45,6 +43,58 @@ def test_parse_plan_keeps_only_catalog_actions_that_change_something():
 
 def test_parse_modes():
     assert parse_modes("crm:install, vault:bogus,:skip,x") == {"crm": "install"}
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"component": "docmost", "mode": "install"},
+        {"component": "core", "mode": "skip"},
+        {"component": "postgres", "mode": "connect"},
+        {"component": "langfuse", "mode": "install"},
+        {"component": "crm", "mode": "unsupported"},
+        {"component": "crm", "mode": "install"},  # conflicts with connect
+    ],
+)
+def test_parse_plan_does_not_offer_an_incomplete_plan_to_the_operator(invalid: dict[str, str]):
+    answer = json.dumps(
+        {
+            "reply": "Installs Docmost and connects Twenty.",
+            "actions": [
+                {"component": "crm", "mode": "connect"},
+                invalid,
+            ],
+        }
+    )
+    assert parse_plan(answer, CATALOG, parse_modes(MODES)) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"reply":"Both.","actions":[{"component":"docmost","mode":"install"}],'
+        '"actions":[{"component":"crm","mode":"connect"}]}',
+        '[{"reply":"Connect CRM.","actions":[{"component":"crm","mode":"connect"}]}]',
+        '{"reply":{"text":"Connect CRM."},"actions":[{"component":"crm","mode":"connect"}]}',
+        '{"reply":"Both.","actions":[{"component":"docmost","component":"crm","mode":"connect"}]}',
+        'Sure: {"reply":"Connect CRM.","actions":[{"component":"crm","mode":"connect"}]}',
+        '{"reply":"Connect CRM.","actions":[{"component":"crm","mode":"connect","bad":NaN}]}',
+    ],
+)
+def test_parse_plan_rejects_ambiguous_json(answer: str):
+    assert parse_plan(answer, CATALOG, parse_modes(MODES)) is None
+
+
+def test_golden_assertion_rejects_a_response_the_worker_cannot_use():
+    folder = Path(__file__).resolve().parents[3] / "evals/stack.plan"
+    config = json.loads((folder / "promptfooconfig.json").read_text())
+    assertion = next(a for a in config["defaultTest"]["assert"] if a["metric"] == "plan_contract")
+    assert assertion["type"] == "python" and "plan_contract" in config["gate"]["requiredMetrics"]
+    check = run_path(str(folder / assertion["value"].removeprefix("file://")))["get_assert"]
+    case = json.loads((folder / "dataset.jsonl").read_text().splitlines()[0])["vars"]
+    output = case["recorded_output"]
+    assert check(output, {"vars": case}) is True
+    assert check(f"Proposed changes: {output}", {"vars": case}) is False
 
 
 @pytest.fixture(scope="session")
@@ -72,22 +122,29 @@ async def new_plan(pool: asyncpg.Pool, request: str) -> tuple[str, str]:
         "insert into stack_plans (request, stack_version, created_by) values ($1, $2, $3)"
         " returning id::text",
         request,
-        MODES,
+        f"{'a' * 64}\n{MODES}",
         user,
     )
     return plan, user
 
 
-async def test_plan_activity_writes_the_checked_plan_once(pool: asyncpg.Pool, s3: S3):
+@pytest.mark.parametrize(("wiki_component", "status"), [("wiki", "ready"), ("docmost", "failed")])
+async def test_plan_activity_writes_the_checked_plan_once(
+    pool: asyncpg.Pool, s3: S3, wiki_component: str, status: str
+):
     seen: list[str] = []
+    actions = [
+        {"component": wiki_component, "mode": "install"},
+        {"component": "crm", "mode": "connect"},
+    ]
 
     async def provider(
         model: str, messages: Sequence[Message], max_tokens: int, _tools: object = ()
     ) -> Completion:
         seen.append(messages[1].content)
         answer = {
-            "reply": "Installs the CRM.",
-            "actions": [{"component": "crm", "mode": "install"}],
+            "reply": "Installs Docmost and connects Twenty.",
+            "actions": actions,
         }
         return Completion(json.dumps(answer), model, 100, 20)
 
@@ -103,13 +160,18 @@ async def test_plan_activity_writes_the_checked_plan_once(pool: asyncpg.Pool, s3
     acts = StackActivities(
         pool=pool, ai=ai, model=ModelChoice("fake", "m"), ai_org_id=org, catalog=CATALOG
     )
-    plan, user = await new_plan(pool, "We need a CRM")
-    assert await acts.plan(StackPlan(plan)) == "ready"
-    assert await acts.plan(StackPlan(plan)) == "ready"  # retry: no second call
-    assert len(seen) == 1 and "We need a CRM" in seen[0] and '"crm": "skip"' in seen[0]
+    plan, user = await new_plan(pool, "Install Docmost and connect our Twenty.")
+    assert await acts.plan(StackPlan(plan)) == status
+    assert await acts.plan(StackPlan(plan)) == status  # retry: no second call
+    assert len(seen) == 1 and "Install Docmost" in seen[0] and '"crm": "skip"' in seen[0]
     row: Any = await pool.fetchrow("select * from stack_plans where id = $1", plan)
-    assert (row["status"], row["reply"]) == ("ready", "Installs the CRM.")
-    assert json.loads(row["actions"]) == [{"component": "crm", "mode": "install"}]
+    assert row["status"] == status
+    assert json.loads(row["actions"]) == (actions if status == "ready" else [])
+    assert row["reply"] == (
+        "Installs Docmost and connects Twenty."
+        if status == "ready"
+        else "Could not make a plan. Ask again in other words."
+    )
     assert row["ai_call_id"] is not None
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute("select set_config('app.org_id', $1, true)", org)
@@ -149,7 +211,7 @@ async def test_plan_activity_off_without_a_model(pool: asyncpg.Pool):
     plan, _ = await new_plan(pool, "We need a CRM")
     assert await acts.plan(StackPlan(plan)) == "off"
     row: Any = await pool.fetchrow("select status, reply from stack_plans where id = $1", plan)
-    assert row["status"] == "off" and "Connect a model" in row["reply"]
+    assert row["status"] == "off" and "Model section on the Stack page" in row["reply"]
     await acts.failed(StackPlan(plan))  # only a drafting row changes
     assert await pool.fetchval("select status from stack_plans where id = $1", plan) == "off"
 

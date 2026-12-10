@@ -6,11 +6,11 @@ requires-python = ">=3.12"
 license = "MIT-0"
 dependencies = [
   "asyncpg>=0.32",
+  "boto3>=1.43.126",
   "cryptography>=46",
   "en-core-web-sm",
   "httpx2>=2.16.0",
   "litellm[mcp]>=1.108.2",
-  "minio>=7.2.20",
   "openai>=3.46.0",
   "opentelemetry-exporter-otlp-proto-http>=1.45",
   "opentelemetry-sdk>=1.45",
@@ -27,6 +27,7 @@ dependencies = [
 [dependency-groups]
 dev = [
   "asyncpg-stubs>=0.32",
+  "boto3-stubs-lite[s3]>=1.43.126",
   "license-expression>=30.4",
   "pip-licenses>=5.5",
   "pytest>=9.2",

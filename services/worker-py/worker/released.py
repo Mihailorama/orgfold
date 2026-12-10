@@ -3,8 +3,8 @@
     uv run --directory services/worker-py python -m worker.released <tag> [--dry-run]
 
 For every PR merged between the previous v* tag and <tag>, comments "Released in <tag>" on the
-tracker items that PR closes: a closing keyword in its title or body (`Fixes PROJ-123` for Plane,
-the default; `Closes #12` for TRACKER=github). A bare mention is not enough. Never changes an
+tracker items that PR closes: a closing keyword in its title or body (`Fixes PROJ-123` for Plane
+or Linear; `Closes #12` for TRACKER=github). A bare mention is not enough. Never changes an
 item's state. Idempotent: an item that already has the comment for this tag is skipped.
 Env: GITHUB_TOKEN (reads the PRs), GITHUB_REPOSITORY (owner/name; default: the origin remote),
 GITHUB_API_URL / GITHUB_SERVER_URL (GitHub Enterprise Server) and the tracker's variables

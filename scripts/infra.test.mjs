@@ -1,24 +1,31 @@
 // node --test 'scripts/*.test.mjs' (part of pnpm check:ts). `pnpm run infra` without a server:
 // catalog check, answers validation, env rendering, the plan (dry-run) and that no value leaks.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { checkComponents } from './check-components.mjs';
+import { docmostMail, solidtimeMail } from './company-mail.mjs';
 import {
   catalog,
   checkPlan,
   command,
+  connectionFields,
   expandField,
   freshEnvError,
+  installationReview,
   option,
   plan,
+  previewAddress,
   render,
   rotateErrors,
   summary,
   takeEntered,
   validateAnswers,
 } from './infra.mjs';
+import { stackConfigRevision } from './stack-revision.mjs';
 
 const answers = () => ({
   env: 'production',
@@ -46,6 +53,450 @@ const secrets = {
   ANTHROPIC_API_KEY: 'local-dev-anthropic-key',
 };
 
+test('preview addresses require a single public IPv4 server', () => {
+  assert.equal(previewAddress(['1.2.3.4']), '1-2-3-4.sslip.io');
+  for (const ips of [
+    [],
+    ['::1'],
+    ['127.0.0.1'],
+    ['192.168.1.4'],
+    ['100.64.1.1'],
+    ['1.2.3.4', '5.6.7.8'],
+  ]) {
+    assert.equal(previewAddress(ips), undefined);
+  }
+});
+
+test('ORGFOLD-99: path-based S3 endpoints keep the signing path separate from the browser origin', () => {
+  const a = answers();
+  const endpoint = 'https://storage.example.test/storage/v1/s3';
+  a.components.s3 = {
+    mode: 'connect',
+    S3_ENDPOINT: endpoint,
+    S3_PUBLIC_ENDPOINT: endpoint,
+  };
+  assert.deepEqual(validateAnswers(a), []);
+  const { env } = render(a, {}, { secrets });
+  assert.equal(env.S3_PUBLIC_ENDPOINT, endpoint);
+  assert.equal(env.S3_PUBLIC_ORIGIN, 'https://storage.example.test');
+});
+
+test('ORGFOLD-99: Solidtime install requires the private Postgres and operator gate', () => {
+  const a = answers();
+  a.components.solidtime = { mode: 'install' };
+  assert.match(validateAnswers(a).join('\n'), /gate.*install/);
+  a.components.gate = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const { env } = render(a, {}, { secrets });
+  assert.equal(env.SOLIDTIME_URL, 'https://time.app.example.com');
+  assert.match(env.SOLIDTIME_DB_PASSWORD, /^[a-f0-9]{48}$/);
+  assert.ok(env.COMPOSE_PROFILES.split(',').includes('solidtime'));
+  const configured = {
+    ...env,
+    SOLIDTIME_REPORT_ORG_ID: 'fixture-org',
+    SOLIDTIME_API_TOKEN: 'fixture-token',
+  };
+  const rerun = render(a, configured, { secrets }).env;
+  for (const key of ['SOLIDTIME_DB_PASSWORD', 'SOLIDTIME_REPORT_ORG_ID', 'SOLIDTIME_API_TOKEN']) {
+    assert.equal(rerun[key], configured[key]);
+  }
+});
+
+test('ORGFOLD-98: installed Solidtime reuses the company mail profile without weakening TLS', () => {
+  const a = answers();
+  a.product = { name: 'Orbit' };
+  a.components.solidtime = { mode: 'install' };
+  a.components.gate = { mode: 'install' };
+  const input = {
+    ...secrets,
+    SMTP_URL: 'smtp://fixture:p%24ss@smtp.example.test:587?verify_peer=0&auto_tls=false',
+  };
+  const out = render(a, {}, { secrets: input });
+  assert.deepEqual(out.invalid, []);
+  assert.equal(out.env.SOLIDTIME_MAIL_URL, undefined);
+  const runtime = solidtimeMail(out.env);
+  assert.equal(runtime.SOLIDTIME_MAILER, 'smtp');
+  assert.equal(runtime.SOLIDTIME_MAIL_FROM_ADDRESS, 'no-reply@example.com');
+  assert.equal(runtime.SOLIDTIME_MAIL_FROM_NAME, 'Workspace');
+  assert.equal(
+    runtime.SOLIDTIME_MAIL_URL,
+    'smtp://fixture:p%24ss@smtp.example.test:587?require_tls=true',
+  );
+  const implicit = render(a, out.env, {
+    secrets: { ...input, SMTP_URL: 'smtps://fixture:credential@smtp.example.test' },
+  });
+  assert.equal(
+    solidtimeMail(implicit.env).SOLIDTIME_MAIL_URL,
+    'smtp://fixture:credential@smtp.example.test:465?scheme=smtps',
+  );
+  const quotedSmtp = '"smtp://fixture:credential@smtp.example.test:587"';
+  const kept = render(
+    a,
+    { ...out.env, SMTP_URL: quotedSmtp },
+    { secrets: { ...input, SMTP_URL: undefined } },
+  );
+  assert.deepEqual(kept.invalid, []);
+  assert.equal(kept.env.SMTP_URL, quotedSmtp);
+  assert.equal(solidtimeMail(kept.env).SMTP_URL, 'smtp://fixture:credential@smtp.example.test:587');
+  const development = render(a, out.env, {
+    secrets: { ...input, SMTP_URL: 'smtp://mailpit:1025?tls=none' },
+  });
+  assert.equal(
+    solidtimeMail(development.env).SOLIDTIME_MAIL_URL,
+    'smtp://mailpit:1025?auto_tls=false',
+  );
+  const unsafe = render(a, out.env, {
+    secrets: { ...input, SMTP_URL: 'smtp://fixture:credential@smtp.example.test?tls=none' },
+  });
+  assert.ok(unsafe.invalid.includes('SMTP_URL'));
+  assert.equal(unsafe.env.SOLIDTIME_MAIL_URL, undefined);
+  a.components.smtp = { mode: 'skip' };
+  assert.deepEqual(solidtimeMail(render(a, out.env, { secrets }).env), {});
+  a.components.smtp = answers().components.smtp;
+  a.components.solidtime = { mode: 'connect', SOLIDTIME_URL: 'https://time.example.test' };
+  assert.deepEqual(solidtimeMail(render(a, out.env, { secrets }).env), {});
+});
+
+test('ORGFOLD-98: Docmost only inherits company mail with implicit TLS', () => {
+  const input = {
+    COMPOSE_PROFILES: 'docmost',
+    SMTP_URL: 'smtps://wiki%40example.test:p%24ss@smtp.example.test',
+    MAIL_FROM: 'Orbit <company@example.test>',
+  };
+  const mail = JSON.parse(docmostMail(input).DOCMOST_COMPANY_MAIL);
+  assert.equal(mail.SMTP_USERNAME, 'wiki@example.test');
+  assert.equal(mail.SMTP_PASSWORD, 'p$ss');
+  assert.equal(mail.SMTP_PORT, '465');
+  assert.equal(mail.MAIL_FROM_ADDRESS, 'company@example.test');
+  assert.deepEqual(docmostMail({ ...input, COMPOSE_PROFILES: 'llm-cli' }), {});
+  assert.deepEqual(docmostMail({ ...input, DOCMOST_SMTP_HOST: 'manual.example.test' }), {});
+  assert.deepEqual(docmostMail({ ...input, SMTP_URL: 'smtp://smtp.example.test:587' }), {});
+  assert.deepEqual(docmostMail({ ...input, SMTP_URL: 'smtps://smtp.example.test?tls=none' }), {});
+  assert.throws(
+    () => docmostMail({ ...input, SMTP_URL: 'smtps://user:p%0Ass@smtp.example.test' }),
+    { message: 'SMTP_URL' },
+  );
+});
+
+test('ORGFOLD-99: Solidtime credentials stay with the instance that issued them', () => {
+  const installed = answers();
+  installed.components.solidtime = { mode: 'install' };
+  const current = {
+    ...render(installed, {}, { secrets }).env,
+    SOLIDTIME_REPORT_ORG_ID: 'old-org',
+    SOLIDTIME_API_TOKEN: 'old-token',
+  };
+  const connected = answers();
+  connected.components.solidtime = {
+    mode: 'connect',
+    SOLIDTIME_URL: 'https://time.example.test/',
+  };
+  const changed = render(connected, current, { secrets, previous: installed });
+  assert.deepEqual(changed.missing, ['SOLIDTIME_API_TOKEN']);
+  assert.equal(changed.env.SOLIDTIME_API_TOKEN, undefined);
+  assert.equal(changed.env.SOLIDTIME_REPORT_ORG_ID, undefined);
+
+  const external = {
+    ...current,
+    STACK_MODES: changed.env.STACK_MODES,
+    SOLIDTIME_URL: 'https://time.example.test',
+  };
+  const same = render(connected, external, { secrets });
+  assert.deepEqual(same.missing, []);
+  assert.equal(same.env.SOLIDTIME_API_TOKEN, 'old-token');
+  assert.equal(same.env.SOLIDTIME_REPORT_ORG_ID, 'old-org');
+
+  connected.components.solidtime.SOLIDTIME_URL = 'https://other.example.test';
+  const moved = render(connected, external, {
+    secrets: { ...secrets, SOLIDTIME_API_TOKEN: 'new-token' },
+  });
+  assert.equal(moved.env.SOLIDTIME_API_TOKEN, 'new-token');
+  assert.equal(moved.env.SOLIDTIME_REPORT_ORG_ID, undefined);
+  assert.equal(render(installed, external, { secrets }).env.SOLIDTIME_API_TOKEN, undefined);
+
+  const movedInstall = answers();
+  movedInstall.components.solidtime = { mode: 'install' };
+  movedInstall.server.host = 'another.example.test';
+  const fresh = render(movedInstall, current, { secrets, previous: installed }).env;
+  assert.equal(fresh.SOLIDTIME_API_TOKEN, undefined);
+  assert.equal(fresh.SOLIDTIME_REPORT_ORG_ID, undefined);
+});
+
+test('ORGFOLD-142: Hermes uses a separate model credential that survives a repeated setup', () => {
+  const a = answers();
+  const { env } = render(a, {}, { secrets });
+  assert.match(env.LLM_CLI_HERMES_TOKEN, /^[a-f0-9]{64}$/);
+  assert.notEqual(env.LLM_CLI_HERMES_TOKEN, env.LLM_CLI_TOKEN);
+  assert.equal(render(a, env, { secrets }).env.LLM_CLI_HERMES_TOKEN, env.LLM_CLI_HERMES_TOKEN);
+  a.components.hermes = { mode: 'install' };
+  const legacy = {
+    ...env,
+    COMPOSE_PROFILES: `${env.COMPOSE_PROFILES},hermes`,
+    HERMES_LLM_API_KEY: env.LLM_CLI_TOKEN,
+  };
+  delete legacy.LLM_CLI_HERMES_TOKEN;
+  const upgraded = render(a, legacy, { secrets }).env;
+  assert.notEqual(upgraded.LLM_CLI_TOKEN, env.LLM_CLI_TOKEN);
+  assert.equal(upgraded.HERMES_LLM_API_KEY, undefined);
+  assert.equal(
+    render(a, { ...legacy, HERMES_LLM_API_KEY: 'custom-provider-key' }, { secrets }).env
+      .HERMES_LLM_API_KEY,
+    'custom-provider-key',
+  );
+});
+
+test('ORGFOLD-98: changing a connection invalidates approval with identical component modes', () => {
+  const { env } = render(answers(), {}, { secrets });
+  const approval = stackConfigRevision(env);
+  const plan = {
+    status: 'approved',
+    stackVersion: approval,
+    actions: [{ component: 'crm', mode: 'connect' }],
+  };
+  assert.match(approval, /^[a-f\d]{64}$/);
+  assert.deepEqual(checkPlan(plan, env.STACK_MODES, approval), { crm: 'connect' });
+  const changed = stackConfigRevision({ ...env, SMTP_URL: 'smtp://another-host.test:587' });
+  assert.match(checkPlan(plan, env.STACK_MODES, changed), /the stack changed/);
+});
+
+test('ORGFOLD-98: an older approval cannot supply its connection host from the local catalog', () => {
+  const a = answers();
+  a.components.analytics.POSTHOG_HOST = 'https://us.i.posthog.com';
+  assert.throws(
+    () => takeEntered(a, {}, { analytics: { POSTHOG_KEY: 'phc_fixture' } }, ['analytics']),
+    /POSTHOG_HOST is missing from the approved plan/,
+  );
+  assert.equal(a.components.analytics.POSTHOG_HOST, 'https://us.i.posthog.com');
+});
+
+test('ORGFOLD-99: preserve manual Linear settings, and restore the prior tracker on disconnect', () => {
+  const a = answers();
+  const configured = {
+    TRACKER: 'linear',
+    LINEAR_TEAM_ID: 'b8013176-c78b-4094-aa56-c30ac3d274ee',
+    LINEAR_API_KEY: 'local-dev-linear-key',
+  };
+  for (const [key, value] of Object.entries(configured)) {
+    assert.equal(render(a, configured, { secrets }).env[key], value);
+  }
+  a.components.linear = { mode: 'connect', LINEAR_TEAM_ID: configured.LINEAR_TEAM_ID };
+  const enabled = render(
+    a,
+    { TRACKER: 'github' },
+    {
+      secrets: { ...secrets, LINEAR_API_KEY: configured.LINEAR_API_KEY },
+    },
+  ).env;
+  assert.equal(enabled.TRACKER, 'linear');
+  assert.equal(enabled.LINEAR_PREVIOUS_TRACKER, 'github');
+  const disabled = render(answers(), enabled, { secrets, previous: a }).env;
+  assert.equal(disabled.TRACKER, 'github');
+  assert.equal(disabled.LINEAR_API_KEY, undefined);
+});
+
+test('apply keeps installed images and source setup reuses matching builds on the target', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-apply-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const a = answers();
+  a.server.host = '127.0.0.1';
+  a.domain = 'orgfold.localhost';
+  a.tls = 'internal';
+  a.images.source = 'server';
+  a.components.llm = { mode: 'skip' };
+  a.components.gate = { mode: 'install' };
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'fake.env');
+  const source = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const out = render(a, {}, { secrets, source });
+  writeFileSync(
+    join(dir, 'release-manifest'),
+    `RELEASE_VERSION=v1.0.0\nINSTALLER_COMMIT=${source}\nMANIFEST_SHA=${'b'.repeat(64)}\n`,
+  );
+  writeFileSync(answersFile, JSON.stringify(a));
+  writeFileSync(
+    envFile,
+    Object.entries(out.env)
+      .map(([k, v]) => `${k}=${v}\n`)
+      .join(''),
+  );
+  writeFileSync(
+    join(dir, 'plan.json'),
+    JSON.stringify({
+      status: 'approved',
+      stackVersion: stackConfigRevision(out.env),
+      liveVersion: stackConfigRevision(out.env),
+      liveModes: out.env.STACK_MODES,
+      revision: 'a'.repeat(64),
+      actions: [{ component: 'crm', mode: 'install' }],
+    }),
+  );
+  const executable = (name, script) =>
+    writeFileSync(join(dir, name), `#!/bin/sh\nset -eu\n${script}\n`, { mode: 0o700 });
+  executable('age-keygen', 'exit 0');
+  executable(
+    'sops',
+    'case "$*" in *decrypt*) for arg do file=$arg; done; cat "$file";; *encrypt*) cat;; esac',
+  );
+  executable(
+    'ssh',
+    `if [ "$1" = -G ]; then echo 'hostname 127.0.0.1'; exit 0; fi
+for arg do command=$arg; done
+case "$command" in
+  *'sha256sum < release.env'*) cat "$ORGFOLD_TEST_DIR/release-manifest";;
+  *stack-plan.ts*" get "*) cat "$ORGFOLD_TEST_DIR/plan.json";;
+  *stack-plan.ts*" claim "*) echo claim >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
+  *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
+  *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
+  *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
+  *'tar -'*'-C "$scratch"'*) sh -c "$command";;
+  *'sh -s')
+    script=$(cat)
+    echo "$script" >> "$ORGFOLD_TEST_DIR/remote-scripts"
+    case "$script" in *'deployment changed before verification completed'*)
+      echo accept >> "$ORGFOLD_TEST_DIR/trace";;
+    esac;;
+esac`,
+  );
+  executable(
+    'docker',
+    `for arg do tag=$arg; done
+case "$*" in
+  build*) test -f apps/api/Dockerfile && test ! -e .git
+          test "$(ls -ld packages/db/src/migrate.ts | cut -c8)" = r
+          test -f "$DEPLOY_PATH/.source-build.lock"
+          if flock -n "$DEPLOY_PATH/.source-build.lock" true; then exit 1; fi
+          previous=
+          for arg do
+            if [ "$previous" = -t ]; then tag=$arg; break; fi
+            previous=$arg
+          done
+          touch "$ORGFOLD_TEST_DIR/$tag"
+          echo "$*" >> "$ORGFOLD_TEST_DIR/trace";;
+  'image inspect '*) test -f "$ORGFOLD_TEST_DIR/$tag"
+    case "$tag" in
+      *-api) printf 'sha256:%064d\\n' 1;;
+      *-worker) printf 'sha256:%064d\\n' 2;;
+      *-web) printf 'sha256:%064d\\n' 3;;
+    esac;;
+  *) exit 1;;
+esac`,
+  );
+  const apply = (verify, usePlan = true, siteUrl = 'https://site.example.test') =>
+    spawnSync(
+      process.execPath,
+      [
+        'scripts/infra.mjs',
+        ...(usePlan ? ['apply', 'b8013176-c78b-4094-aa56-c30ac3d274ee'] : []),
+        '--answers',
+        answersFile,
+        '--yes',
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: `${dir}:${process.env.PATH}`,
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'tar.umask',
+          GIT_CONFIG_VALUE_0: '0077',
+          SOPS_AGE_RECIPIENTS: 'inert-fixture',
+          DEPLOY_PATH: join(dir, 'installed'),
+          DEPLOY_ENV_FILE: envFile,
+          ORGFOLD_TEST_DIR: dir,
+          ORGFOLD_TEST_VERIFY: verify,
+          VITE_SITE_URL: siteUrl,
+        },
+      },
+    );
+  const trace = () => readFileSync(join(dir, 'trace'), 'utf8').trim().split('\n');
+  const originalEnv = readFileSync(envFile, 'utf8');
+  writeFileSync(answersFile, JSON.stringify({ ...a, product: { name: 'Different product' } }));
+  const unauthorized = apply('pass');
+  assert.equal(unauthorized.status, 1);
+  assert.match(unauthorized.stderr, /settings outside the approved actions changed/);
+  assert.equal(readFileSync(envFile, 'utf8'), originalEnv);
+  writeFileSync(answersFile, JSON.stringify(a));
+  const failed = apply('fail');
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /checks?\(s\) failed/);
+  assert.deepEqual(trace().slice(-2), ['verify', 'release']);
+  assert.equal(readFileSync(envFile, 'utf8'), originalEnv);
+  assert.equal(trace().filter((line) => line.startsWith('build ')).length, 0);
+  assert.match(
+    readFileSync(join(dir, 'remote-scripts'), 'utf8'),
+    /cp release\.env release\.env\.next/,
+  );
+  assert.equal(trace().includes('applied'), false);
+  const retried = apply('pass');
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.deepEqual(
+    trace().filter((line) => !line.startsWith('build ')),
+    ['claim', 'verify', 'release', 'claim', 'verify', 'accept', 'applied'],
+  );
+  const verifiedEnv = readFileSync(envFile, 'utf8');
+  const setup = JSON.parse(readFileSync(answersFile, 'utf8'));
+  setup.product = { name: 'A new name' };
+  writeFileSync(answersFile, JSON.stringify(setup));
+  const failedSetup = apply('fail', false);
+  assert.equal(failedSetup.status, 1, failedSetup.stderr);
+  assert.match(failedSetup.stderr, /Candidate retained at .*candidate\.enc\.env/);
+  assert.equal(readFileSync(envFile, 'utf8'), verifiedEnv);
+  assert.equal(trace().filter((line) => line === 'accept').length, 1);
+  assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  assert.match(
+    trace().find((line) => line.includes('apps/web/Dockerfile')),
+    /VITE_SITE_URL=https:\/\/site\.example\.test.*orgfold-source:v2-/,
+  );
+  const stage = readFileSync(join(dir, 'remote-scripts'), 'utf8');
+  const encodedRelease = /printf %s '([^']+)' \| base64 -d > 'release.env.next'/.exec(stage)?.[1];
+  assert.ok(encodedRelease);
+  const release = Buffer.from(encodedRelease, 'base64').toString('utf8');
+  for (const [i, name] of ['API', 'WORKER', 'WEB'].entries()) {
+    assert.match(
+      release,
+      new RegExp(`^IMAGE_${name}=sha256:${String(i + 1).padStart(64, '0')}$`, 'm'),
+    );
+  }
+  const repeated = apply('pass', false);
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  const changedBuildArgs = apply('pass', false, 'https://new.example.test');
+  assert.equal(changedBuildArgs.status, 0, changedBuildArgs.stderr);
+  const builds = trace().filter((line) => line.startsWith('build '));
+  assert.equal(builds.length, 4);
+  assert.match(builds.at(-1), /VITE_SITE_URL=https:\/\/new\.example\.test.*apps\/web\/Dockerfile/);
+  // The derived runtime changes must not broaden the approved canonical settings.
+  writeFileSync(envFile, originalEnv);
+  writeFileSync(answersFile, JSON.stringify(a));
+  let canonical = out.env;
+  for (const mode of ['install', 'skip']) {
+    writeFileSync(
+      join(dir, 'plan.json'),
+      JSON.stringify({
+        status: 'approved',
+        stackVersion: stackConfigRevision(canonical),
+        liveVersion: stackConfigRevision(canonical),
+        liveModes: canonical.STACK_MODES,
+        revision: 'a'.repeat(64),
+        actions: [{ component: 'solidtime', mode }],
+      }),
+    );
+    const result = apply('pass');
+    assert.equal(result.status, 0, result.stderr);
+    const stored = readFileSync(envFile, 'utf8');
+    assert.doesNotMatch(stored, /^SOLIDTIME_MAIL/m);
+    assert.match(stored, new RegExp(`solidtime:${mode}`));
+    canonical = Object.fromEntries(
+      stored
+        .trim()
+        .split('\n')
+        .map((line) => {
+          const divider = line.indexOf('=');
+          return [line.slice(0, divider), line.slice(divider + 1)];
+        }),
+    );
+  }
+});
+
 test('the catalog covers every prod profile and example.env key', () => {
   const profiles = [
     'db',
@@ -65,6 +516,7 @@ test('the catalog covers every prod profile and example.env key', () => {
     'reportportal',
     'openseo',
     'docmost',
+    'solidtime',
   ];
   const ok = checkComponents(catalog, profiles, ['DATABASE_URL']);
   assert.deepEqual(ok, []);
@@ -113,13 +565,16 @@ test('answers: valid ones pass, secrets and wrong choices are refused', () => {
   ]) {
     assert.match(errors, re);
   }
-  // Mail is the only way in (sign-in codes): it cannot be skipped or left out.
+  // Fresh setup can defer mail when it has an operator eligible for the SSH-only link.
   const noMail = answers();
   noMail.components.smtp = { mode: 'skip' };
-  assert.match(
-    validateAnswers(noMail).join('\n'),
-    /smtp: now required, it cannot be skip: run pnpm run infra -- add smtp/,
-  );
+  assert.match(validateAnswers(noMail).join('\n'), /name the first operator when deferring SMTP/);
+  noMail.operators = 'owner@example.test';
+  assert.deepEqual(validateAnswers(noMail), []);
+  const deferred = render(noMail, render(answers(), {}, { secrets }).env).env;
+  assert.match(deferred.STACK_MODES, /smtp:skip/);
+  assert.equal(deferred.SMTP_URL, undefined);
+  assert.equal(deferred.MAIL_FROM, undefined);
   delete noMail.components.smtp;
   assert.match(validateAnswers(noMail).join('\n'), /components\.smtp/);
 });
@@ -179,7 +634,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, gate skip, openhands skip, bolt skip, hermes skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, linear skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
@@ -194,6 +649,155 @@ test('plan (dry run): key names only, no value, exact text', () => {
     Object.assign(console, orig);
   }
   assert.deepEqual(printed, []);
+});
+
+test('plan sizes employee agent sessions separately from the business stack', () => {
+  const a = { ...answers(), staffSizing: { seats: 10, peakSessions: 4 } };
+  assert.deepEqual(validateAnswers(a), []);
+  const out = render(a, {}, { secrets });
+  const text = plan({ a, current: {}, next: out.env, ...out, serverMiB: 32768, serverVcpus: 4 });
+  assert.match(text, /10 staff workspaces.*4 simultaneous sessions/);
+  assert.match(text, /Separate session host.*23 GiB RAM.*4 vCPU/);
+  assert.match(text, /Insufficient shared-host CPU headroom/);
+  assert.match(text, /separate CPU session host.*provider APIs/);
+  assert.match(text, /Size GPU inference separately/);
+  assert.match(text, /Conservative planning estimate/);
+  assert.equal(out.env.STAFF_AGENT_SEATS, undefined);
+
+  a.staffSizing = { seats: 10, peakSessions: 15 };
+  assert.deepEqual(validateAnswers(a), []);
+  const multiple = plan({ a, current: {}, next: out.env, ...out });
+  assert.match(multiple, /10 staff workspaces.*15 simultaneous sessions/);
+  assert.match(multiple, /Separate session host.*23 GiB RAM.*15 vCPU/);
+  assert.match(multiple, /sessions in the same workspace share its memory limit/);
+  a.staffSizing.peakSessions = 4;
+
+  const small = plan({ a, current: {}, next: out.env, ...out, serverMiB: 8192, serverVcpus: 16 });
+  assert.match(small, /Insufficient shared-host RAM headroom/);
+  assert.doesNotMatch(small, /Insufficient shared-host CPU headroom/);
+
+  const current = {
+    ...out.env,
+    STAFF_AGENT_DOMAIN: 'agents.example.com',
+    STAFF_AGENT_SEATS: JSON.stringify({
+      seats: { first: { name: 'first' }, second: { name: 'second' } },
+    }),
+  };
+  const previous = render(answers(), current);
+  const existing = plan({ a: answers(), current, next: previous.env, ...previous });
+  assert.match(existing, /2 staff workspaces.*2 simultaneous sessions/);
+  assert.match(existing, /server CPU unknown/);
+});
+
+test('installation review describes the actual server, sign-in and services without exposing configuration', () => {
+  const a = answers();
+  a.product = { name: 'AIDAE Marketplace' };
+  a.operators = 'owner@example.test';
+  a.components.smtp = { mode: 'skip' };
+  a.components.analytics = { mode: 'skip' };
+  a.components.llm = { mode: 'skip' };
+  const out = render(a);
+  const review = installationReview({
+    a,
+    current: {},
+    next: out.env,
+    serverMiB: 8192,
+  });
+  assert.match(review, /^Review your Orgfold installation/);
+  assert.match(review, /App name +AIDAE Marketplace/);
+  assert.match(review, /Server +203\.0\.113\.10\n.*Web address +https:\/\/app\.example\.com/);
+  assert.match(review, /Admin email +owner@example\.test/);
+  assert.match(
+    review,
+    /Will be installed on this server\n.*Orgfold web app and background services/,
+  );
+  assert.match(review, /Database \(Postgres\)/);
+  assert.match(review, /File storage \(S3\)/);
+  assert.match(review, /First sign-in uses a one-time link in this terminal/);
+  assert.match(review, /Team invitations become available after you connect email/);
+  assert.match(review, /password sign-in after it verifies that your key works/);
+  assert.doesNotMatch(review, /profiles:|env keys:|SMTP_URL|mem_limit|ghcr\.io|Not added yet/);
+  for (const key of out.generated) assert.ok(!review.includes(out.env[key]), `${key} leaked`);
+
+  const existing = render(answers(), {}, { secrets }).env;
+  const update = answers();
+  update.tls = 'internal';
+  update.components.analytics = { mode: 'skip' };
+  const changed = installationReview({
+    a: update,
+    current: existing,
+    next: render(update, existing).env,
+    dnsWarning: 'technical DNS details',
+  });
+  assert.match(changed, /Review Orgfold setup changes/);
+  assert.match(changed, /Will use your existing services\n.*Mail \(SMTP\)/);
+  assert.match(changed, /Will stop using these services\n.*Product analytics/);
+  assert.match(changed, /provider will send sign-in codes and team invitations/);
+  assert.match(changed, /Private certificate/);
+  assert.match(changed, /private address needs name resolution or a tunnel/);
+  assert.doesNotMatch(changed, /one-time link|technical DNS details/);
+  for (const value of Object.values(secrets)) assert.ok(!changed.includes(value), 'a value leaked');
+});
+
+test('answers reject invalid staff sizing and allow zero seats for a base install', () => {
+  const a = answers();
+  for (const staffSizing of [
+    null,
+    { seats: 1.5, peakSessions: 1 },
+    { seats: 0, peakSessions: 1 },
+    { seats: 2, peakSessions: 0 },
+    { seats: '2', peakSessions: 1 },
+  ]) {
+    assert.match(validateAnswers({ ...a, staffSizing }).join('\n'), /staffSizing/);
+  }
+  assert.deepEqual(validateAnswers({ ...a, staffSizing: { seats: 0, peakSessions: 0 } }), []);
+});
+
+test('fresh-server sizing probes the admin when the deploy user does not exist yet', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-sizing-admin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'absent.enc.env');
+  writeFileSync(
+    answersFile,
+    JSON.stringify({ ...answers(), staffSizing: { seats: 10, peakSessions: 10 } }),
+  );
+  for (const name of ['sops', 'age-keygen']) {
+    writeFileSync(join(dir, name), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  }
+  writeFileSync(
+    join(dir, 'ssh'),
+    `#!/bin/sh
+case "$1" in
+  -G) printf 'hostname 127.0.0.1\\n'; exit 0 ;;
+  -V) exit 0 ;;
+esac
+case " $* " in
+  *' root@203.0.113.10 '*MemTotal*) printf '24576\\n8\\n'; exit 0 ;;
+esac
+exit 1
+`,
+    { mode: 0o700 },
+  );
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/infra.mjs', 'plan', '--answers', answersFile],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: envFile,
+        DEPLOY_SSH_CONFIG: '',
+        SOPS_AGE_RECIPIENTS: 'fixture',
+      },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /24\.0 GiB on the server/);
+  assert.match(result.stdout, /8 vCPU detected/);
+  assert.match(result.stdout, /Insufficient shared-host CPU headroom/);
+  assert.throws(() => readFileSync(envFile), { code: 'ENOENT' });
 });
 
 test('@apiKey follows the env names of config/ai-models.json', () => {
@@ -220,6 +824,26 @@ test('@apiKey follows the env names of config/ai-models.json', () => {
   const config = readFileSync(new URL('../infra/llm-cli/config.json', import.meta.url), 'utf8');
   for (const file of ['claude-1.token', 'codex-1.auth.json'])
     assert.ok(config.includes(file), file);
+});
+
+test('ORGFOLD-142: a first model setup asks for the selected provider connection', () => {
+  const component = catalog.find(({ id }) => id === 'llm');
+  for (const [provider, expected] of [
+    ['anthropic', ['ANTHROPIC_API_KEY']],
+    ['claude_cli', ['LLM_CLI_CLAUDE_TOKEN']],
+    ['vllm', ['VLLM_BASE_URL', 'VLLM_API_KEY']],
+    ['ollama', ['OLLAMA_BASE_URL']],
+  ]) {
+    const answers = {};
+    const connection = [];
+    for (const field of connectionFields(component, answers)) {
+      if (field.key === 'AI_PROJECT_SUMMARY_PROVIDER') answers[field.key] = provider;
+      if (field.key !== 'AI_CONTOUR' && !field.key.startsWith('AI_PROJECT_SUMMARY_')) {
+        connection.push(field.key);
+      }
+    }
+    assert.deepEqual(connection, expected, provider);
+  }
 });
 
 test('llm-cli always runs for the console sign-ins; a model set here runs the stack agent', () => {
@@ -304,6 +928,197 @@ test('an absent flag has no value: verify without --org bills no organization', 
   assert.equal(option(['verify', '--org', 'org_1'], '--org'), 'org_1');
 });
 
+test('ORGFOLD-98: an explicit environment must match saved answers', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-environment-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'staging.answers.json');
+  writeFileSync(answersFile, JSON.stringify(answers()));
+
+  for (const args of [['plan', 'staging'], ['staging'], ['verify', 'staging']]) {
+    const result = spawnSync(
+      process.execPath,
+      ['scripts/infra.mjs', ...args, '--answers', answersFile, '--yes'],
+      { encoding: 'utf8', env: { ...process.env, PATH: dir } },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /the answers file does not match the selected environment staging/);
+  }
+});
+
+test('ORGFOLD-99: installer streams the tawk.to probe to the installed API', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-tawk-verify-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'fixture.env');
+  const probeFile = join(dir, 'probe');
+  const a = answers();
+  a.components.tawk = { mode: 'connect' };
+  writeFileSync(answersFile, JSON.stringify(a));
+  writeFileSync(envFile, 'DEPLOY_HOST=fixture\nDEPLOY_PATH=/opt/fixture\n');
+  writeFileSync(join(dir, 'sops'), '#!/bin/sh\ncat "$DEPLOY_ENV_FILE"\n', { mode: 0o700 });
+  writeFileSync(join(dir, 'age-keygen'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  writeFileSync(
+    join(dir, 'ssh'),
+    `#!/bin/sh
+for arg do command=$arg; done
+case "$command" in
+  *'api sh -ec'*'node --input-type=module-typescript'*) cat > "$TAWK_TEST_PROBE_FILE" ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/infra.mjs', 'verify', '--answers', answersFile],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: envFile,
+        SOPS_AGE_RECIPIENTS: 'fixture',
+        TAWK_TEST_PROBE_FILE: probeFile,
+      },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    readFileSync(probeFile, 'utf8'),
+    readFileSync('apps/api/src/tawk-selfcheck.ts', 'utf8'),
+  );
+});
+
+test('ORGFOLD-98: setup preserves the manually managed backup overlay', () => {
+  const configured = {
+    COMPOSE_FILE: 'compose.yaml:compose.backup.yaml',
+    BACKUP_S3_BUCKET: 'backup-fixture',
+    BACKUP_ENCRYPTION_PASSPHRASE: 'fixture-password',
+  };
+  const { env } = render(answers(), configured, { secrets });
+  for (const [key, value] of Object.entries(configured)) assert.equal(env[key], value);
+});
+
+test('ORGFOLD-98: maintenance uses only the configured SSH target and backup sidecar', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-backup-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const envFile = join(dir, 'fixture.env');
+  const sshLog = join(dir, 'ssh.log');
+  const dockerLog = join(dir, 'docker.log');
+  writeFileSync(join(dir, 'sops'), '#!/bin/sh\ncat "$DEPLOY_ENV_FILE"\n', { mode: 0o700 });
+  writeFileSync(
+    join(dir, 'ssh'),
+    '#!/bin/sh\n[ "$1" = -V ] && exit 0\nprintf "%s\\n" "$@" > "$BACKUP_SSH_LOG"\nexit "$BACKUP_SSH_STATUS"\n',
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    join(dir, 'docker'),
+    `#!/bin/sh
+if [ -n "$COMPOSE_FILE$COMPOSE_ENV_FILES$COMPOSE_PROJECT_NAME" ]; then exit 1; fi
+case "$*" in
+  *' printenv '*) echo 1 ;;
+  *) printf "%s\\n" "$PWD" "$*" > "$BACKUP_DOCKER_LOG" ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const run = (command, status = '0', overrides = {}) =>
+    spawnSync(process.execPath, ['scripts/infra.mjs', command, 'fixture'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: envFile,
+        BACKUP_SSH_LOG: sshLog,
+        BACKUP_SSH_STATUS: status,
+        BACKUP_DOCKER_LOG: dockerLog,
+        ...overrides,
+      },
+    });
+  const destination =
+    'DEPLOY_HOST=deploy@fixture\nDEPLOY_PATH=/opt/my stack\nCOMPOSE_PROJECT_NAME=ops-fixture\n';
+  const missing = run('backup', '0', { DEPLOY_HOST: 'local' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /not found: use this installation's encrypted environment/);
+  assert.throws(() => readFileSync(sshLog), { code: 'ENOENT' });
+  writeFileSync(envFile, destination);
+  const unconfigured = run('backup');
+  assert.equal(unconfigured.status, 1);
+  assert.match(unconfigured.stderr, /configure the backup overlay/);
+  assert.throws(() => readFileSync(sshLog), { code: 'ENOENT' });
+  writeFileSync(envFile, `${destination}COMPOSE_FILE=compose.yaml:compose.backup.yaml\n`);
+  const backup = run('backup');
+  assert.equal(backup.status, 0, backup.stderr);
+  const remote = readFileSync(sshLog, 'utf8');
+  assert.match(remote, /deploy@fixture\ncd '\/opt\/my stack' && flock -n -E 5 \.deploy\.lock/);
+  assert.match(remote, /printenv STACK_BACKUP_OPERATIONS/);
+  assert.match(
+    remote,
+    /backup\.sh full && docker compose --env-file \.env --project-name .* exec -T backup \/backup\/bin\/objects\.sh backup/,
+  );
+  const locked = run('verify-backup', '5', {
+    DEPLOY_HOST: 'deploy@staging',
+    DEPLOY_PATH: '/opt/staging',
+  });
+  assert.equal(locked.status, 1);
+  assert.match(locked.stderr, /another operation holds the installation lock/);
+  const check = readFileSync(sshLog, 'utf8');
+  assert.match(check, /deploy@staging\ncd '\/opt\/staging'/);
+  assert.match(check, /backup \/backup\/bin\/restore-check\.sh/);
+  assert.doesNotMatch(check, /\/backup\/bin\/restore\.sh/);
+  writeFileSync(
+    envFile,
+    'DEPLOY_HOST=deploy@fixture\nCOMPOSE_PROJECT_NAME=ops-fixture\nCOMPOSE_FILE=compose.yaml:compose.backup.yaml\n',
+  );
+  const defaultPath = run('verify-backup');
+  assert.equal(defaultPath.status, 0, defaultPath.stderr);
+  const defaultRemote = readFileSync(sshLog, 'utf8');
+  assert.match(defaultRemote, /cd '\/opt\/ops-fixture'/);
+  const local = run('verify-backup', '0', {
+    DEPLOY_HOST: 'local',
+    DEPLOY_PATH: dir,
+    COMPOSE_FILE: 'unrelated.yaml',
+    COMPOSE_ENV_FILES: 'unrelated.env',
+    COMPOSE_PROJECT_NAME: 'local-fixture',
+  });
+  assert.equal(local.status, 0, local.stderr);
+  assert.equal(readFileSync(sshLog, 'utf8'), defaultRemote);
+  assert.equal(
+    readFileSync(dockerLog, 'utf8'),
+    `${dir}\ncompose --env-file .env --project-name local-fixture exec -T backup /backup/bin/restore-check.sh\n`,
+  );
+});
+
+test('ORGFOLD-98: an init-wiki dry run never reads owner credentials or invokes SSH', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-wiki-dry-run-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersFile = join(dir, 'answers.json');
+  const envFile = join(dir, 'fixture.env');
+  const sshLog = join(dir, 'ssh-called');
+  writeFileSync(answersFile, '{"env":"fixture","components":{"wiki":{"mode":"install"}}}');
+  writeFileSync(envFile, 'DEPLOY_HOST=wiki-fixture\nDEPLOY_PATH=/fixture\n');
+  writeFileSync(join(dir, 'sops'), '#!/bin/sh\ncat "$DEPLOY_ENV_FILE"\n', { mode: 0o700 });
+  writeFileSync(join(dir, 'ssh'), '#!/bin/sh\n: > "$WIKI_TEST_SSH_LOG"\n', { mode: 0o700 });
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/infra.mjs', 'init-wiki', '--answers', answersFile, '--dry-run'],
+    {
+      encoding: 'utf8',
+      input: '{"password":"fixture-not-for-output"}',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        DEPLOY_ENV_FILE: envFile,
+        WIKI_TEST_SSH_LOG: sshLog,
+        SOPS_AGE_RECIPIENTS: 'fixture',
+      },
+    },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /init-wiki cannot be run with --dry-run/);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-not-for-output/);
+  assert.throws(() => readFileSync(sshLog), { code: 'ENOENT' });
+});
+
 test('the subcommand counts wherever it stands: a misplaced plan stays a dry run', () => {
   const none = { only: undefined, planId: undefined };
   assert.deepEqual(command(['staging', 'plan']), { cmd: 'plan', ...none, words: ['staging'] });
@@ -324,6 +1139,11 @@ test('the subcommand counts wherever it stands: a misplaced plan stays a dry run
     cmd: 'apply',
     only: undefined,
     planId: 'p1',
+    words: ['staging'],
+  });
+  assert.deepEqual(command(['init-wiki', 'staging']), {
+    cmd: 'init-wiki',
+    ...none,
     words: ['staging'],
   });
   assert.deepEqual(command(['staging']), { cmd: 'setup', ...none, words: ['staging'] });
@@ -347,7 +1167,7 @@ test('a plan from the Stack page runs only approved, for the same stack, catalog
     { component: 'core', mode: 'skip' },
     { component: 'postgres', mode: 'connect' }, // the base changes only through infra itself
     { component: 'langfuse', mode: 'install' }, // not available yet
-    { component: 'smtp', mode: 'skip' }, // not one of its modes
+    { component: 'smtp', mode: 'skip' }, // base changes require infra
     { component: 'nope', mode: 'install' },
   ]) {
     assert.match(checkPlan(plan({ actions: [action] }), modes), /outside the catalog/);
@@ -363,13 +1183,13 @@ test("values from the Stack page's connect card: secrets stay out of the answers
     crm: { TWENTY_API_URL: 'https://crm.example.com', TWENTY_API_KEY: 'local-dev-key' },
     analytics: { POSTHOG_KEY: 'phc_x' }, // not connected by this plan: ignored
   };
-  takeEntered(a, secrets, entered);
+  takeEntered(a, secrets, entered, ['crm']);
   assert.equal(a.components.crm.TWENTY_API_URL, 'https://crm.example.com');
   assert.equal(a.components.crm.TWENTY_API_KEY, undefined);
   assert.deepEqual(secrets, { TWENTY_API_KEY: 'local-dev-key' });
   assert.deepEqual(validateAnswers(a), []);
-  const passed = { TWENTY_API_KEY: 'from-env' }; // INFRA_TWENTY_API_KEY wins
-  takeEntered(a, passed, entered);
+  const passed = { TWENTY_API_KEY: 'from-env' };
+  assert.throws(() => takeEntered(a, passed, entered, ['crm']), /differs from the approved value/);
   assert.equal(passed.TWENTY_API_KEY, 'from-env');
 });
 
@@ -399,6 +1219,40 @@ test('a hand-set APP_NAME stays until the answers name the product', () => {
   assert.equal(render(a, { APP_NAME: 'Acme' }).env.APP_NAME, 'Acme');
   a.product = { name: 'Orbit' };
   assert.equal(render(a, { APP_NAME: 'Acme' }).env.APP_NAME, 'Orbit');
+});
+
+test('ORGFOLD-98: deployment branding uses the configured public storage origin', () => {
+  const a = answers();
+  const logo = 'https://s3.app.example.com/branding/logo.png';
+  assert.equal(render(a, { APP_LOGO_URL: logo }, { secrets }).env.APP_LOGO_URL, logo);
+  a.product = { name: 'Orbit', logoUrl: '' };
+  assert.equal(render(a, { APP_LOGO_URL: logo }, { secrets }).env.APP_LOGO_URL, undefined);
+  a.product.logoUrl = logo;
+  assert.equal(render(a, {}, { secrets }).env.APP_LOGO_URL, logo);
+  for (const invalid of [
+    'http://s3.app.example.com/logo.png',
+    'https://other.example.com/logo.png',
+    'https://user:pass@s3.app.example.com/logo.png',
+    `${logo}?signature=secret`,
+  ]) {
+    a.product.logoUrl = invalid;
+    assert.ok(render(a, {}, { secrets }).invalid.includes('APP_LOGO_URL'));
+  }
+  const connected = {
+    mode: 'connect',
+    S3_ENDPOINT: 'https://app.example.com/s3',
+    S3_PUBLIC_ENDPOINT: 'https://app.example.com/s3',
+  };
+  a.product.logoUrl = 'https://app.example.com/s3/logo.png';
+  a.components.s3 = connected;
+  assert.ok(render(a, {}, { secrets }).invalid.includes('APP_LOGO_URL'));
+  a.product.logoUrl = '';
+  a.components.s3 = { ...connected, S3_PUBLIC_ORIGIN: 'https://*.example.com' };
+  const legacyStorage = render(a, {}, { secrets });
+  assert.equal(legacyStorage.env.S3_PUBLIC_ORIGIN, 'https://*.example.com');
+  assert.ok(!legacyStorage.invalid.includes('S3_PUBLIC_ORIGIN'));
+  a.product.logoUrl = 'https://*.example.com/s3/logo.png';
+  assert.ok(render(a, {}, { secrets }).invalid.includes('APP_LOGO_URL'));
 });
 
 test('a setting made by hand for a component (its keys) survives a re-run while it is on', () => {

@@ -1,14 +1,26 @@
-import { readFileSync } from 'node:fs';
-import { stackPlans } from '@app/db';
+import { schema, stackPlans } from '@app/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
-import { db } from '../db.ts';
-import { env } from '../env.ts';
+import { db, pool } from '../db.ts';
+import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
-import { s3Reachable } from '../s3.ts';
-import { startStackPlan } from '../temporal.ts';
+import { getJson, putJson, s3Reachable } from '../s3.ts';
+import {
+  hasSolidtimeReport,
+  installedSolidtimeReady,
+  SolidtimeId,
+  SolidtimeReport,
+  solidtimeCrmCompanies,
+  solidtimeCrmNote,
+  solidtimeReady,
+  solidtimeReport,
+} from '../solidtime.ts';
+import { catalog, connectFields, organizationIntegrations } from '../stack-catalog.ts';
+import { StaffWorkspace, staffWorkspaceAssignments } from '../staff-sso.ts';
+import { crmDeliveryStatus, startCrmSync, startStackPlan } from '../temporal.ts';
 import { httpError } from '../tenant.ts';
 import { encryptSecret } from '../webhook-secret.ts';
 import {
@@ -33,44 +45,7 @@ const Offer = z.object({
   free: z.string(),
   checked: z.string(),
 });
-type Catalog = {
-  components: {
-    id: string;
-    title: string;
-    tier: string;
-    group?: string;
-    description: string;
-    modes: string[];
-    available?: boolean;
-    install?: { ramMiB?: number; site?: string };
-    requires?: Record<string, string[]>;
-    connect?: {
-      key: string;
-      prompt: string;
-      secret?: boolean;
-      default?: string;
-      validate?: string;
-    }[];
-    offers?: z.infer<typeof Offer>[];
-  }[];
-};
-const catalog = (
-  JSON.parse(
-    readFileSync(new URL('../../../../config/components.json', import.meta.url), 'utf8'),
-  ) as Catalog
-).components.filter((c) => c.available !== false);
-
 const Mode = z.enum(['install', 'connect', 'skip']);
-
-/**
- * The address and keys a `connect` asks for, entered on the page (the chat's connect card, as in
- * Lovable or v0) instead of at `infra apply`. Not for the model's own fields (`@apiKey`, AI_*):
- * those depend on each other and are connected on "Connect a model".
- */
-const connectFields = (id: string) => {
-  const fields = catalog.find((c) => c.id === id)?.connect ?? [];
-  return fields.some((f) => f.key.startsWith('@') || f.key.startsWith('AI_')) ? [] : fields;
-};
 type Entered = NonNullable<typeof stackPlans.$inferSelect.connect>;
 const Field = z.object({
   key: z.string(),
@@ -112,7 +87,7 @@ const toActions = (actions: { component: string; mode: string }[], entered: Ente
  * carries one is refused, and the page points to the connect card. Known key shapes only.
  */
 const KEY_LIKE =
-  /\b(sk-[\w-]{16,}|sk_(live|test)_\w{10,}|(ghp|gho|github_pat)_\w{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.)|\b[a-zA-Z][\w+.-]{1,15}:\/\/[^\s/:@]{1,256}:[^\s/@]{1,256}@/;
+  /\b(sk-[\w-]{16,}|sk_(live|test)_\w{10,}|(ghp|gho|github_pat)_\w{20,}|lin_api_[\w-]{16,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.)|\b[a-zA-Z][\w+.-]{1,15}:\/\/[^\s/:@]{1,256}:[^\s/@]{1,256}@/;
 const Status = z.enum(['up', 'down', 'unchecked']);
 const Component = z.object({
   id: z.string(),
@@ -127,18 +102,59 @@ const Component = z.object({
   status: Status,
   offers: z.array(Offer),
 });
+const ReleaseVersion = z.string().regex(/^(?:\w[\w.-]{0,127}|sha256:[a-f0-9]{64})$/);
 const Stack = z.object({
-  profile: z.object({ name: z.string(), address: z.string(), mailFrom: z.string().nullable() }),
+  profile: z.object({
+    name: z.string(),
+    address: z.string(),
+    mailFrom: z.string().nullable(),
+    paymentsConnected: z.boolean(),
+  }),
   reported: z.boolean(),
+  releaseVersion: ReleaseVersion.nullable(),
+  backupsConfigured: z.boolean(),
   checkedAt: z.string(),
   components: z.array(Component),
+  organizationIntegrations: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      description: z.string(),
+      setup: z.literal('/settings/webhooks'),
+    }),
+  ),
+  solidtimeReportConfigured: z.boolean().optional(),
+  staffWorkspaces: z.array(StaffWorkspace),
 });
 export type StackComponent = z.infer<typeof Component>;
+
+const solidtimeCompanyMappings = () =>
+  solidtimeCrmCompanies(
+    process.env.SOLIDTIME_CRM_ENABLED === 'true' ? process.env.SOLIDTIME_CRM_COMPANIES : undefined,
+  );
+const SolidtimeDestination = z.object({ clientId: z.uuid(), companyId: z.uuid() });
+
+async function loadSolidtimeReport() {
+  const mode = parseModes(env.STACK_MODES).get('solidtime');
+  const report =
+    (mode === 'connect' || mode === 'install') &&
+    (await solidtimeReport(
+      process.env.SOLIDTIME_URL,
+      process.env.SOLIDTIME_API_TOKEN,
+      process.env.SOLIDTIME_REPORT_ORG_ID,
+      undefined,
+      mode === 'install',
+    ).catch(() => {
+      throw httpError(502, 'Solidtime could not return the time report');
+    }));
+  if (!report) throw httpError(404, 'Solidtime reporting is not configured');
+  return report;
+}
 
 const Plan = z.object({
   id: z.string(),
   request: z.string(),
-  status: z.enum(['drafting', 'ready', 'failed', 'off', 'approved', 'applied']),
+  status: z.enum(['drafting', 'ready', 'failed', 'off', 'approved', 'applying', 'applied']),
   reply: z.string().nullable(),
   actions: z.array(Action),
   /** Made for the stack as it is now; false = it changed since, the plan cannot be approved. */
@@ -151,7 +167,7 @@ type PlanRow = typeof stackPlans.$inferSelect;
 const toPlan = (p: PlanRow): z.infer<typeof Plan> => ({
   id: p.id,
   request: p.request,
-  status: p.status as z.infer<typeof Plan>['status'],
+  status: p.applyRunId ? 'applying' : (p.status as z.infer<typeof Plan>['status']),
   reply: p.reply,
   actions: toActions(p.actions ?? [], p.connect ?? {}),
   current: p.stackVersion === stackVersion(),
@@ -159,8 +175,6 @@ const toPlan = (p: PlanRow): z.infer<typeof Plan> => ({
   approvedAt: iso(p.approvedAt),
   appliedAt: iso(p.appliedAt),
 });
-/** The stack a plan is made for: STACK_MODES itself (scripts/infra.mjs compares it at apply). */
-const stackVersion = () => env.STACK_MODES ?? '';
 
 /** STACK_MODES=postgres:install,smtp:connect,... (written by scripts/infra.mjs). */
 export function parseModes(raw: string | undefined) {
@@ -183,19 +197,34 @@ const ok = (p: Promise<unknown>) =>
     () => 'down' as const,
   );
 
-/** A public site answers (anything below 500, a sign-in redirect included). */
-const site = (url: string) =>
-  ok(
-    fetch(url, { redirect: 'manual' }).then((r) => {
-      if (r.status >= 500) throw new Error(String(r.status));
-    }),
-  );
+/** Check the configured entry point, including a redirect to sign-in. */
+async function site(url: string): Promise<z.infer<typeof Status>> {
+  try {
+    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(3000) });
+    const location = response.headers.get('location');
+    const redirect =
+      location && [301, 302, 303, 307, 308].includes(response.status)
+        ? URL.parse(location, url)
+        : null;
+    await response.body?.cancel().catch(() => {});
+    return response.ok || redirect?.protocol === 'https:' || redirect?.protocol === 'http:'
+      ? 'up'
+      : 'down';
+  } catch {
+    return 'down';
+  }
+}
 
 function check(redis: Redis, id: string, mode: string | null, url: string | null) {
   if (mode === 'skip' || mode === null) return Promise.resolve('unchecked' as const);
   if (id === 'core') return ok(Promise.all([db.execute(sql`select 1`), redis.ping()]));
   if (id === 'postgres') return ok(db.execute(sql`select 1`));
   if (id === 's3') return ok(s3Reachable());
+  if (id === 'solidtime' && mode === 'install') return ok(installedSolidtimeReady());
+  if (id === 'solidtime')
+    return solidtimeReady(url ?? undefined, process.env.SOLIDTIME_API_TOKEN).then((ready) =>
+      ready ? ('up' as const) : ('down' as const),
+    );
   if (url) return site(url);
   return Promise.resolve('unchecked' as const);
 }
@@ -210,6 +239,11 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
     },
     async () => {
       const modes = parseModes(env.STACK_MODES);
+      const version = process.env.STACK_RELEASE_VERSION;
+      const release =
+        !version || version === 'pinned'
+          ? /(?:^|@)(sha256:[a-f0-9]{64})$/.exec(process.env.STACK_API_IMAGE ?? '')?.[1]
+          : version;
       const components = await Promise.all(
         catalog.map(async (c) => {
           const mode = modes.get(c.id) ?? null;
@@ -217,7 +251,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           // tool whose connect field is the same site key (wiki: AppFlowy) opens there.
           const key =
             (mode === 'install' || mode === 'connect') && c.id !== 's3'
-              ? c.install?.site
+              ? ((mode === 'connect' ? c.connectSite : undefined) ?? c.install?.site)
               : undefined;
           const url = (key && z.url().safeParse(process.env[key]).data) || null;
           return {
@@ -232,7 +266,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
             description: c.description
               .replace(/;\s*docs\/[\w./-]+/g, '')
               .replace(/\s*\(docs\/[\w./-]+\)/g, ''),
-            modes: c.modes as z.infer<typeof Mode>[],
+            modes: (c.plan === false ? [] : c.modes) as z.infer<typeof Mode>[],
             mode,
             url,
             ramMiB: c.install?.ramMiB ?? null,
@@ -247,11 +281,151 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           name: env.APP_NAME,
           address: new URL(env.BETTER_AUTH_URL).origin,
           mailFrom: env.MAIL_FROM ?? null,
+          paymentsConnected: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
         },
         reported: modes.size > 0,
+        releaseVersion: ReleaseVersion.safeParse(release).data ?? null,
+        backupsConfigured: process.env.STACK_BACKUPS_ENABLED === '1',
         checkedAt: new Date().toISOString(),
         components,
+        organizationIntegrations,
+        ...(modes.get('solidtime') === 'connect' || modes.get('solidtime') === 'install'
+          ? {
+              solidtimeReportConfigured: hasSolidtimeReport(
+                process.env.SOLIDTIME_URL,
+                process.env.SOLIDTIME_API_TOKEN,
+                process.env.SOLIDTIME_REPORT_ORG_ID,
+                modes.get('solidtime') === 'install',
+              ),
+            }
+          : {}),
+        staffWorkspaces: await staffWorkspaceAssignments(),
       };
+    },
+  );
+
+  app.get(
+    '/stack/solidtime',
+    {
+      preHandler: requireOperator,
+      schema: { hide: true, response: { 200: SolidtimeReport, 404: ErrorBody, 502: ErrorBody } },
+    },
+    async (_req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const report = await loadSolidtimeReport();
+      const companies = solidtimeCompanyMappings();
+      return {
+        ...report,
+        ...(companies === null && { crmConfigurationInvalid: true as const }),
+        clients: report.clients.map((client) => {
+          const companyId = client.id && companies?.[client.id];
+          return companyId
+            ? {
+                ...client,
+                crm: { companyId, revision: solidtimeCrmNote(report, client, companyId).revision },
+              }
+            : client;
+        }),
+      };
+    },
+  );
+  app.post(
+    '/stack/solidtime/crm',
+    {
+      preHandler: requireOperator,
+      schema: {
+        hide: true,
+        body: z.object({
+          clientId: SolidtimeId,
+          revision: z.hex().length(64),
+          periodEnd: z.iso.date(),
+        }),
+        response: {
+          202: z.object({ status: z.enum(['queued', 'delivered']) }),
+          401: ErrorBody,
+          404: ErrorBody,
+          409: ErrorBody,
+          502: ErrorBody,
+        },
+      },
+    },
+    async (req, reply) => {
+      if (Date.now() - req.operator.signedInAt > REAUTH_MAX_AGE_SECONDS * 1000) {
+        throw httpError(
+          401,
+          'Publishing hours needs a recent sign-in. Sign in again and reload the report.',
+        );
+      }
+      const { clientId, revision, periodEnd } = req.body;
+      const companyId = solidtimeCompanyMappings()?.[clientId];
+      if (!companyId) throw httpError(404, 'This client has no CRM company mapping');
+      const eventId = `solidtime:${revision}`;
+      const solidtimeKey = `crm-solidtime/${periodEnd}/${revision}.json`;
+      const connection = await pool.connect();
+      let locked = false;
+      let discard = true;
+      try {
+        const lock = await connection.query<{ acquired: boolean }>(
+          'select pg_try_advisory_lock(hashtextextended($1, 0)) as acquired',
+          [eventId],
+        );
+        discard = false;
+        locked = lock.rows[0]?.acquired === true;
+        if (!locked)
+          throw httpError(409, 'This report is already being queued. Try again in a moment.');
+        const existing = await crmDeliveryStatus(eventId);
+        const retained = await getJson(env.S3_BUCKET, solidtimeKey);
+        let snapshot: ReturnType<typeof solidtimeCrmNote>['note'] | undefined;
+        if (existing || retained !== null) {
+          const stored = SolidtimeDestination.safeParse(retained);
+          if (
+            !stored.success ||
+            stored.data.clientId !== clientId ||
+            stored.data.companyId !== companyId
+          ) {
+            throw httpError(409, 'The approved report expired or its CRM destination changed.');
+          }
+          if (existing === 'queued' || existing === 'delivered')
+            return reply.code(202).send({ status: existing });
+        } else {
+          const report = await loadSolidtimeReport();
+          const client = report.clients.find((row) => row.id === clientId);
+          if (!client || report.end.slice(0, 10) !== periodEnd)
+            throw httpError(409, 'The time report changed. Reload it before publishing.');
+          const preview = solidtimeCrmNote(report, client, companyId);
+          if (preview.revision !== revision)
+            throw httpError(409, 'The time report changed. Reload it before publishing.');
+          snapshot = preview.note;
+        }
+        if (snapshot) await putJson(solidtimeKey, { clientId, ...snapshot });
+        // Keep the session lock while committing the approval, then dispatch the external write.
+        await drizzle({ client: connection, schema }).transaction((tx) =>
+          auditPlatform(tx, req, 'solidtime.crm.approved', revision),
+        );
+        const started = await startCrmSync({
+          kind: 'solidtime.report',
+          eventId,
+          solidtimeKey,
+          solidtimeCompanyId: companyId,
+        });
+        const status = started ? 'queued' : await crmDeliveryStatus(eventId);
+        if (status !== 'queued' && status !== 'delivered')
+          throw httpError(409, 'CRM delivery failed. Confirm again to retry.');
+        return reply.code(202).send({ status });
+      } finally {
+        try {
+          if (locked) {
+            const unlock = await connection.query<{ released: boolean }>(
+              'select pg_advisory_unlock(hashtextextended($1, 0)) as released',
+              [eventId],
+            );
+            discard = unlock.rows[0]?.released !== true;
+          }
+        } catch {
+          discard = true;
+        }
+        connection.release(discard);
+      }
     },
   );
 
@@ -285,17 +459,17 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       },
     },
     async (req, reply) => {
-      if (!stackVersion()) {
+      if (!stackVersion() || (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION)) {
         throw httpError(409, 'this server has not reported its components yet (Stack page)');
       }
       const base = { stackVersion: stackVersion(), createdBy: req.operator.id };
       if ('component' in req.body) {
         const { component, mode } = req.body;
         const c = catalog.find((x) => x.id === component);
-        if (!c || c.tier === 'core' || !c.modes.includes(mode)) {
+        if (!c || c.tier === 'core' || c.plan === false || !c.modes.includes(mode)) {
           throw httpError(400, 'not an action of the catalog');
         }
-        if ((parseModes(stackVersion()).get(component) ?? 'skip') === mode) {
+        if ((parseModes(env.STACK_MODES).get(component) ?? 'skip') === mode) {
           throw httpError(409, 'it already runs that way');
         }
         const [row] = await db
@@ -349,18 +523,38 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       if (Date.now() - req.operator.signedInAt > REAUTH_MAX_AGE_SECONDS * 1000) {
         throw httpError(401, 'approving needs a recent sign-in: sign in again, then approve');
       }
-      const [plan] = await db.select().from(stackPlans).where(eq(stackPlans.id, req.params.id));
-      if (!plan) throw httpError(404, 'no such plan');
-      if (plan.stackVersion !== stackVersion()) {
-        throw httpError(409, 'the stack changed since this plan was made: ask again');
-      }
-      if (plan.status !== 'ready' || !plan.actions?.length) {
-        throw httpError(409, 'only a ready plan with actions can be approved');
-      }
       return db.transaction(async (tx) => {
+        const [plan] = await tx
+          .select()
+          .from(stackPlans)
+          .where(eq(stackPlans.id, req.params.id))
+          .for('update');
+        if (!plan) throw httpError(404, 'no such plan');
+        if (
+          plan.stackVersion !== stackVersion() ||
+          (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION)
+        ) {
+          throw httpError(409, 'the stack changed since this plan was made: ask again');
+        }
+        if (plan.status !== 'ready' || !plan.actions?.length) {
+          throw httpError(409, 'only a ready plan with actions can be approved');
+        }
+        const connect = structuredClone(plan.connect ?? {});
+        for (const action of toActions(plan.actions, connect)) {
+          for (const field of action.fields) {
+            if (field.entered !== null) continue;
+            if (field.default === null || field.secret || field.default.includes('{')) {
+              throw httpError(409, 'fill in the required connection fields before approval');
+            }
+            const values = connect[action.component] ?? {};
+            values[field.key] = { value: field.default };
+            connect[action.component] = values;
+          }
+        }
+
         const [row] = await tx
           .update(stackPlans)
-          .set({ status: 'approved', approvedBy: req.operator.id, approvedAt: new Date() })
+          .set({ status: 'approved', approvedBy: req.operator.id, approvedAt: new Date(), connect })
           .where(and(eq(stackPlans.id, plan.id), eq(stackPlans.status, 'ready')))
           .returning();
         if (!row) throw httpError(409, 'only a ready plan with actions can be approved');
@@ -393,7 +587,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           .where(eq(stackPlans.id, id))
           .for('update');
         if (!plan) throw httpError(404, 'no such plan');
-        if (!['ready', 'approved'].includes(plan.status)) {
+        if (plan.applyRunId || !['ready', 'approved'].includes(plan.status)) {
           throw httpError(409, 'only a plan that has not run yet takes values');
         }
         if (plan.stackVersion !== stackVersion()) {

@@ -75,7 +75,7 @@ export function ModelSection({ ai }: { ai: Ai }) {
   return (
     <Section
       title="Model"
-      description="What the agents think with."
+      description="Connect the Stack planning agent with a provider API key or CLI subscription."
       action={
         c && (
           <Button variant="outline" size="sm" onClick={() => setOpen((v) => !v)}>

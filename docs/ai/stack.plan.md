@@ -18,8 +18,12 @@
 - Input data and legal basis: the operator's request, the catalog and how each component runs now
   (`STACK_MODES`, no secrets). Basis: running the service.
 - Output and where it is shown; how it is labeled: a reply and a list of actions on the Stack
-  page under "Plan a change". Actions outside the catalog, with a mode it does not list, for
-  the base (core, database, S3, mail), or that change nothing are dropped before they are stored (worker/stack.py).
+  page under "Plan a change". An action outside the catalog, an unsupported mode, an action on
+  the base (core, database, S3, mail), or conflicting modes for one component rejects the entire
+  draft. The reply must be a single JSON object with unique keys. Duplicate actions and
+  settings already in effect are omitted. The golden evaluation uses the worker's parser
+  and requires every response to meet this contract (`worker/stack_draft.py`).
+  [ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
 - Human oversight: an operator approves the plan with a sign-in of the last 10 minutes (email
   code and TOTP); `pnpm run infra -- apply <id>` on their machine checks it again (approved, same
   `STACK_MODES`, catalog actions only), shows the infrastructure plan and asks before it runs it

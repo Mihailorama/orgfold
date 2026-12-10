@@ -234,6 +234,24 @@
       ]
     },
     {
+      "id": "solidtime",
+      "component": "solidtime",
+      "name": "Solidtime (company time tracking)",
+      "category": "service",
+      "modes": ["connect"],
+      "purpose": "Checks that your connected company time tracker accepts its credentials.",
+      "data": "The connected service account profile is returned by Solidtime. Orgfold does not store it."
+    },
+    {
+      "id": "tawk",
+      "component": "tawk",
+      "name": "tawk.to (website chat, when you open it)",
+      "category": "functional",
+      "modes": ["connect"],
+      "purpose": "Lets the team answer your questions through the connected website chat.",
+      "data": "Chat messages stay in tawk.to. The supplied email is used to file a chat-start note in the CRM."
+    },
+    {
       "id": "telegram",
       "component": "support",
       "name": "Telegram (support bot, when you use it)",
@@ -249,6 +267,15 @@
       "category": "service",
       "purpose": "Turns support requests, feedback and alerts into work items.",
       "data": "The request's text with personal data redacted, a link back to the conversation."
+    },
+    {
+      "id": "linear",
+      "component": "linear",
+      "name": "Linear (product tracker)",
+      "category": "service",
+      "modes": ["connect"],
+      "purpose": "Files support requests, feedback and alerts in the configured Linear team.",
+      "data": "Support summaries, feedback, product alerts and links back to support conversations."
     },
     {
       "id": "twenty",

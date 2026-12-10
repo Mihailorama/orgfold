@@ -95,7 +95,7 @@ sops updatekeys deploy/env/production.enc.env   # after adding/removing a recipi
 
 ```sh
 pnpm run deploy -- production --version v1.4.0   # `pnpm deploy` is a pnpm built-in: keep `run`
-pnpm run deploy -- production --rollback          # previous release's digests, one command
+pnpm run deploy -- production --rollback          # restore the previous verified release
 pnpm run deploy -- production --status
 ```
 
@@ -112,13 +112,14 @@ What `deploy` does:
 3. **Pre-migration backup**: the backup sidecar on the server takes a differential pgBackRest
    backup (what `pnpm run backup:now` does locally). No sidecar or a failed backup stops the
    deploy before anything changes; `--skip-backup` deploys without one and logs it (section 6).
-4. **Apply**: makes the last release that passed its health check (`release.good.env`) the
-   rollback target `release.prev.env`, so a failed deploy never becomes one; swaps the files in
+4. **Apply**: makes the last verified release and its runtime configuration the rollback target
+   before replacing any live files. Staging, backup and activation hold a host lock in the
+   installation directory (ORGFOLD-98). The deploy swaps the files in
    place; runs the migration as a one-off container (`docker compose run --rm migrate`). Only if it
    exits 0 does `docker compose up -d --wait` recreate `api`/`worker`/`web` (whose `depends_on`
    also waits for `migrate`). A failing migration stops the deploy before anything restarts, the
-   release state goes back to the running release and the database is unchanged (drizzle applies
-   pending migrations in one transaction). The migration runs separately on purpose: inside a
+   release files go back to their pre-attempt state. Earlier database role changes may still
+   require recovery. The migration runs separately on purpose: inside a
    single `up`, Compose removes and recreates the dependent containers _before_ it waits for
    `migrate`, so a failing migration would take the running release down (seen in the rehearsal).
 5. Reloads Caddy (an edited Caddyfile applies without dropping connections), then probes
@@ -126,16 +127,28 @@ What `deploy` does:
    Auth) for up to 90 s, records the release as `release.good.env`, prints `docker compose ps`
    and appends a line to `deploy.log`.
 
-If step 4 or 5 fails it prints the rollback command; it does not roll back on its own.
+If startup or verification fails after migration, use the rollback command. A migration failure
+restores the verified configuration before returning, without restarting the running containers.
 
-`--rollback` swaps `release.env` and `release.prev.env` on the server, runs the same `up` and
-health check (a second `--rollback` undoes the first). It rolls back image digests only: compose and Caddy files stay at the last
-deployed version. To roll those back too, check out the old tag and deploy it with
-`--version <old tag>`. The database is never rolled back; expand/contract (section 5) keeps the
-previous release working on the newer schema.
+`--rollback` restores the image manifest, Compose files, Caddy files and server environment
+from one verified snapshot, then runs the same startup and health check on the restored address.
+A second rollback returns to the former release if that release was verified. An unverified
+candidate never becomes the return target. A legacy installation needs a verified deployment
+with this installer before it has a complete snapshot. A migration failure preserves the
+configuration that was active at the start of that attempt. Review the migration output and
+check that the running release can still connect to the database before retrying. Database
+migrations follow the expand/contract rule (section 5).
 
 Server layout (`DEPLOY_PATH`): `compose.yaml`, `Caddyfile`, `sites/`, `db-init.sh`, `temporal-*.{sh,yaml}`, `secrets.env`,
 `release.env`, `release.prev.env`, `release.good.env`, `.env` (= secrets + release, read by compose), `deploy.log`.
+The mode-0600 `release.good.tar` and `release.prev.tar` snapshots contain credentials just like
+`secrets.env`. Keep them in the protected deploy directory.
+Installer-managed subscription login changes run under the deployment lock. A redeploy with
+the same values leaves login files alone so tokens refreshed by the provider stay current.
+The private `.installer-logins/` directory also retains the login file as it was before an
+installer credential replaced it. Rollback can restore that file even if the provider refreshed
+the login after the previous release. Stop llm-cli before replacing credentials so the old
+process cannot write its cached login back.
 Day-to-day commands work there directly: `cd /opt/app && docker compose logs -f api`.
 
 Profiles in `COMPOSE_PROFILES`: `db` (Postgres on the box), `s3` (SeaweedFS on the box; Caddy
@@ -366,7 +379,9 @@ Result on the devserver, 2026-11-07 (Docker 29.6.2, Compose
 - Each deploy took about 40 s wall time on a warm image cache (`deploy.log`).
 - Headers through Caddy: HTTP/2 200, `strict-transport-security`, `content-security-policy` (from
   nginx), `x-content-type-options`, `referrer-policy`, `alt-svc: h3`, no `Server` header;
-  `http://` answers `308` to `https://`.
+  `http://` answers `308` to `https://`. With a custom `HTTPS_PORT`, open the HTTPS URL with
+  the port explicitly. The automatic redirect targets port 443
+  ([ORGFOLD-144](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-144/)).
 
 Found on the way and fixed: (1) inside one `docker compose up`, Compose removed and recreated
 `api`/`worker`/`web` before waiting for `migrate`, so a failing migration took v1 down; the

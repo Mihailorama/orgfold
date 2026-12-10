@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { schema } from '@app/db';
 import { oauthProvider } from '@better-auth/oauth-provider';
 import { passkey } from '@better-auth/passkey';
@@ -7,6 +7,7 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { admin, emailOTP, genericOAuth, jwt, organization, twoFactor } from 'better-auth/plugins';
+import { and, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import { apiKeys, operatorAccess, orgAccess } from './access.ts';
 import { entitlements } from './billing/entitlements.ts';
@@ -20,6 +21,7 @@ import { mfaGuard } from './mfa.ts';
 import { operatorGuard } from './operator-guard.ts';
 import { assertAllowedEmail } from './signup-guard.ts';
 import { ssoClaims, ssoClientIds } from './sso.ts';
+import { STAFF_AGENT_CLIENT, staffAgentClaims } from './staff-sso.ts';
 import { type CrmEvent, startCrmSync, startSendEmail } from './temporal.ts';
 
 /** Renders in the request's language and starts the worker's SendEmailWorkflow; that is all. */
@@ -97,6 +99,24 @@ const checkMetadata = async ({ organization }: { organization: { metadata?: unkn
 // 2FA and passkeys (ADR 0017). TOTP + backup codes + trusted devices; passwordless: no account
 // has a password, so enrolment and changes ask for a recent sign-in instead (mfa.ts).
 const totp = twoFactor({ issuer: env.APP_NAME, allowPasswordless: true });
+export const mailDeferred = (env.STACK_MODES ?? '').split(',').includes('smtp:skip');
+const setupId = (email: string) => `orgfold-owner-setup:${email}`;
+const hashSetup = (token: string) => createHash('sha256').update(token).digest('hex');
+const createNativeSigninOtp = (email: string): Promise<string> =>
+  auth.api.createVerificationOTP({ body: { email, type: 'sign-in' } });
+
+// ORGFOLD-130: setup tokens use their own record so email resend never consumes or mails them.
+export async function issueSetupOtp(email: string) {
+  const id = setupId(email);
+  const token = randomBytes(32).toString('hex');
+  const value = hashSetup(token);
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+  await db
+    .insert(schema.verification)
+    .values({ id, identifier: id, value, expiresAt })
+    .onConflictDoUpdate({ target: schema.verification.id, set: { value, expiresAt } });
+  return token;
+}
 
 export const auth = betterAuth({
   baseURL: env.BETTER_AUTH_URL,
@@ -233,9 +253,47 @@ export const auth = betterAuth({
         before: [
           {
             matcher: (c) => c.path === '/email-otp/send-verification-otp',
-            handler: createAuthMiddleware(async (ctx) =>
-              assertAllowedEmail((ctx.body as { email?: string } | undefined)?.email),
-            ),
+            handler: createAuthMiddleware(async (ctx) => {
+              if (mailDeferred)
+                throw new APIError('BAD_REQUEST', {
+                  message: 'Email is not set up. Use the setup link from your installer.',
+                });
+              await assertAllowedEmail((ctx.body as { email?: string } | undefined)?.email);
+            }),
+          },
+          {
+            matcher: (c) => c.path === '/sign-in/email-otp',
+            handler: createAuthMiddleware(async (ctx) => {
+              const token = typeof ctx.body?.otp === 'string' ? ctx.body.otp : '';
+              const isSetup = /^[a-f0-9]{64}$/.test(token);
+              if (!mailDeferred && !isSetup) return;
+              const email = typeof ctx.body?.email === 'string' ? ctx.body.email.toLowerCase() : '';
+              if (mailDeferred && isSetup && email && email === env.OPERATOR_EMAILS[0]) {
+                const [owner] = await db
+                  .select({ id: schema.user.id })
+                  .from(schema.user)
+                  .where(eq(schema.user.email, email))
+                  .limit(1);
+                if (!owner) {
+                  const [used] = await db
+                    .delete(schema.verification)
+                    .where(
+                      and(
+                        eq(schema.verification.id, setupId(email)),
+                        eq(schema.verification.value, hashSetup(token)),
+                        gt(schema.verification.expiresAt, new Date()),
+                      ),
+                    )
+                    .returning({ id: schema.verification.id });
+                  if (used) {
+                    // Complete the native OTP sign-in. Its cookie, account hooks and 2FA still apply.
+                    const otp = await createNativeSigninOtp(email);
+                    return { context: { body: { ...ctx.body, otp } } };
+                  }
+                }
+              }
+              throw new APIError('BAD_REQUEST', { message: 'This setup link is no longer valid.' });
+            }),
           },
         ],
         // The twoFactor plugin only challenges password sign-ins; run its same step after a code
@@ -303,9 +361,19 @@ export const auth = betterAuth({
       scopes: ['openid', 'profile', 'email', 'offline_access', 'groups'],
       allowDynamicClientRegistration: false,
       cachedTrustedClients: ssoClientIds,
-      customIdTokenClaims: ({ user, metadata }) => ssoClaims(user, !!metadata?.staffSso),
-      customUserInfoClaims: ({ user, jwt }) =>
-        ssoClaims(user, ssoClientIds.has(String(jwt.azp ?? jwt.client_id))),
+      customTokenResponseFields: async ({ user, metadata }) => {
+        if (metadata?.staffAgentSso) await staffAgentClaims(user);
+        else if (metadata?.staffSso) ssoClaims(user, true);
+        return {};
+      },
+      customIdTokenClaims: ({ user, metadata }) =>
+        metadata?.staffAgentSso ? staffAgentClaims(user) : ssoClaims(user, !!metadata?.staffSso),
+      customUserInfoClaims: ({ user, jwt }) => {
+        const clientId = String(jwt.azp ?? jwt.client_id);
+        return clientId === STAFF_AGENT_CLIENT
+          ? staffAgentClaims(user)
+          : ssoClaims(user, ssoClientIds.has(clientId));
+      },
     }),
   ],
   // Rate limiting is done by @fastify/rate-limit backed by Redis (shared across replicas).

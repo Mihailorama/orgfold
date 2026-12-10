@@ -4,7 +4,13 @@
 // credentials; a private registry takes REGISTRY_AUTH=user:token.
 
 /** GET or HEAD `/v2/<name>/<path>` of `repo` (registry host first), anonymous token flow. */
-async function registryFetch(repo, path, method = 'GET', accept = 'application/json') {
+async function registryFetch(
+  repo,
+  path,
+  method = 'GET',
+  accept = 'application/json',
+  authAllowed = true,
+) {
   const env = process.env;
   const [host, ...rest] = repo.split('/');
   const name = rest.join('/');
@@ -28,7 +34,7 @@ async function registryFetch(repo, path, method = 'GET', accept = 'application/j
     if (p.service) tokenUrl.searchParams.set('service', p.service);
     tokenUrl.searchParams.set('scope', p.scope ?? `repository:${name}:pull`);
     const auth =
-      env.REGISTRY_AUTH && !http
+      authAllowed && env.REGISTRY_AUTH && !http
         ? { authorization: `Basic ${Buffer.from(env.REGISTRY_AUTH).toString('base64')}` }
         : {};
     const t = await fetch(tokenUrl, { headers: auth });
@@ -42,14 +48,14 @@ async function registryFetch(repo, path, method = 'GET', accept = 'application/j
 }
 
 /** `repo@sha256:...` of repo:tag. */
-export async function registryDigest(repo, tag) {
+export async function registryDigest(repo, tag, { anonymous = false } = {}) {
   const accept = [
     'application/vnd.oci.image.index.v1+json',
     'application/vnd.docker.distribution.manifest.list.v2+json',
     'application/vnd.oci.image.manifest.v1+json',
     'application/vnd.docker.distribution.manifest.v2+json',
   ].join(', ');
-  const res = await registryFetch(repo, `manifests/${tag}`, 'HEAD', accept);
+  const res = await registryFetch(repo, `manifests/${tag}`, 'HEAD', accept, !anonymous);
   const digest = res.headers.get('docker-content-digest');
   if (!res.ok || !/^sha256:[0-9a-f]{64}$/.test(digest ?? '')) {
     throw new Error(
@@ -72,8 +78,14 @@ export function newestRelease(tags) {
 }
 
 /** The newest release of the app images in `repo` (tags of its api image). */
-export async function latestRelease(repo) {
-  const res = await registryFetch(`${repo}/api`, 'tags/list?n=1000');
+export async function latestRelease(repo, { anonymous = false } = {}) {
+  const res = await registryFetch(
+    `${repo}/api`,
+    'tags/list?n=1000',
+    'GET',
+    'application/json',
+    !anonymous,
+  );
   const tags = res.ok ? ((await res.json()).tags ?? []) : [];
   const tag = newestRelease(tags);
   if (!tag)

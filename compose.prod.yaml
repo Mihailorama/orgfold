@@ -21,6 +21,50 @@ x-logging: &logging
     max-size: 10m
     max-file: "5"
 
+# Shared settings for the unmodified Solidtime HTTP, scheduler and queue containers.
+x-solidtime: &solidtime-service
+  profiles: [solidtime]
+  image: solidtime/solidtime:0.23.0@sha256:e4fdb5349350dc19429237373ef1fd8c3e9896bc176db7bb9bfa795d04843e7d
+  logging: *logging
+  restart: unless-stopped
+  user: "1000:1000"
+  working_dir: /var/www/html
+  volumes: [solidtime_storage:/var/www/html/storage]
+  entrypoint:
+    [
+      sh,
+      -ec,
+      'export APP_KEY="$$(cat storage/.orgfold-app-key)"; exec start-container "$$@"',
+      solidtime,
+    ]
+  depends_on:
+    solidtime-migrate: { condition: service_completed_successfully }
+  environment: &solidtime-env
+    APP_ENV: production
+    APP_DEBUG: "false"
+    APP_URL: ${SOLIDTIME_URL:-}
+    APP_FORCE_HTTPS: "true"
+    TRUSTED_HOSTS: solidtime
+    SCHEDULING_TASK_SELF_HOSTING_TELEMETRY: "false"
+    SCHEDULING_TASK_SELF_HOSTING_CHECK_FOR_UPDATE: "false"
+    LOG_CHANNEL: stderr_daily
+    LOG_LEVEL: warning
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres
+    DB_DATABASE: solidtime
+    DB_USERNAME: solidtime
+    DB_PASSWORD: ${SOLIDTIME_DB_PASSWORD:-}
+    MAIL_MAILER: array
+    QUEUE_CONNECTION: database
+    FILESYSTEM_DISK: local
+    PUBLIC_FILESYSTEM_DISK: public
+
+x-solidtime-mail: &solidtime-mail
+  MAIL_MAILER: ${SOLIDTIME_MAILER:-array}
+  MAIL_URL: ${SOLIDTIME_MAIL_URL:-}
+  MAIL_FROM_ADDRESS: ${SOLIDTIME_MAIL_FROM_ADDRESS:-hello@example.com}
+  MAIL_FROM_NAME: ${SOLIDTIME_MAIL_FROM_NAME:-Solidtime}
+
 # ReportPortal services' shared settings (profile reportportal, below).
 x-rp-env: &rp-env
   RP_DB_HOST: rp-postgres
@@ -47,6 +91,7 @@ x-openseo-storage: &openseo-storage
   AWS_SECRET_ACCESS_KEY: ${OPENSEO_STORAGE_SECRET:-}
 
 services:
+  # managed staff services
   # Reverse proxy + automatic HTTPS (ADR 0016). The only service with public ports.
   caddy:
     image: caddy:2.11-alpine
@@ -57,6 +102,7 @@ services:
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
       CADDY_TLS: ${CADDY_TLS:?set CADDY_TLS to an ACME e-mail or "internal"}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
       # sites of on-box profiles (deploy/sites/<profile>.caddy, shipped only when enabled)
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
       VAULT_PUBLIC_URL: ${VAULT_PUBLIC_URL:-}
@@ -72,12 +118,14 @@ services:
       REPORTPORTAL_PUBLIC_URL: ${REPORTPORTAL_PUBLIC_URL:-}
       OPENSEO_PUBLIC_URL: ${OPENSEO_PUBLIC_URL:-}
       WIKI_PUBLIC_URL: ${WIKI_PUBLIC_URL:-}
+      SOLIDTIME_URL: ${SOLIDTIME_URL:-}
       # vault site: who may reach Vaultwarden's /admin; everyone else gets 403
       VAULT_ADMIN_IPS: ${VAULT_ADMIN_IPS:-127.0.0.1/32}
+      # managed staff environment
     ports:
       - "${PUBLISH_IP:-0.0.0.0}:${HTTP_PORT:-80}:80"
-      - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443"
-      - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443/udp"
+      - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"
+      - "${PUBLISH_IP:-0.0.0.0}:${HTTPS_PORT:-443}:${HTTPS_PORT:-443}/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./sites:/etc/caddy/sites:ro
@@ -86,7 +134,6 @@ services:
     # builders: the app builders' own network (below); Caddy and the gate are the only way in.
     # agents: Hermes' network, with Caddy and llm-cli only.
     networks: [default, builders, tests, seo, agents]
-
   # One-shot: schema migrations + app role. scripts/deploy.mjs runs it with `docker compose run`
   # BEFORE `up`: within one `up`, Compose recreates api/worker/web before waiting for it, so a
   # failing migration would stop the running release. depends_on below keeps the order anyway.
@@ -111,6 +158,8 @@ services:
       - TEMPORAL_ADDRESS=${TEMPORAL_ADDRESS:-temporal:7233}
       - BETTER_AUTH_URL=${BETTER_AUTH_URL:-https://${APP_DOMAIN}}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
+      - STACK_RELEASE_VERSION=${RELEASE_VERSION:-}
+      - STACK_API_IMAGE=${IMAGE_API:-}
       # Passed through from .env when set, absent otherwise (an unset name also drops any default
       # the image sets for it):
       - LOG_LEVEL
@@ -119,6 +168,7 @@ services:
       - CORS_ORIGINS
       - S3_ENDPOINT
       - S3_PUBLIC_ENDPOINT
+      - S3_PUBLIC_ORIGIN
       - S3_REGION
       - S3_BUCKET
       - S3_ACCESS_KEY_ID
@@ -149,8 +199,13 @@ services:
       - POSTHOG_SECRET_KEY
       - AI_CONTENT_BUCKET
       - APP_NAME
+      - APP_LOGO_URL
       # operator console, Stack page: modes, sender, and the install.site key of each on-box tool
       - STACK_MODES
+      - STACK_CONFIG_REVISION
+      - STAFF_AGENT_SEATS
+      - SSO_STAFF_AGENT_GATE_SECRET
+      - SSO_STAFF_AGENT_GATE_REDIRECT_URIS
       # "Connect a model": subscription sign-ins run in llm-cli (docs/admin.md)
       - LLM_CLI_URL=${LLM_CLI_URL:-http://llm-cli:8080}
       - LLM_CLI_TOKEN
@@ -173,6 +228,15 @@ services:
       - TELEGRAM_SUPPORT_CHAT_ID
       # booking webhook -> CRM (docs/crm.md)
       - BOOKING_WEBHOOK_SECRET
+      - TAWK_CHAT_URL
+      - TAWK_WEBHOOK_SECRET
+      - ZULIP_WEBHOOK_TOKEN
+      - SOLIDTIME_URL
+      - SOLIDTIME_API_TOKEN
+      - SOLIDTIME_REPORT_ORG_ID
+      - SOLIDTIME_CRM_COMPANIES
+      - SOLIDTIME_CRM_ENABLED=${TWENTY_API_KEY:+${TWENTY_API_URL:+true}}
+      - GLPI_PUBLIC_URL
       # billing (docs/billing.md); AI_CONTOUR picks the cost currencies the billing page shows
       - AI_CONTOUR=${AI_CONTOUR:-}
       - BILLING_CONTOUR
@@ -268,6 +332,8 @@ services:
       - PLANE_WORKSPACE
       - PLANE_PROJECT_ID
       - PLANE_API_TOKEN
+      - LINEAR_TEAM_ID
+      - LINEAR_API_KEY
       - AI_SUPPORT_TRIAGE_PROVIDER
       - AI_SUPPORT_TRIAGE_MODEL
       - SUPPORT_AI_ORG_ID
@@ -354,6 +420,7 @@ services:
     environment:
       - LLM_CLI_TOKEN
       - LLM_CLI_CONFIG=${LLM_CLI_CONFIG:-/etc/llm-cli/config.json}
+      - LLM_CLI_HERMES_TOKEN
     volumes:
       - ${LLM_CLI_SECRETS_DIR:-./llm-cli-secrets}:/run/secrets/llm-cli
     # agents: Hermes (profile hermes) reaches the subscriptions here, and nothing else of the stack.
@@ -366,6 +433,7 @@ services:
     restart: unless-stopped
     environment: # nginx's envsubst needs every variable defined, empty is fine
       S3_PUBLIC_ORIGIN: ${S3_PUBLIC_ORIGIN:-}
+      APP_LOGO_ENABLED: ${APP_LOGO_URL:+1}
       SENTRY_PUBLIC_ORIGIN: ${SENTRY_PUBLIC_ORIGIN:-}
       # analytics + survey origins (PostHog, Umami, Formbricks); VITE_* are baked in at build time
       ANALYTICS_ORIGINS: ${ANALYTICS_ORIGINS:-}
@@ -487,7 +555,8 @@ services:
     logging: *logging
     mem_limit: 256m
     restart: unless-stopped
-    command: server -dir=/data -s3 -ip.bind=0.0.0.0
+    # SeaweedFS grows seven volumes per bucket. The default eight slots fit only one bucket.
+    command: server -dir=/data -s3 -ip.bind=0.0.0.0 -volume.max=64
     environment:
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
@@ -693,7 +762,10 @@ services:
         const c=new s3.S3Client({region:e.AWS_S3_REGION,endpoint:e.AWS_S3_ENDPOINT||undefined,forcePathStyle:true,
         credentials:{accessKeyId:e.AWS_S3_ACCESS_KEY_ID,secretAccessKey:e.AWS_S3_SECRET_ACCESS_KEY}});
         c.send(new s3.HeadBucketCommand(b)).catch(()=>c.send(new s3.CreateBucketCommand(b)))
-        .catch((x)=>console.error("docmost: bucket "+b.Bucket+": "+x.name))' && cd /app && exec pnpm start
+        .catch((x)=>console.error("docmost: bucket "+b.Bucket+": "+x.name))' &&
+        cd /app &&
+        NODE_OPTIONS="--require=/etc/orgfold/docmost-runtime.cjs" exec pnpm start
+    configs: [{ source: docmost_runtime, target: /etc/orgfold/docmost-runtime.cjs }]
     environment:
       APP_URL: ${WIKI_PUBLIC_URL:-}
       APP_SECRET: ${DOCMOST_APP_SECRET:-}
@@ -709,8 +781,10 @@ services:
       DISABLE_TELEMETRY: "true"
       # Invitations and password resets; no host = no mail (copy the invite link by hand).
       MAIL_DRIVER: smtp
+      DOCMOST_COMPANY_MAIL: ${DOCMOST_COMPANY_MAIL:-}
       SMTP_HOST: ${DOCMOST_SMTP_HOST:-}
       SMTP_PORT: ${DOCMOST_SMTP_PORT:-587}
+      SMTP_SECURE: ${DOCMOST_SMTP_SECURE:-false}
       SMTP_USERNAME: ${DOCMOST_SMTP_USERNAME:-}
       SMTP_PASSWORD: ${DOCMOST_SMTP_PASSWORD:-}
       MAIL_FROM_ADDRESS: ${DOCMOST_MAIL_FROM:-}
@@ -724,6 +798,99 @@ services:
       docmost-db: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
       s3: { condition: service_healthy, required: false }
+
+  # ORGFOLD-99: keep the application and Passport keys in the same durable storage as Solidtime.
+  solidtime-db:
+    profiles: [solidtime]
+    image: postgres:17-alpine
+    logging: *logging
+    mem_limit: 64m
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: app
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      DB_PASSWORD: ${SOLIDTIME_DB_PASSWORD:-}
+      DB_NAME: solidtime
+    entrypoint: ["/bin/sh", "/db-init.sh"]
+    volumes: ["./db-init.sh:/db-init.sh:ro"]
+    depends_on:
+      postgres: { condition: service_healthy }
+  solidtime-migrate:
+    <<: *solidtime-service
+    mem_limit: 512m
+    restart: "no"
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        umask 077
+        key=storage/.orgfold-app-key
+        if [ ! -s "$$key" ] || [ ! -s storage/oauth-private.key ] || [ ! -s storage/oauth-public.key ]; then
+          php -r '
+            $$db = new PDO("pgsql:host=".getenv("DB_HOST").";dbname=".getenv("DB_DATABASE"),
+              getenv("DB_USERNAME"), getenv("DB_PASSWORD"));
+            $$q = $$db->prepare("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=?");
+            $$q->execute(["migrations"]);
+            exit((int) $$q->fetchColumn() === 0 ? 0 : 1);
+          ' || { echo "Solidtime has a database but its application or Passport keys are missing; restore solidtime_storage" >&2; exit 1; }
+        fi
+        if [ ! -s "$$key" ]; then
+          php -r 'echo "base64:".base64_encode(random_bytes(32)), PHP_EOL;' > "$$key.next"
+          mv "$$key.next" "$$key"
+        fi
+        export APP_KEY="$$(cat "$$key")"
+        if [ ! -s storage/oauth-private.key ] && [ ! -s storage/oauth-public.key ]; then
+          php artisan passport:keys --no-interaction
+        fi
+        test -s storage/oauth-private.key
+        test -s storage/oauth-public.key
+        php artisan migrate --force --no-interaction
+    depends_on:
+      solidtime-db: { condition: service_completed_successfully }
+  solidtime:
+    <<: *solidtime-service
+    mem_limit: 640m
+    environment:
+      <<: [*solidtime-mail, *solidtime-env]
+      CONTAINER_MODE: http
+    # The vendor supervisor binds the embedded Caddy admin API to every interface.
+    command:
+      - sh
+      - -ec
+      - |
+        php artisan storage:link
+        php artisan optimize:clear
+        php artisan optimize
+        exec php artisan octane:frankenphp --host=0.0.0.0 --port=8000 --admin-host=127.0.0.1 --admin-port=2019 --log-level=WARN --caddyfile=/var/www/html/docker/prod/deployment/octane/FrankenPHP/Caddyfile
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8000/health-check/up"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
+  solidtime-scheduler:
+    <<: *solidtime-service
+    mem_limit: 256m
+    environment:
+      <<: [*solidtime-mail, *solidtime-env]
+      CONTAINER_MODE: scheduler
+    healthcheck:
+      test: ["CMD", "healthcheck"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
+  solidtime-queue:
+    <<: *solidtime-service
+    mem_limit: 256m
+    environment:
+      <<: [*solidtime-mail, *solidtime-env]
+      CONTAINER_MODE: worker
+      WORKER_COMMAND: php /var/www/html/artisan queue:work
+    healthcheck:
+      test: ["CMD", "healthcheck"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
 
   # --- profile vault: Vaultwarden (AGPL-3.0, unmodified) as the team's secrets vault for humans
   # and coding agents (docs/secrets.md). Its database lives on the app's Postgres server (create
@@ -784,6 +951,40 @@ services:
   # that have no login of their own. Caddy asks it on every request to such a site (forward_auth,
   # the `gated` snippet in deploy/Caddyfile); only operators with two-factor get a token, so only
   # they get through. One callback for all sites at GATE_PUBLIC_URL, the cookie covers *.APP_DOMAIN.
+  # ORGFOLD-99: copy public trust only. The gate never mounts Caddy's private key storage.
+  gate-trust:
+    profiles: [gate]
+    image: caddy:2.11-alpine
+    logging: *logging
+    mem_limit: 32m
+    restart: "no"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      CADDY_TLS: ${CADDY_TLS:?set CADDY_TLS}
+    volumes:
+      - caddy_data:/caddy-data:ro
+      - gate_trust:/trust
+    depends_on:
+      caddy: { condition: service_started }
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 022
+        cat /etc/ssl/certs/ca-certificates.crt > /trust/provider.pem.next
+        if [ "$$CADDY_TLS" = internal ]; then
+          cert=/caddy-data/caddy/pki/authorities/local/root.crt
+          i=0
+          until [ -s "$$cert" ]; do
+            i=$$((i + 1))
+            [ "$$i" -lt 45 ] || { echo "Caddy did not publish its internal root certificate" >&2; exit 1; }
+            sleep 2
+          done
+          cat "$$cert" >> /trust/provider.pem.next
+        fi
+        mv /trust/provider.pem.next /trust/provider.pem
   gate:
     profiles: [gate]
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5@sha256:8498b0d0ef0a7b29686414000a08aee467f02d0299c9ed1e006a8f33fc017916
@@ -798,7 +999,7 @@ services:
       OAUTH2_PROXY_REDIRECT_URL: ${GATE_PUBLIC_URL:-}/oauth2/callback
       OAUTH2_PROXY_COOKIE_SECRET: ${GATE_COOKIE_SECRET:-}
       OAUTH2_PROXY_COOKIE_DOMAINS: .${APP_DOMAIN}
-      OAUTH2_PROXY_WHITELIST_DOMAINS: .${APP_DOMAIN}
+      OAUTH2_PROXY_WHITELIST_DOMAINS: .${APP_DOMAIN},.${APP_DOMAIN}:${HTTPS_PORT:-443}
       OAUTH2_PROXY_EMAIL_DOMAINS: "*"
       OAUTH2_PROXY_SCOPE: openid email profile groups
       OAUTH2_PROXY_OIDC_GROUPS_CLAIM: groups
@@ -810,6 +1011,12 @@ services:
       OAUTH2_PROXY_REVERSE_PROXY: "true"
       OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_PROVIDER_CA_FILES: /etc/orgfold-trust/provider.pem
+    volumes: [gate_trust:/etc/orgfold-trust:ro]
+    depends_on:
+      gate-trust: { condition: service_completed_successfully, restart: true }
+    # The issuer retains its public hostname for OIDC and TLS, even on a private Docker network.
+    links: ["caddy:${APP_DOMAIN}"]
     networks: [builders]
 
   # --- App builders (docs/app-builders.md): agents build the company's internal apps. Each is a
@@ -880,8 +1087,8 @@ services:
       HERMES_DASHBOARD: "1"
       HERMES_DASHBOARD_PUBLIC_URL: ${HERMES_PUBLIC_URL:-}
       HERMES_DASHBOARD_SESSION_TOKEN: ${HERMES_SESSION_TOKEN:-}
-      # The model's key: llm-cli's token unless HERMES_LLM_BASE_URL points at another provider.
-      HERMES_LLM_API_KEY: ${HERMES_LLM_API_KEY:-${LLM_CLI_TOKEN:-}}
+      # Default to the inference-only key for llm-cli. A custom model uses its own key.
+      HERMES_LLM_API_KEY: ${HERMES_LLM_API_KEY:-${LLM_CLI_HERMES_TOKEN:-}}
     configs:
       - source: hermes_managed
         target: /etc/hermes/config.yaml
@@ -1235,12 +1442,15 @@ services:
     networks: [seo]
 
 volumes:
+  # managed staff volumes
   caddy_data:
   caddy_config:
+  gate_trust:
   pgdata:
   s3data:
   vault_data:
   twenty_data:
+  solidtime_storage:
   openhands_state:
   openhands_projects:
   hermes_data:
@@ -1255,6 +1465,7 @@ volumes:
   openseo_web:
 
 networks:
+  # managed staff networks
   default:
   builders:
   tests:
@@ -1262,6 +1473,48 @@ networks:
   agents:
 
 configs:
+  # managed staff configs
+  docmost_runtime:
+    content: |
+      if (/[/]dist[/]main(?:[.]js)?$/.test(process.argv[1] ?? '')) {
+        // Fastify trusts proxy headers. The first-owner guard uses the actual socket peer.
+        const { SetupGuard } = require('/app/apps/server/dist/core/auth/guards/setup.guard.js');
+        const setup = SetupGuard.prototype.canActivate;
+        SetupGuard.prototype.canActivate = async function (context) {
+          const http = context.switchToHttp();
+          const peer = http.getRequest().raw.socket.remoteAddress;
+          if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer)) return false;
+          http.getResponse().header('X-Orgfold-Docmost-Setup', 'loopback-v1');
+          return setup.call(this, context);
+        };
+        // Apply one complete profile so Compose overrides cannot mix hosts and credentials.
+        const raw = process.env.DOCMOST_COMPANY_MAIL;
+        delete process.env.DOCMOST_COMPANY_MAIL;
+        if (raw) {
+          let profile;
+          try { profile = JSON.parse(raw); } catch { throw new Error('Invalid Docmost company mail profile'); }
+          for (const key of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD', 'MAIL_FROM_ADDRESS', 'MAIL_FROM_NAME']) {
+            if (typeof profile?.[key] !== 'string') throw new Error('Invalid Docmost company mail profile');
+            process.env[key] = profile[key];
+          }
+          process.env.SMTP_SECURE = 'true';
+        }
+        // The pinned SMTP driver logs recipient addresses and raw SMTP replies.
+        const { SmtpDriver } = require('/app/apps/server/dist/integrations/mail/drivers/smtp.driver.js');
+        const send = SmtpDriver.prototype.sendMail;
+        if (typeof send !== 'function') throw new Error('Docmost SMTP driver changed');
+        const quiet = Object.freeze({ debug() {}, warn() {} });
+        SmtpDriver.prototype.sendMail = async function (message) {
+          this.logger = quiet;
+          try {
+            await send.call(this, message);
+          } catch (error) {
+            const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(error.code)
+              ? error.code : 'UNKNOWN';
+            throw new Error('SMTP delivery failed (' + code + ')');
+          }
+        };
+      }
   # Hermes' managed config (docs/app-builders.md): the model, which its own settings cannot change.
   # llm-cli answers without streaming, so streaming is off.
   hermes_managed:

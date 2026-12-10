@@ -125,6 +125,11 @@ can only ever see the collections it is a member of, and only while a human has 
 credential. When the vault is locked (exit 2) the agent stops and asks a human to run `unlock`; it
 never searches files, env, shell history or other tools for the credential.
 
+On the shared Devserver, a Bash permission denial on a direct `bw list` or
+`bw get` is expected. Check the dedicated profile with `node scripts/vault.mjs status`.
+An `unauthenticated` result needs enrollment of that profile in the intended
+team vault. See [ORGFOLD-156](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-156/).
+
 ## Vault to deploy
 
 Production runtime env stays in SOPS-encrypted files (`deploy/env/<env>.enc.env`,

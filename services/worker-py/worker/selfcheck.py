@@ -3,6 +3,8 @@
 `pnpm run infra -- verify` runs them inside the worker container on the server:
   python -m worker.selfcheck s3            put, read back and delete one object in S3_BUCKET
   python -m worker.selfcheck smtp [to]     one test mail from MAIL_FROM (to MAIL_FROM by default)
+  python -m worker.selfcheck linear       read the authenticated viewer and configured team
+  python -m worker.selfcheck twenty       verify authenticated read access to Twenty's people API
   python -m worker.selfcheck llm [org_id]  a one-token call through Gateway.call_llm, purpose
                                            project.summary, the model of AI_PROJECT_SUMMARY_*
 Prints one line, never a value or a reply. Exit 0 = ok, 1 = failed, 3 = skipped (not configured).
@@ -10,27 +12,32 @@ The LLM call is a real, logged call (ai_calls) billed to the organization given,
 SUPPORT_AI_ORG_ID; a fresh install has none yet, so it is skipped until you pass one.
 """
 
+from __future__ import annotations
+
 import asyncio
 import os
 import sys
 import uuid
 from email.utils import parseaddr
+from typing import TYPE_CHECKING
 
-import asyncpg
-
-from worker import prompts, settings
-from worker.activities import SUMMARY_PROMPT, SUMMARY_PURPOSE
-from worker.ai import Gateway, Message, load_registry
-from worker.billing import load_plans
-from worker.mail import SendEmail, build_message, deliver, parse_smtp_url
-from worker.providers import load_providers, providers_from_config
+from worker import settings
 from worker.s3 import S3
+
+if TYPE_CHECKING:
+    import asyncpg
+
+    from worker.ai import Gateway
 
 SKIP = 3
 
 
 class Skipped(Exception):
     pass
+
+
+class CheckFailed(Exception):
+    """An operator-facing diagnostic that contains no provider data."""
 
 
 def _s3() -> S3:
@@ -57,6 +64,8 @@ async def check_s3(s3: S3) -> str:
 
 
 async def check_smtp(to: str | None) -> str:
+    from worker.mail import SendEmail, build_message, deliver, parse_smtp_url
+
     if not settings.SMTP_URL or not settings.MAIL_FROM:
         raise Skipped("SMTP_URL / MAIL_FROM not set")
     to = to or parseaddr(settings.MAIL_FROM)[1]
@@ -73,6 +82,10 @@ async def check_smtp(to: str | None) -> str:
 
 
 async def check_llm(ai: Gateway, org_id: str, provider: str, model: str) -> str:
+    from worker import prompts
+    from worker.activities import SUMMARY_PROMPT, SUMMARY_PURPOSE
+    from worker.ai import Message
+
     prompt = prompts.load(*SUMMARY_PROMPT)
     result = await ai.call_llm(
         SUMMARY_PURPOSE,
@@ -89,6 +102,10 @@ async def check_llm(ai: Gateway, org_id: str, provider: str, model: str) -> str:
 
 
 def _gateway(pool: asyncpg.Pool) -> Gateway:
+    from worker.ai import Gateway, load_registry
+    from worker.billing import load_plans
+    from worker.providers import load_providers, providers_from_config
+
     configs = load_providers(
         settings.AI_MODELS_FILE,
         os.environ,
@@ -125,6 +142,41 @@ async def run(check: str, arg: str | None) -> str:
             await s3.close()
     if check == "smtp":
         return await check_smtp(arg)
+    if check == "linear":
+        import httpx2
+
+        from worker.tracker import Linear, TrackerError
+
+        if settings.TRACKER != "linear" or not (
+            settings.LINEAR_TEAM_ID and settings.LINEAR_API_KEY
+        ):
+            raise CheckFailed("Configure Linear and its team UUID and API key.")
+        async with httpx2.AsyncClient(timeout=15, follow_redirects=False) as http:
+            try:
+                await Linear(settings.LINEAR_TEAM_ID, settings.LINEAR_API_KEY, http).identity()
+            except TrackerError as error:
+                message = {
+                    401: "Check the Linear API key.",
+                    403: "Check the key's Read permission and team scope in Linear.",
+                    429: "Linear rate limit reached. Retry later.",
+                }.get(
+                    error.status or 0,
+                    "Check the team UUID, key permissions and Linear availability.",
+                )
+                raise CheckFailed(message) from None
+        return "authenticated viewer and team are reachable"
+    if check == "twenty":
+        import httpx2
+
+        from worker.crm import Twenty
+
+        if not (settings.TWENTY_API_URL and settings.TWENTY_API_KEY):
+            raise ValueError("Twenty CRM is not configured")
+        async with httpx2.AsyncClient(timeout=15, follow_redirects=False) as http:
+            await Twenty(
+                settings.TWENTY_API_URL, settings.TWENTY_API_KEY, http
+            ).check_people_access()
+        return "authenticated people API is reachable"
     if check == "llm":
         provider, model = settings.AI_PROJECT_SUMMARY_PROVIDER, settings.AI_PROJECT_SUMMARY_MODEL
         if not (settings.AI_CONTOUR and provider and model):
@@ -132,6 +184,8 @@ async def run(check: str, arg: str | None) -> str:
         org_id = arg or settings.SUPPORT_AI_ORG_ID
         if not org_id:
             raise Skipped("no organization: sign up, then `pnpm run infra -- verify --org <id>`")
+        import asyncpg
+
         pool = await asyncpg.create_pool(settings.DATABASE_URL)
         try:
             ai = _gateway(pool)
@@ -139,7 +193,9 @@ async def run(check: str, arg: str | None) -> str:
             return await check_llm(ai, org_id, provider, model)
         finally:
             await pool.close()
-    raise SystemExit("usage: python -m worker.selfcheck s3 | smtp [to] | llm [org_id]")
+    raise SystemExit(
+        "usage: python -m worker.selfcheck s3 | smtp [to] | linear | twenty | llm [org_id]"
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -150,6 +206,9 @@ def main(argv: list[str]) -> int:
     except Skipped as err:
         print(f"{check}: skipped, {err}")
         return SKIP
+    except CheckFailed as err:
+        print(f"{check}: FAILED, {err}", file=sys.stderr)
+        return 1
     except Exception as err:  # one line for the operator: the class only, never values
         print(f"{check}: FAILED, {type(err).__name__}", file=sys.stderr)
         return 1

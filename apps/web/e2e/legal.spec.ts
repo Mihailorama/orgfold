@@ -129,8 +129,18 @@ test('a terms version published while a tab is open sends it to the acceptance s
   // Client-side navigation: the route guard reuses its cached answer, the API call gets the 403.
   await page.getByRole('link', { name: 'Billing' }).click();
   await expect(page.getByRole('heading', { name: 'Billing' })).toBeVisible();
-  await page.getByRole('link', { name: 'Projects' }).first().click();
+  // The 403 causes a full navigation. Wait for the new page's acceptance check to finish.
+  const [acceptance] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/legal/' &&
+        response.request().method() === 'GET' &&
+        new URL(response.request().frame().url()).pathname === '/accept-terms',
+    ),
+    page.getByRole('link', { name: 'Projects' }).first().click(),
+  ]);
   await expect(page).toHaveURL(/\/accept-terms/);
+  expect(await acceptance.json()).toMatchObject({ required: true, firstTime: false });
   await expect(page.getByRole('heading', { name: 'We updated our terms' })).toBeVisible();
 });
 

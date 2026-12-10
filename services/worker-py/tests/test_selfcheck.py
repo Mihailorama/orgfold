@@ -1,6 +1,8 @@
 """`python -m worker.selfcheck` (pnpm run infra -- verify) against the compose S3, Mailpit and a
 fake LLM provider through the real Gateway."""
 
+import subprocess
+import sys
 import uuid
 from collections.abc import Sequence
 from decimal import Decimal
@@ -18,6 +20,22 @@ from worker.s3 import S3
 
 async def test_s3_roundtrip(s3: S3) -> None:
     assert "put, get and delete" in await selfcheck.check_s3(s3)
+
+
+def test_s3_command_does_not_load_the_model_gateway() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from worker import selfcheck; "
+            "assert selfcheck.main(['s3']) == 0; assert 'litellm' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 async def test_smtp_sends_one_mail() -> None:
@@ -64,3 +82,147 @@ def test_unconfigured_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert selfcheck.main(["llm"]) == selfcheck.SKIP
     monkeypatch.setattr(settings, "SMTP_URL", "")
     assert selfcheck.main(["smtp"]) == selfcheck.SKIP
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "expected", "diagnostic"),
+    [
+        (
+            200,
+            {
+                "data": {
+                    "viewer": {"id": "fixture-user"},
+                    "team": {"id": "fixture-team", "key": "APP"},
+                }
+            },
+            0,
+            "authenticated viewer and team are reachable",
+        ),
+        (401, {"private": "upstream-value"}, 1, "Check the Linear API key"),
+        (403, {"private": "upstream-value"}, 1, "Check the key's Read permission and team scope"),
+        (429, {"private": "upstream-value"}, 1, "Linear rate limit reached"),
+        (200, {"errors": [{"message": "upstream-value"}]}, 1, "Check the team UUID"),
+        (
+            200,
+            {"data": {"viewer": {"id": True}, "team": {"id": "fixture-team", "key": "APP"}}},
+            1,
+            "Check the team UUID",
+        ),
+        (
+            200,
+            {
+                "data": {
+                    "viewer": {"id": "fixture-user"},
+                    "team": {"id": "fixture-team", "key": ["APP"]},
+                }
+            },
+            1,
+            "Check the team UUID",
+        ),
+        (302, {"private": "upstream-value"}, 1, "Check the team UUID"),
+    ],
+)
+def test_connected_linear_selfcheck(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    payload: object,
+    expected: int,
+    diagnostic: str,
+) -> None:
+    monkeypatch.setattr(settings, "TRACKER", "linear")
+    monkeypatch.setattr(settings, "LINEAR_TEAM_ID", "fixture-team")
+    monkeypatch.setattr(settings, "LINEAR_API_KEY", "fixture-token")
+    requested: list[httpx2.Request] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requested.append(request)
+        return httpx2.Response(
+            status, json=payload, headers={"Location": "https://other.example.test"}
+        )
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+
+    def make_client(*, timeout: int, follow_redirects: bool) -> httpx2.AsyncClient:
+        assert timeout > 0 and not follow_redirects
+        return client
+
+    monkeypatch.setattr(httpx2, "AsyncClient", make_client)
+
+    assert selfcheck.main(["linear"]) == expected
+    [request] = requested
+    assert request.url == "https://api.linear.app/graphql"
+    assert request.headers["authorization"] == "fixture-token"
+    assert b"query TrackerIdentity" in request.content and b"mutation" not in request.content
+    stdout, stderr = capsys.readouterr()
+    assert diagnostic in stdout + stderr
+    assert all(
+        v not in stdout + stderr for v in ["fixture-token", "fixture-team", "upstream-value"]
+    )
+
+
+def test_linear_selfcheck_does_not_contact_another_tracker(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from worker.tracker import Plane
+
+    async def unexpected_plane_request(**_options: str) -> None:
+        pytest.fail("Linear verification must not contact Plane")
+
+    monkeypatch.setattr(Plane, "connect", unexpected_plane_request)
+    monkeypatch.setattr(settings, "TRACKER", "plane")
+    for name in ("PLANE_API_URL", "PLANE_WORKSPACE", "PLANE_PROJECT_ID", "PLANE_API_TOKEN"):
+        monkeypatch.setattr(settings, name, "unused-fixture")
+    assert selfcheck.main(["linear"]) == 1
+    assert "Configure Linear and its team UUID and API key" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "expected"),
+    [
+        (200, {"data": {"people": []}}, 0),
+        (401, {}, 1),
+        (200, {"ok": True}, 1),
+        (200, {"data": {"people": [{"id": "unexpected-contact"}]}}, 1),
+        (302, {}, 1),
+    ],
+)
+def test_connected_twenty_selfcheck(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    payload: object,
+    expected: int,
+) -> None:
+    monkeypatch.setattr(settings, "TWENTY_API_URL", "https://twenty.example.test")
+    monkeypatch.setattr(settings, "TWENTY_API_KEY", "fixture-token")
+    requested: list[httpx2.Request] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requested.append(request)
+        return httpx2.Response(
+            status, json=payload, headers={"Location": "https://other.example.test"}
+        )
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+
+    def make_client(*, timeout: int, follow_redirects: bool) -> httpx2.AsyncClient:
+        assert timeout > 0 and not follow_redirects
+        return client
+
+    monkeypatch.setattr(httpx2, "AsyncClient", make_client)
+
+    assert selfcheck.main(["twenty"]) == expected
+    [request] = requested
+    assert request.method == "GET"
+    assert request.url.path == "/rest/people"
+    assert request.headers["authorization"] == "Bearer fixture-token"
+    assert request.url.params["filter"].startswith('id[eq]:"')
+    stdout, stderr = capsys.readouterr()
+    assert "fixture-token" not in stdout + stderr
+
+
+def test_connected_twenty_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "TWENTY_API_URL", "https://twenty.example.test")
+    monkeypatch.setattr(settings, "TWENTY_API_KEY", "")
+    assert selfcheck.main(["twenty"]) == 1

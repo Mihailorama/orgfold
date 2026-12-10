@@ -40,6 +40,7 @@ expect_api() {
   want=$(digest_of "api:$1")
   [ "$got" = "$want" ] || { echo "FAIL: api runs $got, expected $1 ($want)" >&2; exit 1; }
   echo "OK: api runs $1 ($want)"
+  expect_eq "$(in_server docker compose exec -T api printenv STACK_RELEASE_VERSION)" "$1" "running release reported to Stack"
 }
 expect_eq() { [ "$1" = "$2" ] || { echo "FAIL: $3: got '$1', want '$2'" >&2; exit 1; }; echo "OK: $3 = $2"; }
 probe() {
@@ -98,7 +99,8 @@ ctx=$work/ctx
 mkdir -p "$ctx"
 journal=packages/db/migrations/meta/_journal.json
 base=$(jq '.entries | length' "$journal") # migrations in this checkout (v1)
-add_migration() { # <from image> <to tag> <tag of migration> <sql>
+add_migration() ( # <from image> <to tag> <tag of migration> <sql>
+  umask 077
   local now
   now=$(date +%s%3N)
   printf '%s\n' "$4" >"$ctx/$3.sql"
@@ -106,10 +108,10 @@ add_migration() { # <from image> <to tag> <tag of migration> <sql>
     jq --arg t "$3" --argjson w "$now" \
       '.entries += [{idx: (.entries | length), version: "7", when: $w, tag: $t, breakpoints: true}]' \
       >"$ctx/_journal.json"
-  printf 'FROM %s\nCOPY %s.sql /app/packages/db/migrations/\nCOPY _journal.json /app/%s\n' \
+  printf 'FROM %s\nCOPY --chmod=0644 %s.sql /app/packages/db/migrations/\nCOPY --chmod=0644 _journal.json /app/%s\n' \
     "$1" "$3" "$journal" >"$ctx/Dockerfile"
   docker build -q -t "$2" "$ctx" >/dev/null
-}
+)
 add_migration "$REPO/api:v1" "$REPO/api:v2" 0002_rehearsal_expand \
   'ALTER TABLE "projects" ADD COLUMN "rehearsal_note" text;'
 add_migration "$REPO/api:v2" "$REPO/api:v3" 0003_rehearsal_broken \

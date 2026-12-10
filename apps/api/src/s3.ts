@@ -1,3 +1,4 @@
+import { addAbortSignal, Readable } from 'node:stream';
 import {
   CreateBucketCommand,
   GetObjectCommand,
@@ -22,6 +23,41 @@ const client = (endpoint?: string) =>
 const s3 = client(env.S3_ENDPOINT);
 // Presigned URLs embed the host, so sign them for the endpoint browsers can reach.
 const signer = client(env.S3_PUBLIC_ENDPOINT ?? env.S3_ENDPOINT);
+
+export const attachmentKey = (a: { orgId: string; projectId: string; id: string }) =>
+  `${a.orgId}/${a.projectId}/${a.id}`;
+
+export async function readAttachmentText(key: string, size: number) {
+  const abortSignal = AbortSignal.timeout(5000);
+  const res = await s3
+    .send(new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key, Range: `bytes=0-${size}` }), {
+      abortSignal,
+    })
+    .catch((err: unknown) => {
+      if (['NoSuchKey', 'InvalidRange'].includes((err as { name?: string }).name ?? ''))
+        return null;
+      throw err;
+    });
+  if (!(res?.Body instanceof Readable)) return null;
+  const stream = addAbortSignal(abortSignal, res.Body);
+  if (res.ContentLength !== size) {
+    stream.destroy();
+    return null;
+  }
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of stream as AsyncIterable<Buffer>) {
+    bytes += chunk.length;
+    if (bytes > size) return null;
+    chunks.push(chunk);
+  }
+  if (bytes !== size) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    return null;
+  }
+}
 
 /** The bucket answers (stack page, routes/admin-stack.ts). */
 export const s3Reachable = () => s3.send(new HeadBucketCommand({ Bucket: env.S3_BUCKET }));
@@ -52,15 +88,25 @@ export async function getJson(bucket: string, key: string): Promise<unknown> {
 }
 
 /** A JSON object in the uploads bucket, e.g. a tracker item for the worker (routes/hooks.ts). */
-export async function putJson(key: string, value: unknown) {
-  await s3.send(
-    new PutObjectCommand({
-      Bucket: env.S3_BUCKET,
-      Key: key,
-      Body: JSON.stringify(value),
-      ContentType: 'application/json',
-    }),
-  );
+export async function putJson(key: string, value: unknown, { once = false } = {}) {
+  try {
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: env.S3_BUCKET,
+        Key: key,
+        Body: JSON.stringify(value),
+        ContentType: 'application/json',
+        IfNoneMatch: once ? '*' : undefined,
+      }),
+    );
+  } catch (err) {
+    if (
+      !once ||
+      (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412
+    ) {
+      throw err;
+    }
+  }
 }
 
 const EXPIRES = 300;

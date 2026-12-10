@@ -205,17 +205,23 @@ function deviceLogin(bin: string, file: string, onDone: () => Promise<void>) {
 
 export function createApp(
   initial: Map<string, Cli>,
-  opts: { token: string; timeoutMs: number; config?: Config },
+  opts: { token: string; inferenceToken?: string; timeoutMs: number; config?: Config },
 ) {
   let clis = initial;
   let device: Device | undefined;
   const reload = async () => {
     if (opts.config) clis = await load(opts.config);
   };
-  const want = createHash('sha256').update(opts.token).digest();
-  const authorized = (req: IncomingMessage) => {
+  const hash = (value: string) => createHash('sha256').update(value).digest();
+  const want = hash(opts.token);
+  const inference = opts.inferenceToken ? hash(opts.inferenceToken) : undefined;
+  const authorized = (req: IncomingMessage, allowInference = false) => {
     const got = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? '';
-    return timingSafeEqual(createHash('sha256').update(got).digest(), want);
+    const supplied = hash(got);
+    return (
+      timingSafeEqual(supplied, want) ||
+      (allowInference && inference !== undefined && timingSafeEqual(supplied, inference))
+    );
   };
 
   return createServer(async (req, res) => {
@@ -274,7 +280,7 @@ export function createApp(
     const name = req.url?.match(/^\/([a-z0-9_-]+)\/v1\/chat\/completions$/)?.[1];
     const cli = name ? clis.get(name) : undefined;
     if (req.method !== 'POST' || !cli) return fail(res, 404, 'not_found', 'unknown route or CLI');
-    if (!authorized(req)) return fail(res, 401, 'authentication_error', 'invalid token');
+    if (!authorized(req, true)) return fail(res, 401, 'authentication_error', 'invalid token');
     const parsed = await body(req).then(parseRequest, () => null);
     if (!parsed) return fail(res, 400, 'invalid_request_error', 'expected model and messages');
 

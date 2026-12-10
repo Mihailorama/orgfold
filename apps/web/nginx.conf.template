@@ -6,12 +6,18 @@ map $http_${CONSENT_COUNTRY_HEADER} $consent_mode {
   "~^(${CONSENT_OPT_OUT_COUNTRIES})$" opt-out;
 }
 
+# For branding, only admit a single literal HTTPS storage origin.
+map "${APP_LOGO_ENABLED}:${S3_PUBLIC_ORIGIN}" $storage_image_origin {
+  default "";
+  "~^1:(?<storage_origin>https://[a-zA-Z0-9.-]+(:[0-9]+)?)$" $storage_origin;
+}
+
 server {
   listen 8080;
   root /usr/share/nginx/html;
   server_tokens off;
 
-  add_header Content-Security-Policy "default-src 'self'; script-src 'self' ${ANALYTICS_ORIGINS} ${SUPPORT_ORIGINS} ${BOOKING_ORIGINS}; style-src 'self' 'unsafe-inline'; img-src 'self' data: ${ANALYTICS_ORIGINS} ${SUPPORT_ORIGINS}; connect-src 'self' ${S3_PUBLIC_ORIGIN} ${SENTRY_PUBLIC_ORIGIN} ${ANALYTICS_ORIGINS} ${SUPPORT_ORIGINS} ${BOOKING_ORIGINS}; frame-src 'self' ${SUPPORT_ORIGINS} ${BOOKING_ORIGINS}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+  add_header Content-Security-Policy "default-src 'self'; script-src 'self' ${ANALYTICS_ORIGINS} ${SUPPORT_ORIGINS} ${BOOKING_ORIGINS}; style-src 'self' 'unsafe-inline'; img-src 'self' data: $storage_image_origin ${ANALYTICS_ORIGINS} ${SUPPORT_ORIGINS}; connect-src 'self' ${S3_PUBLIC_ORIGIN} ${SENTRY_PUBLIC_ORIGIN} ${ANALYTICS_ORIGINS} ${SUPPORT_ORIGINS} ${BOOKING_ORIGINS}; frame-src 'self' ${SUPPORT_ORIGINS} ${BOOKING_ORIGINS}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
   add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
   add_header X-Content-Type-Options nosniff always;
   add_header Referrer-Policy strict-origin-when-cross-origin always;

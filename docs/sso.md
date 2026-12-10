@@ -70,8 +70,10 @@ the `operators` group, so only operators get through. One callback for every gat
 for `.APP_DOMAIN`, so the gated sites are subdomains of the app's domain. A sign-in lasts 8 hours
 (`OAUTH2_PROXY_COOKIE_EXPIRE`), then the gate asks the app again: removing someone from
 `OPERATOR_EMAILS` locks them out of gated tools within that time. The gate reads the app's
-discovery document at its public `https://` address, so it needs a certificate the container
-trusts: it does not work with `CADDY_TLS=internal` (rehearsals, intranets with Caddy's own CA).
+discovery document at its HTTPS address through Caddy. With `CADDY_TLS=internal`, the
+`gate-trust` one-shot copies Caddy's public root certificate into the gate's trust bundle.
+Browsers on the intranet still need to trust that certificate. The gate has no access to Caddy's
+private keys. [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 
 Gate a site: put `import gated <service>:<port>` in its `deploy/sites/<profile>.caddy` (the
 snippet is in `deploy/Caddyfile`), and give the component `"requires": {"install":

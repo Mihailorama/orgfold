@@ -1,8 +1,11 @@
 // Operator console (docs/admin.md): access, suspension, limits, user actions, "view as user",
 // audit rows and the one RLS exception.
-import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   auditLog,
   platformAi,
@@ -16,21 +19,49 @@ import {
 import { and, eq, like } from 'drizzle-orm';
 import type { LightMyRequestResponse } from 'fastify';
 import * as OTPAuth from 'otpauth';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // The operator list is env (read once at import), so set it before the app loads.
 const opEmail = `op-${randomUUID()}@example.com`;
 process.env.OPERATOR_EMAILS = opEmail.toUpperCase(); // matched case-insensitively
+const staffProjectId = randomUUID();
+const staffKeyDigest = 'a'.repeat(64);
+process.env.STAFF_AGENT_SEATS = JSON.stringify({
+  orgId: 'fixture-staff-org',
+  seats: {
+    'fixture-staff-user': { name: 'first', membershipId: 'fixture-membership' },
+    'legacy-user': 'legacy-seat',
+  },
+  projectReads: {
+    [staffKeyDigest]: {
+      userId: 'fixture-staff-user',
+      membershipId: 'fixture-membership',
+      projectIds: [staffProjectId],
+    },
+  },
+});
 const { buildApp } = await import('../src/app.ts');
 const { db, pool } = await import('../src/db.ts');
-const { allowedOrigins } = await import('../src/env.ts');
-const { closeTemporal } = await import('../src/temporal.ts');
+const { allowedOrigins, env } = await import('../src/env.ts');
+const objectStorage = await import('../src/s3.ts');
+const { ensureBucket, getJson } = objectStorage;
+const temporalApi = await import('../src/temporal.ts');
+const { closeTemporal, crmDeliveryStatus, crmEventSeen, crmWorkflowId, temporal } = temporalApi;
 const { syncOperators } = await import('../src/operator-guard.ts');
 const { signUp: codeSignUp } = await import('./sign-in.ts');
 
 const app = await buildApp();
 const origin = allowedOrigins[0]!;
 const ip = () => `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 250)).join('.')}`;
+const stackCli = async (verb: string, id: string, ...args: string[]) => {
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    fileURLToPath(new URL('../src/stack-plan.ts', import.meta.url)),
+    verb,
+    id,
+    ...args,
+  ]);
+  return JSON.parse(stdout);
+};
 
 afterAll(async () => {
   await app.close();
@@ -193,6 +224,7 @@ describe('operator access', () => {
 
 describe('stack (docs/admin.md "Stack")', () => {
   it('lists the catalog with how each component runs here and whether it answers', async () => {
+    await ensureBucket();
     expect((await get(owner, '/api/admin/stack')).statusCode).toBe(403);
     const res = await get(op, '/api/admin/stack');
     expect(res.statusCode).toBe(200);
@@ -200,6 +232,8 @@ describe('stack (docs/admin.md "Stack")', () => {
       reported: boolean;
       profile: { name: string };
       components: { id: string; mode: string | null; status: string; group: string }[];
+      organizationIntegrations: unknown;
+      staffWorkspaces: unknown;
     };
     expect(body.reported).toBe(true); // STACK_MODES from .env.example
     const by = Object.fromEntries(body.components.map((c) => [c.id, c]));
@@ -209,8 +243,240 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(by.smtp).toMatchObject({ mode: 'connect', status: 'unchecked' });
     expect(by.crm).toMatchObject({ mode: 'skip', status: 'unchecked', group: 'product' });
     expect(by.backups).toBeUndefined(); // not available yet in config/components.json
+    expect(by.n8n).toBeUndefined(); // each organization manages its own webhook destinations
+    expect(body.organizationIntegrations).toEqual([
+      {
+        id: 'n8n',
+        title: 'Workflow automation (n8n)',
+        description: 'Send organization events to a workflow you already run.',
+        setup: '/settings/webhooks',
+      },
+    ]);
     expect(by.vault).toMatchObject({ description: expect.stringMatching(/\(Vaultwarden\)$/) });
     expect(body.components.some((c) => /docs\//.test(JSON.stringify(c)))).toBe(false);
+    expect(body.staffWorkspaces).toEqual([
+      {
+        name: 'first',
+        userId: 'fixture-staff-user',
+        active: false,
+        readableProjects: [staffProjectId],
+      },
+    ]);
+    expect(res.body).not.toContain(staffKeyDigest);
+  });
+
+  it('reports the running release and configured backup overlay only to operators', async () => {
+    vi.stubEnv('STACK_BACKUPS_ENABLED', '1');
+    vi.stubEnv('STACK_RELEASE_VERSION', 'v1.2.3-preview');
+    try {
+      expect((await get(owner, '/api/admin/stack')).statusCode).toBe(403);
+      const enabled = await get(op, '/api/admin/stack');
+      expect(enabled.statusCode, enabled.body).toBe(200);
+      expect(enabled.json()).toMatchObject({
+        backupsConfigured: true,
+        releaseVersion: 'v1.2.3-preview',
+      });
+      vi.stubEnv('STACK_BACKUPS_ENABLED', '0');
+      vi.stubEnv('STACK_RELEASE_VERSION', 'invalid release');
+      const disabled = await get(op, '/api/admin/stack');
+      expect(disabled.statusCode, disabled.body).toBe(200);
+      expect(disabled.json()).toMatchObject({ backupsConfigured: false, releaseVersion: null });
+      vi.stubEnv('STACK_RELEASE_VERSION', 'pinned');
+      const digest = `sha256:${'a'.repeat(64)}`;
+      vi.stubEnv('STACK_API_IMAGE', `registry.example.test/api@${digest}`);
+      const pinned = await get(op, '/api/admin/stack');
+      expect(pinned.statusCode, pinned.body).toBe(200);
+      expect(pinned.json().releaseVersion).toBe(digest);
+      vi.stubEnv('STACK_RELEASE_VERSION', '');
+      const digestOnly = await get(op, '/api/admin/stack');
+      expect(digestOnly.statusCode, digestOnly.body).toBe(200);
+      expect(digestOnly.json().releaseVersion).toBe(digest);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('treats a missing or failing public route as down and accepts a sign-in redirect', async () => {
+    const previousModes = env.STACK_MODES;
+    const url = 'https://vault.example.com';
+    const fetchSite = vi.fn<typeof fetch>();
+    vi.stubEnv('VAULT_PUBLIC_URL', url);
+    vi.stubGlobal('fetch', fetchSite);
+    env.STACK_MODES = 'vault:install';
+    try {
+      const vaultStatus = async (response: Response) => {
+        fetchSite.mockResolvedValueOnce(response);
+        const result = await get(op, '/api/admin/stack');
+        expect(result.statusCode, result.body).toBe(200);
+        return result.json().components.find((c: { id: string }) => c.id === 'vault').status;
+      };
+      expect(await vaultStatus(new Response(null, { status: 404 }))).toBe('down');
+      expect(await vaultStatus(new Response(null, { status: 503 }))).toBe('down');
+      expect(await vaultStatus(new Response(null, { status: 204 }))).toBe('up');
+      expect(
+        await vaultStatus(new Response(null, { status: 302, headers: { location: '/sign-in' } })),
+      ).toBe('up');
+      expect(await vaultStatus(new Response(null, { status: 302 }))).toBe('down');
+      for (const location of ['https://[', 'javascript:alert(1)']) {
+        expect(await vaultStatus(new Response(null, { status: 302, headers: { location } }))).toBe(
+          'down',
+        );
+      }
+    } finally {
+      env.STACK_MODES = previousModes;
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps Solidtime reporting operator-only and skips an unconfigured report', async () => {
+    expect((await get(owner, '/api/admin/stack/solidtime')).statusCode).toBe(403);
+    const report = await get(op, '/api/admin/stack/solidtime');
+    expect(report.statusCode).toBe(404);
+    expect(report.headers['cache-control']).toBe('no-store');
+  });
+
+  it('queues only a fresh, explicitly mapped Solidtime report and deduplicates delivery', async () => {
+    const clientId = randomUUID();
+    const otherClient = randomUUID();
+    const companyId = randomUUID();
+    const projectId = randomUUID();
+    const prevModes = env.STACK_MODES;
+    env.STACK_MODES = 'solidtime:connect';
+    vi.stubEnv('SOLIDTIME_URL', 'https://time.example.test');
+    vi.stubEnv('SOLIDTIME_API_TOKEN', 'fixture.api.token');
+    vi.stubEnv('SOLIDTIME_REPORT_ORG_ID', randomUUID());
+    vi.stubEnv('SOLIDTIME_CRM_ENABLED', 'true');
+    vi.stubEnv(
+      'SOLIDTIME_CRM_COMPANIES',
+      JSON.stringify({ [clientId.toUpperCase()]: companyId.toUpperCase() }),
+    );
+    const originalFetch = globalThis.fetch;
+    let seconds = 54;
+    vi.stubGlobal('fetch', (url: URL | string | Request, init?: RequestInit) => {
+      if (!(url instanceof URL) || url.hostname !== 'time.example.test')
+        return originalFetch(url, init);
+      if (url.pathname.endsWith('/aggregate'))
+        return Promise.resolve(
+          Response.json({
+            data: {
+              seconds: seconds + 36000,
+              grouped_data: [
+                {
+                  key: clientId.toUpperCase(),
+                  seconds,
+                  grouped_data: [{ key: projectId.toUpperCase(), seconds }],
+                },
+                { key: otherClient, seconds: 36000, grouped_data: null },
+              ],
+            },
+          }),
+        );
+      const data = url.pathname.endsWith('/clients')
+        ? [
+            { id: clientId, name: 'Acme' },
+            { id: otherClient, name: 'Hidden' },
+          ]
+        : [{ id: projectId, name: 'Launch' }];
+      return Promise.resolve(Response.json({ data, links: { next: null } }));
+    });
+    try {
+      const report = '/api/admin/stack/solidtime';
+      const path = `${report}/crm`;
+      const { clients, end } = (await get(op, report)).json();
+      const { revision } = clients[0].crm;
+      const approval = { clientId: clientId.toUpperCase(), revision, periodEnd: end.slice(0, 10) };
+      expect(clients[0].crm.companyId).toBe(companyId);
+      expect(clients[0]).toMatchObject({ hours: 0.02, projects: [{ hours: 0.02 }] });
+      expect(clients[1].crm).toBeUndefined();
+      expect((await post(owner, path, approval)).statusCode).toBe(403);
+      expect((await post(op, path, { ...approval, clientId: otherClient })).statusCode).toBe(404);
+      const age = (createdAt: Date) =>
+        db.update(session).set({ createdAt }).where(eq(session.userId, op.id));
+      await age(new Date(Date.now() - 12 * 60_000));
+      try {
+        expect((await post(op, path, approval)).statusCode).toBe(401);
+      } finally {
+        await age(new Date());
+      }
+      vi.stubEnv('SOLIDTIME_CRM_COMPANIES', JSON.stringify({ [clientId]: randomUUID() }));
+      expect((await post(op, path, approval)).statusCode).toBe(409);
+      vi.stubEnv('SOLIDTIME_CRM_COMPANIES', JSON.stringify({ [clientId]: companyId }));
+      seconds = 7200;
+      expect((await post(op, path, approval)).statusCode).toBe(409);
+      expect(await crmEventSeen(`solidtime:${revision}`)).toBe(false);
+      seconds = 54;
+      const responses = await Promise.all([post(op, path, approval), post(op, path, approval)]);
+      const queued = responses.find((response) => response.statusCode === 202)!;
+      expect(queued.statusCode, queued.body).toBe(202);
+      expect(queued.json()).toEqual({ status: 'queued' });
+      expect(responses.every((response) => [202, 409].includes(response.statusCode))).toBe(true);
+      const approvals = await withOperatorRead(db, (tx) =>
+        tx
+          .select()
+          .from(auditLog)
+          .where(
+            and(
+              eq(auditLog.action, 'operator.solidtime.crm.approved'),
+              eq(auditLog.target, revision),
+            ),
+          ),
+      );
+      expect(approvals).toHaveLength(1);
+      expect((await post(op, path, approval)).json()).toEqual({
+        status: 'queued',
+      });
+      const event = `solidtime:${revision}`;
+      await (await temporal()).workflow
+        .getHandle(crmWorkflowId(event))
+        .terminate('fixture failure');
+      expect(await crmDeliveryStatus(event)).toBe('failed');
+      // An approved snapshot can be retried even after the underlying report has changed.
+      seconds = 18000;
+      expect((await post(op, path, approval)).json()).toEqual({ status: 'queued' });
+      expect(await crmDeliveryStatus(event)).toBe('queued');
+      const note = await getJson(
+        env.S3_BUCKET,
+        `crm-solidtime/${approval.periodEnd}/${revision}.json`,
+      );
+      expect(note).toMatchObject({ companyId, body: expect.stringContaining('Launch: 0.02 h') });
+      expect(JSON.stringify(note)).not.toContain('Hidden');
+
+      const next = (await get(op, report)).json().clients[0].crm.revision;
+      const recovered = { ...approval, revision: next };
+      const stage = vi
+        .spyOn(objectStorage, 'putJson')
+        .mockRejectedValueOnce(new Error('fixture staging failed'));
+      try {
+        expect((await post(op, path, recovered)).statusCode).toBe(500);
+      } finally {
+        stage.mockRestore();
+      }
+      const rejected = await withOperatorRead(db, (tx) =>
+        tx
+          .select()
+          .from(auditLog)
+          .where(
+            and(eq(auditLog.action, 'operator.solidtime.crm.approved'), eq(auditLog.target, next)),
+          ),
+      );
+      expect(rejected).toHaveLength(0);
+      const dispatch = vi
+        .spyOn(temporalApi, 'startCrmSync')
+        .mockRejectedValueOnce(new Error('fixture dispatch failed'));
+      try {
+        expect((await post(op, path, recovered)).statusCode).toBe(500);
+      } finally {
+        dispatch.mockRestore();
+      }
+      expect(await crmDeliveryStatus(`solidtime:${next}`)).toBeNull();
+      seconds = 21600;
+      expect((await post(op, path, recovered)).json()).toEqual({ status: 'queued' });
+    } finally {
+      env.STACK_MODES = prevModes;
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('plans a change; approving needs a recent sign-in and the stack it was made for', async () => {
@@ -263,10 +529,13 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(leak.json().error).toMatch(/connect card/);
     const mail = { request: 'Mail through smtps://mailer:hunter22@smtp.example.com:465' };
     expect((await post(op, '/api/admin/stack/plans', mail)).statusCode).toBe(400);
+    const linear = { request: 'Use Linear with lin_api_fixture1234567890' };
+    expect((await post(op, '/api/admin/stack/plans', linear)).statusCode).toBe(400);
     for (const bad of [
       { component: 'core', mode: 'skip' },
       { component: 'crm', mode: 'nope' },
       { component: 'nope', mode: 'install' },
+      { component: 'n8n', mode: 'connect' },
     ]) {
       expect((await post(op, '/api/admin/stack/plans', bad)).statusCode).toBe(400);
     }
@@ -314,15 +583,110 @@ describe('stack (docs/admin.md "Stack")', () => {
       'local-dev-twenty-key',
     );
     expect(() => openSecret(cipher, `stack-plan/${plan.id}/crm/OTHER`)).toThrow();
-    // Changed after approval: approved again before it can run.
-    await db.update(stackPlans).set({ status: 'approved' }).where(eq(stackPlans.id, plan.id));
-    expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).json()).toMatchObject({
-      status: 'ready',
-    });
     // crm is not added (crm:skip in STACK_MODES of .env.example): removing it plans nothing.
     const same = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'skip' });
     expect(same.statusCode).toBe(409);
   });
+
+  it('claims an approved plan once across CLI processes and locks its connection fields', async () => {
+    const made = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'connect' });
+    expect(made.statusCode).toBe(201);
+    const plan = made.json() as { id: string };
+    const enter = (values: object) =>
+      call(op, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/crm`, { values });
+    expect(
+      (
+        await enter({
+          TWENTY_API_URL: 'https://crm.example.com',
+          TWENTY_API_KEY: 'local-dev-twenty-key',
+        })
+      ).statusCode,
+    ).toBe(200);
+    // Changed after approval: approved again before it can run.
+    await db.update(stackPlans).set({ status: 'approved' }).where(eq(stackPlans.id, plan.id));
+    const cli = stackCli;
+    const approved = await cli('get', plan.id);
+    const otherId = randomUUID();
+    await db.insert(stackPlans).values({
+      id: otherId,
+      request: 'Another approved plan',
+      status: 'approved',
+      stackVersion: approved.stackVersion,
+      actions: [{ component: 'crm', mode: 'install' }],
+    });
+    const other = await cli('get', otherId);
+    const run = randomUUID();
+    try {
+      expect(await cli('claim', plan.id, run, approved.revision)).toMatchObject({
+        status: 'applying',
+        connect: {},
+      });
+      const conflicts = await Promise.allSettled([
+        cli('claim', plan.id, randomUUID(), approved.revision),
+        cli('claim', otherId, randomUUID(), other.revision),
+        cli('applied', plan.id, randomUUID()),
+      ]);
+      for (const conflict of conflicts) {
+        expect(conflict).toMatchObject({ status: 'rejected', reason: expect.any(Error) });
+      }
+      expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).statusCode).toBe(409);
+      expect(await cli('release', plan.id, run)).toMatchObject({ status: 'approved' });
+      expect(await cli('get', plan.id)).toMatchObject({ revision: approved.revision });
+    } finally {
+      await db.update(stackPlans).set({ applyRunId: null }).where(eq(stackPlans.id, plan.id));
+      await db.delete(stackPlans).where(eq(stackPlans.id, otherId));
+    }
+    expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).json()).toMatchObject({
+      status: 'ready',
+    });
+  }, 60_000); // Exercises the real SSH-side CLI across independent Node processes.
+
+  it('stores the connection default as part of the approved plan', async () => {
+    const created = await post(op, '/api/admin/stack/plans', {
+      component: 'analytics',
+      mode: 'connect',
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id;
+    const input = await app.inject({
+      method: 'PUT',
+      url: `/api/admin/stack/plans/${id}/connect/analytics`,
+      headers: { origin, cookie: op.cookie },
+      payload: { values: { POSTHOG_KEY: 'phc_fixture_test_key' } },
+    });
+    expect(input.statusCode, input.body).toBe(200);
+    const approved = await post(op, `/api/admin/stack/plans/${id}/approve`);
+    expect(approved.statusCode, approved.body).toBe(200);
+    const [stored] = await db.select().from(stackPlans).where(eq(stackPlans.id, id));
+    expect(stored?.connect?.analytics?.POSTHOG_HOST).toEqual({ value: 'https://eu.i.posthog.com' });
+    expect(
+      (await post(op, '/api/admin/stack/plans', { component: 'llm', mode: 'connect' })).statusCode,
+    ).toBe(400);
+    const previousConnect = {
+      analytics: { POSTHOG_KEY: stored!.connect!.analytics!.POSTHOG_KEY! },
+    };
+    const [legacy] = await db
+      .update(stackPlans)
+      .set({ connect: previousConnect })
+      .where(eq(stackPlans.id, id))
+      .returning();
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([
+          legacy!.approvedAt,
+          legacy!.approvedBy,
+          legacy!.stackVersion,
+          legacy!.actions,
+          legacy!.connect,
+          legacy!.stackVersion.split('\n')[0],
+        ]),
+      )
+      .digest('hex');
+    await expect(stackCli('get', id)).rejects.toThrow(/approval does not contain all catalog/);
+    await expect(stackCli('claim', id, randomUUID(), revision)).rejects.toThrow(
+      /approval does not contain all catalog/,
+    );
+  }, 30_000);
 
   it("connects the agents' model: offered pairs only, key sealed, recent sign-in, audited", async () => {
     await db.delete(platformAi);

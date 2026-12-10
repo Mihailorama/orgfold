@@ -42,6 +42,8 @@ export function checkComponents(components, profiles, keys, exists = () => true)
         errors.push(`${at}: rotate ${k} is not generated`);
     if (c.install?.site && !(c.install.site in (c.install.env ?? {})))
       errors.push(`${at}: site ${c.install.site} is not in install.env`);
+    if (c.connectSite && !c.connect?.some((field) => field.key === c.connectSite && !field.secret))
+      errors.push(`${at}: connectSite ${c.connectSite} must be a public connect field`);
     for (const f of c.connect ?? []) {
       owned.add(f.key);
       if (!f.key || !f.prompt || typeof f.secret !== 'boolean')

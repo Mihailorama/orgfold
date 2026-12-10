@@ -2,13 +2,16 @@
 // with how it runs and whether it answers now. Changes run on the admin's machine
 // (`pnpm run infra -- add <id>`, or `apply <id>` for a plan made and approved here), which shows
 // the plan and changes nothing until approved.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { Copy, ExternalLink, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { BrandMark } from '@/components/patterns/brand-mark';
+import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { PageContainer, PageHeader } from '@/components/patterns/page-header';
 import { QueryView } from '@/components/patterns/states';
+import { type StaffWorkspace, StaffWorkspaceList } from '@/components/staff-workspace-list';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,6 +26,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { authClient } from '@/lib/auth';
@@ -51,7 +55,7 @@ type Offer = { name: string; url: string; free: string; checked: string };
 type Plan = {
   id: string;
   request: string;
-  status: 'drafting' | 'ready' | 'failed' | 'off' | 'approved' | 'applied';
+  status: 'drafting' | 'ready' | 'failed' | 'off' | 'approved' | 'applying' | 'applied';
   reply: string | null;
   actions: { component: string; mode: Mode; fields: Field[]; offers: Offer[] }[];
   current: boolean;
@@ -65,11 +69,22 @@ type Field = {
   default: string | null;
   entered: string | null;
 };
+type OrganizationIntegration = {
+  id: string;
+  title: string;
+  description: string;
+  setup: '/settings/webhooks';
+};
 type Stack = {
-  profile: { name: string; address: string; mailFrom: string | null };
+  profile: { name: string; address: string; mailFrom: string | null; paymentsConnected: boolean };
   reported: boolean;
+  releaseVersion?: string | null;
+  backupsConfigured: boolean;
   checkedAt: string;
   components: Component[];
+  organizationIntegrations?: OrganizationIntegration[];
+  solidtimeReportConfigured?: boolean;
+  staffWorkspaces?: StaffWorkspace[];
 };
 
 const GROUPS: [Group, string][] = [
@@ -128,6 +143,7 @@ export function AdminStackPage() {
 }
 
 function StackBody({ stack }: { stack: Stack }) {
+  const [focusedPlan, setFocusedPlan] = useState<string>();
   const used = stack.components.filter(inUse);
   const free = stack.components.filter((c) => !inUse(c));
   const count = (st: Status) => used.filter((c) => c.status === st).length;
@@ -171,17 +187,63 @@ function StackBody({ stack }: { stack: Stack }) {
 
       <Section
         title="Company"
-        description="Applied to every component at setup. Change it with pnpm run infra."
+        description="Settings for this Orgfold installation. Change them with pnpm run infra."
       >
         <dl className="grid gap-4 text-sm sm:grid-cols-3">
-          <Fact label="Name" value={stack.profile.name} />
+          <div>
+            <dt className="text-muted-foreground">Name</dt>
+            <dd className="mt-1">
+              <BrandMark fallbackName={stack.profile.name} />
+            </dd>
+          </div>
           <Fact label="Address" value={stack.profile.address} />
           <Fact label="Mail sender" value={stack.profile.mailFrom ?? 'Not set'} />
         </dl>
       </Section>
 
+      {stack.reported && <SetupChecklist profile={stack.profile} />}
+      <StackRelease version={stack.releaseVersion} />
+      {stack.backupsConfigured && (
+        <section aria-label="Backups">
+          <Section
+            title="Backups"
+            description="Run these commands from the checkout you use to manage this server. Add your environment name for a non-production installation."
+          >
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <p className="text-sm">Back up Postgres and the application's object storage.</p>
+                <Command command="pnpm run infra -- backup" wrap />
+              </div>
+              <div className="space-y-2">
+                <p className="text-sm">Restore Postgres to a temporary instance and verify it.</p>
+                <Command command="pnpm run infra -- verify-backup" wrap />
+              </div>
+            </div>
+          </Section>
+        </section>
+      )}
+      {stack.organizationIntegrations?.length ? (
+        <OrganizationIntegrations integrations={stack.organizationIntegrations} />
+      ) : null}
+      {used.some(({ id }) => id === 'solidtime') && (
+        <SolidtimeHours configured={stack.solidtimeReportConfigured === true} />
+      )}
       <ModelBlock />
-      {stack.reported && <PlanSection components={stack.components} />}
+      {stack.staffWorkspaces?.length ? (
+        <Section
+          title="Staff workspace access"
+          description="Project permissions configured for each seat."
+        >
+          <StaffWorkspaceList workspaces={stack.staffWorkspaces} />
+        </Section>
+      ) : null}
+      {stack.reported && (
+        <PlanSection
+          components={stack.components}
+          focusedPlan={focusedPlan}
+          onPlanCreated={setFocusedPlan}
+        />
+      )}
 
       {stack.reported &&
         GROUPS.map(([g, label]) => {
@@ -191,7 +253,12 @@ function StackBody({ stack }: { stack: Stack }) {
               <h2 id={`stack-${g}`} className="text-lg font-semibold">
                 {label}
               </h2>
-              <Rows rows={rows} titleOf={titleOf} reported={stack.reported} />
+              <Rows
+                rows={rows}
+                titleOf={titleOf}
+                reported={stack.reported}
+                onPlanCreated={setFocusedPlan}
+              />
             </section>
           ) : null;
         })}
@@ -206,10 +273,324 @@ function StackBody({ stack }: { stack: Stack }) {
               Install a tool on this server, or connect the one the company already uses.
             </p>
           </div>
-          <Rows rows={free} titleOf={titleOf} reported={stack.reported} />
+          <Rows
+            rows={free}
+            titleOf={titleOf}
+            reported={stack.reported}
+            onPlanCreated={setFocusedPlan}
+          />
         </section>
       )}
     </>
+  );
+}
+
+// ORGFOLD-98: the release still goes through the operator's SSH deployment.
+function StackRelease({ version }: { version?: string | null }) {
+  const [environment, setEnvironment] = useState('');
+  const validEnvironment =
+    /^[a-z0-9][a-z0-9-]*$/.test(environment) &&
+    !['plan', 'add', 'verify', 'apply', 'init-wiki', 'backup', 'verify-backup'].includes(
+      environment,
+    );
+  return (
+    <section aria-label="Release">
+      <Section
+        title="Release"
+        description="Review updates from the checkout you use to manage this server."
+      >
+        <div className="space-y-3 text-sm">
+          <p>
+            Running release{' '}
+            {version ? <code className="break-all">{version}</code> : <span>unreported</span>}
+          </p>
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button variant="outline" size="sm">
+                Update this installation
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>Update this installation</DialogTitle>
+                <DialogDescription>
+                  Use these commands from the management checkout if it has the installer answers.
+                  Check out the intended commit for source builds. For CI-managed deployments, use
+                  your release pipeline.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2">
+                <Label htmlFor="release-environment">Deployment environment</Label>
+                <Input
+                  id="release-environment"
+                  value={environment}
+                  onChange={(event) => setEnvironment(event.currentTarget.value)}
+                  placeholder="staging"
+                  autoComplete="off"
+                  aria-invalid={environment.length > 0 && !validEnvironment}
+                />
+              </div>
+              {validEnvironment && (
+                <div className="space-y-2 text-sm">
+                  <p>Review the plan</p>
+                  <Command command={`pnpm run infra -- plan ${environment}`} wrap />
+                  <p>Apply the update</p>
+                  <Command command={`pnpm run infra -- ${environment}`} wrap />
+                  <p>Check the updated stack</p>
+                  <Command command={`pnpm run infra -- verify ${environment}`} wrap />
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        </div>
+      </Section>
+    </section>
+  );
+}
+
+function OrganizationIntegrations({ integrations }: { integrations: OrganizationIntegration[] }) {
+  const organization = authClient.useActiveOrganization();
+  const membership = authClient.useActiveMember();
+  const session = authClient.useSession();
+  const active = organization.data;
+  const member = membership.data;
+  const activeId = session.data?.session.activeOrganizationId;
+  const checking =
+    session.isPending ||
+    session.isRefetching ||
+    (activeId && [organization, membership].some((q) => q.isPending || q.isRefetching));
+  const unavailable = session.error || (activeId && (organization.error || membership.error));
+  const canConfigure =
+    !checking &&
+    !unavailable &&
+    active &&
+    activeId === active.id &&
+    member?.organizationId === active.id &&
+    member.userId === session.data?.user.id &&
+    member.role.split(',').some((role) => ['admin', 'owner'].includes(role.trim()));
+
+  return (
+    <section className="space-y-3" aria-labelledby="stack-org-integrations">
+      <h2 id="stack-org-integrations" className="text-lg font-semibold">
+        Organization integrations
+      </h2>
+      {checking ? (
+        <Skeleton className="h-5 w-32" />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {canConfigure ? (
+            <>Configure for {active.name}.</>
+          ) : unavailable ? (
+            'Could not confirm organization access. Reload Stack to try again.'
+          ) : (
+            <>
+              <Link to="/" className="underline">
+                Select an organization
+              </Link>{' '}
+              you administer to configure these integrations.
+            </>
+          )}
+        </p>
+      )}
+      <Card className="py-0">
+        <ul className="divide-y">
+          {integrations.map((integration) => (
+            <li key={integration.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <Mark title={integration.title} />
+              <div className="min-w-0 flex-1 basis-56 space-y-0.5">
+                <p className="font-medium">{integration.title}</p>
+                <p className="text-sm text-muted-foreground">{integration.description}</p>
+              </div>
+              {canConfigure && (
+                <Button asChild variant="outline" size="sm">
+                  <Link to={integration.setup}>Open Webhooks</Link>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </section>
+  );
+}
+
+type Hours = { id: string | null; name: string | null; hours: number };
+type TimeReport = {
+  start: string;
+  end: string;
+  hours: number;
+  crmConfigurationInvalid?: true;
+  clients: (Hours & { projects: Hours[]; crm?: { companyId: string; revision: string } })[];
+};
+const hours = (amount: number) =>
+  `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(amount)} h`;
+
+function SolidtimeHours({ configured }: { configured: boolean }) {
+  const { data: session, isPending } = authClient.useSession();
+  if (isPending || !session) return null;
+  return <SolidtimeHoursForSession key={session.session.id} configured={configured} />;
+}
+
+function SolidtimeHoursForSession({ configured }: { configured: boolean }) {
+  const [report, setReport] = useState<TimeReport>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [toPublish, setToPublish] = useState<TimeReport['clients'][number]>();
+  const [publishing, setPublishing] = useState(false);
+  async function load() {
+    setLoading(true);
+    setError('');
+    setReport(undefined);
+    try {
+      setReport(await api<TimeReport>('/api/admin/stack/solidtime'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load hours');
+    } finally {
+      setLoading(false);
+    }
+  }
+  async function publish() {
+    if (!report || !toPublish?.id || !toPublish.crm) return;
+    setPublishing(true);
+    setError('');
+    try {
+      const { status } = await api<{ status: 'queued' | 'delivered' }>(
+        '/api/admin/stack/solidtime/crm',
+        {
+          method: 'POST',
+          json: {
+            clientId: toPublish.id,
+            revision: toPublish.crm.revision,
+            periodEnd: report.end.slice(0, 10),
+          },
+        },
+      );
+      toast.success(status === 'queued' ? 'CRM delivery queued' : 'This report is already in CRM');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not queue CRM delivery');
+    } finally {
+      setPublishing(false);
+    }
+  }
+  return (
+    <Section
+      title="Hours by client and project"
+      description="Completed Solidtime entries from the last 30 complete UTC days."
+    >
+      {configured ? (
+        <Button variant="outline" onClick={load} disabled={loading || publishing}>
+          {loading ? 'Loading hours…' : 'Load hours'}
+        </Button>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Add the Solidtime organization ID and API token in the installer settings to load hours.
+        </p>
+      )}
+      {error && configured ? (
+        <p role="alert" className="text-sm">
+          {error}
+        </p>
+      ) : null}
+      {report && configured && (
+        <div className="ph-no-capture ph-no-record ym-hide-content space-y-3 text-sm">
+          <p className="text-muted-foreground">
+            From {report.start.slice(0, 10)} to before {report.end.slice(0, 10)} ·{' '}
+            {hours(report.hours)}
+          </p>
+          {report.crmConfigurationInvalid && (
+            <p role="alert">CRM company mappings must be a JSON object with UUIDs for both IDs.</p>
+          )}
+          {report.clients.length ? (
+            <ul className="space-y-2">
+              {report.clients.map((client) => (
+                <li key={client.id ?? 'unassigned'} className="break-words">
+                  <span className="font-medium">
+                    {client.name ?? (client.id ? `Unlisted client (${client.id})` : 'No client')}
+                  </span>{' '}
+                  · {hours(client.hours)}
+                  {client.crm && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="ms-2"
+                      disabled={publishing}
+                      onClick={() => setToPublish(client)}
+                    >
+                      Send to CRM
+                    </Button>
+                  )}
+                  <ul className="list-disc ps-5 text-muted-foreground">
+                    {client.projects.map((project) => (
+                      <li key={project.id ?? 'unassigned'}>
+                        {project.name ??
+                          (project.id ? `Unlisted project (${project.id})` : 'No project')}{' '}
+                        · {hours(project.hours)}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No time recorded in this period.</p>
+          )}
+          <ConfirmDialog
+            open={Boolean(toPublish)}
+            onOpenChange={(open) => {
+              if (!open) setToPublish(undefined);
+            }}
+            title="Send these hours to CRM?"
+            description={
+              <span className="ph-no-capture ph-no-record ym-hide-content">
+                Send the displayed hours and project names for {toPublish?.name ?? 'this client'} to
+                CRM company {toPublish?.crm?.companyId}.
+              </span>
+            }
+            confirmLabel="Queue CRM delivery"
+            onConfirm={publish}
+            destructive={false}
+          />
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function SetupChecklist({ profile }: { profile: Stack['profile'] }) {
+  const remaining = [
+    new URL(profile.address).hostname.endsWith('.sslip.io') && {
+      title: 'Use your own domain',
+      detail:
+        'Verify email sign-in before changing domains. Existing passkeys only work on their original domain.',
+    },
+    !profile.mailFrom && {
+      title: 'Connect email',
+      detail: 'Run pnpm run infra -- add smtp and set up SPF and DKIM with your mail provider.',
+    },
+    !profile.paymentsConnected && {
+      title: 'Connect payments',
+      detail:
+        'Add your Stripe keys and webhook signing secret when you are ready to take payments.',
+    },
+  ].filter((item) => item !== false);
+  if (remaining.length === 0) return null;
+  const title = 'Finish setup';
+  return (
+    <section aria-label={title}>
+      <Section title={title} description="You can use the workspace while these are deferred.">
+        <ul className="divide-y">
+          {remaining.map((item) => (
+            <li key={item.title} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div>
+                <p className="text-sm font-medium">{item.title}</p>
+                <p className="text-sm text-muted-foreground">{item.detail}</p>
+              </div>
+              <Badge variant="secondary">Do it later</Badge>
+            </li>
+          ))}
+        </ul>
+      </Section>
+    </section>
   );
 }
 
@@ -222,7 +603,11 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-type RowProps = { titleOf: (id: string) => string; reported: boolean };
+type RowProps = {
+  titleOf: (id: string) => string;
+  reported: boolean;
+  onPlanCreated: (id: string) => void;
+};
 
 function Rows({ rows, ...props }: RowProps & { rows: Component[] }) {
   return (
@@ -270,7 +655,32 @@ function Row({ c, ...props }: RowProps & { c: Component }) {
         )}
         {c.id !== 'core' && <ChangeDialog c={c} {...props} />}
       </div>
+      {c.id === 'wiki' && c.mode === 'install' && <WikiOwnerSetup />}
     </div>
+  );
+}
+
+function WikiOwnerSetup() {
+  return (
+    <details className="min-w-0 basis-full sm:pl-13">
+      <summary className="w-fit cursor-pointer rounded-sm py-1 text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">
+        Set up wiki owner
+      </summary>
+      <section className="mt-2 space-y-2" aria-label="Wiki owner setup">
+        <p className="text-sm text-muted-foreground">
+          Run this on the machine you used to install Orgfold. Pass private JSON with{' '}
+          <code>workspaceName</code>, <code>name</code>, <code>email</code>, and{' '}
+          <code>password</code>.
+        </p>
+        <p className="text-sm text-muted-foreground">
+          Use your environment name and file path. After the command runs, sign in to the wiki.
+        </p>
+        <Command
+          command="pnpm run infra -- init-wiki production < /path/to/private-wiki-owner.json"
+          wrap
+        />
+      </section>
+    </details>
   );
 }
 
@@ -284,20 +694,38 @@ function StatusDot({ status }: { status: Status }) {
   );
 }
 
-function ChangeDialog({ c, titleOf, reported }: RowProps & { c: Component }) {
+async function rememberPlan(queryClient: QueryClient, plan: Plan) {
+  await queryClient.cancelQueries({ queryKey: ['admin', 'stack', 'plans'] });
+  queryClient.setQueryData<Plan[]>(['admin', 'stack', 'plans'], (previous = []) =>
+    previous.some(({ id }) => id === plan.id) ? previous : [plan, ...previous],
+  );
+}
+
+function ChangeDialog({ c, titleOf, reported, onPlanCreated }: RowProps & { c: Component }) {
   const used = inUse(c);
   const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
   const command = `pnpm run infra -- add ${c.id}`;
+  const dialogSession = useRef<symbol>(undefined);
+  const createdPlan = useRef<Plan>(undefined);
+  const changeOpen = (next: boolean) => {
+    dialogSession.current = next ? Symbol() : undefined;
+    if (next) createdPlan.current = undefined;
+    setOpen(next);
+  };
   // One click makes a plan without the agent (like a marketplace's Install); it waits under "Plan
   // a change" for its connect card and approval, as the agent's plans do.
   const add = useMutation({
-    mutationFn: (mode: Mode) =>
+    mutationFn: ({ mode }: { mode: Mode; session: symbol | undefined }) =>
       api<Plan>('/api/admin/stack/plans', { method: 'POST', json: { component: c.id, mode } }),
-    onSuccess: async () => {
-      setOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ['admin', 'stack', 'plans'] });
-      toast('Plan made: see Plan a change');
+    onSuccess: async (plan, { session }) => {
+      await rememberPlan(queryClient, plan);
+      if (session && session === dialogSession.current) {
+        createdPlan.current = plan;
+        changeOpen(false);
+      } else {
+        toast('Plan created');
+      }
     },
     onError: (e) => toast.error(e.message),
   });
@@ -317,13 +745,22 @@ function ChangeDialog({ c, titleOf, reported }: RowProps & { c: Component }) {
   });
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
         <Button variant={used ? 'outline' : 'default'} size="sm">
           {used ? 'Change' : 'Add'}
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          const plan = createdPlan.current;
+          if (!plan) return;
+          createdPlan.current = undefined;
+          event.preventDefault();
+          // ORGFOLD-98: give focus to the created plan once the dialog releases it.
+          onPlanCreated(plan.id);
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {used ? 'Change' : 'Add'} {c.title}
@@ -347,7 +784,7 @@ function ChangeDialog({ c, titleOf, reported }: RowProps & { c: Component }) {
                 size="sm"
                 variant={m === 'skip' ? 'outline' : 'default'}
                 disabled={add.isPending}
-                onClick={() => add.mutate(m)}
+                onClick={() => add.mutate({ mode: m, session: dialogSession.current })}
               >
                 {VERB[m]}
               </Button>
@@ -367,10 +804,12 @@ function ChangeDialog({ c, titleOf, reported }: RowProps & { c: Component }) {
   );
 }
 
-function Command({ command }: { command: string }) {
+function Command({ command, wrap = false }: { command: string; wrap?: boolean }) {
   return (
     <div className="flex items-center gap-2 rounded-md border bg-muted px-3 py-2">
-      <code className="min-w-0 flex-1 truncate text-sm">{command}</code>
+      <code className={cn('min-w-0 flex-1 text-sm', wrap ? 'wrap-anywhere' : 'truncate')}>
+        {command}
+      </code>
       <Button
         variant="ghost"
         size="sm"
@@ -398,6 +837,7 @@ const PLAN_STATUS: Record<Plan['status'], string> = {
   failed: 'No plan',
   off: 'Agent off',
   approved: 'Approved',
+  applying: 'Applying',
   applied: 'Applied',
 };
 const NOT_FRESH = 'approving needs a recent sign-in: sign in again, then approve';
@@ -408,21 +848,33 @@ function ModelBlock() {
   return ai.data ? <ModelSection ai={ai.data} /> : null;
 }
 
-function PlanSection({ components }: { components: Component[] }) {
+function PlanSection({
+  components,
+  focusedPlan,
+  onPlanCreated,
+}: {
+  components: Component[];
+  focusedPlan?: string;
+  onPlanCreated: (id: string) => void;
+}) {
   const byId = new Map(components.map((c) => [c.id, c]));
   const queryClient = useQueryClient();
   const [request, setRequest] = useState('');
   const plans = useQuery({
     queryKey: ['admin', 'stack', 'plans'],
     queryFn: () => api<Plan[]>('/api/admin/stack/plans'),
-    refetchInterval: (q) => (q.state.data?.some((p) => p.status === 'drafting') ? 3000 : false),
+    refetchInterval: (q) =>
+      q.state.data?.some((p) => ['drafting', 'approved', 'applying'].includes(p.status))
+        ? 3000
+        : false,
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin', 'stack', 'plans'] });
   const make = useMutation({
     mutationFn: () => api<Plan>('/api/admin/stack/plans', { method: 'POST', json: { request } }),
-    onSuccess: async () => {
+    onSuccess: async (plan) => {
       setRequest('');
-      await refresh();
+      await rememberPlan(queryClient, plan);
+      onPlanCreated(plan.id);
     },
     onError: (e) => toast.error(e.message),
   });
@@ -447,7 +899,7 @@ function PlanSection({ components }: { components: Component[] }) {
             id="stack-request"
             value={request}
             onChange={(e) => setRequest(e.target.value)}
-            placeholder="For example: we need a CRM for the sales team"
+            placeholder="For example: install a team wiki and connect our existing password vault"
             maxLength={2000}
           />
           <Button type="submit" disabled={request.trim().length < 3 || make.isPending}>
@@ -457,7 +909,13 @@ function PlanSection({ components }: { components: Component[] }) {
         {plans.data?.length ? (
           <ul className="divide-y" aria-label="Plans">
             {plans.data.map((p) => (
-              <PlanItem key={p.id} plan={p} byId={byId} onDone={refresh} />
+              <PlanItem
+                key={p.id}
+                plan={p}
+                byId={byId}
+                shouldFocus={p.id === focusedPlan}
+                onDone={refresh}
+              />
             ))}
           </ul>
         ) : null}
@@ -469,13 +927,19 @@ function PlanSection({ components }: { components: Component[] }) {
 function PlanItem({
   plan,
   byId,
+  shouldFocus,
   onDone,
 }: {
   plan: Plan;
   byId: Map<string, Component>;
+  shouldFocus: boolean;
   onDone: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
+  const title = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (shouldFocus) title.current?.focus();
+  }, [shouldFocus]);
   const [stale, setStale] = useState(false);
   const approve = useMutation({
     mutationFn: () => api<Plan>(`/api/admin/stack/plans/${plan.id}/approve`, { method: 'POST' }),
@@ -487,7 +951,14 @@ function PlanItem({
   return (
     <li className="space-y-3 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 basis-56 font-medium">{plan.request}</span>
+        <span
+          id={`stack-plan-${plan.id}`}
+          ref={title}
+          tabIndex={-1}
+          className="min-w-0 flex-1 basis-56 scroll-mt-24 rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {plan.request}
+        </span>
         <Badge variant={plan.status === 'approved' ? 'default' : 'secondary'}>
           {plan.status === 'ready' && !plan.actions.length ? 'Answered' : PLAN_STATUS[plan.status]}
         </Badge>
@@ -537,8 +1008,8 @@ function PlanItem({
       {plan.status === 'approved' && plan.current && (
         <div className="space-y-2">
           <p className="text-sm">
-            Run it from the machine you set up the servers from. It takes what you entered above,
-            asks for anything missing, shows what changes and runs the plan once:
+            Run the command from the machine where you set up the stack. It uses the approved
+            settings and runs once.
           </p>
           <Command command={`pnpm run infra -- apply ${plan.id}`} />
         </div>

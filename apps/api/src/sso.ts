@@ -10,6 +10,7 @@ import { inArray } from 'drizzle-orm';
 import { db } from './db.ts';
 import { env } from './env.ts';
 import { isListedOperator } from './operator-guard.ts';
+import { STAFF_AGENT_CLIENT } from './staff-sso.ts';
 
 /** Client ids, also the env prefix: `temporal-ui` -> SSO_TEMPORAL_UI_SECRET. */
 export const SSO_TOOLS = [
@@ -20,6 +21,7 @@ export const SSO_TOOLS = [
   'glitchtip',
   'postiz',
   'oauth2-proxy',
+  STAFF_AGENT_CLIENT,
 ] as const;
 
 export const OPERATORS_GROUP = 'operators';
@@ -65,7 +67,7 @@ export async function syncSsoClients() {
       skipConsent: true,
       requirePKCE: false,
       disabled: false,
-      metadata: TOOL_METADATA,
+      metadata: c.id === STAFF_AGENT_CLIENT ? { staffAgentSso: true } : TOOL_METADATA,
       updatedAt: now,
     };
     await db
@@ -92,11 +94,14 @@ export const TOOL_METADATA = { staffSso: true } as const;
  * issued, but without these claims no token comes out.
  */
 export function ssoClaims(
-  u: { email: string; emailVerified: boolean; twoFactorEnabled?: boolean | null },
+  u:
+    | { email: string; emailVerified: boolean; twoFactorEnabled?: boolean | null }
+    | null
+    | undefined,
   isTool: boolean,
 ) {
   if (!isTool) return {};
-  if (!isListedOperator(u)) throw new APIError('FORBIDDEN', { message: 'not an operator' });
+  if (!u || !isListedOperator(u)) throw new APIError('FORBIDDEN', { message: 'not an operator' });
   if (!u.twoFactorEnabled) {
     throw new APIError('FORBIDDEN', { message: 'turn on two-factor authentication first' });
   }

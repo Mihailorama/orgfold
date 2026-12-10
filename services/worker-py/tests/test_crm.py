@@ -9,20 +9,30 @@ from collections.abc import AsyncIterator
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
+from urllib.parse import quote
 
 import asyncpg
 import httpx2
 import pytest
 from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
-from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.worker import Worker
 
 from tests.conftest import new_org
 from tests.test_billing import PLANS, event, subscribe
 from worker import settings
 from worker.billing import BillingActivities
-from worker.crm import BOOKING_PREFIX, Booking, CrmActivities, CrmEvent, Twenty, load_config
+from worker.crm import (
+    BOOKING_PREFIX,
+    SUPPORT_PREFIX,
+    Booking,
+    CrmActivities,
+    CrmEvent,
+    Twenty,
+    load_config,
+)
 from worker.s3 import S3, NotFound
 from worker.support import Chatwoot
 from worker.workflows import BillingEventWorkflow, CrmSyncWorkflow
@@ -74,10 +84,12 @@ class FakeTwenty:
     def __init__(self, sender: dict[str, Any] | None = None, verified: bool = True) -> None:
         self.rows: dict[str, list[dict[str, Any]]] = {k: [] for k in SINGULAR}
         self.writes: list[tuple[str, str, Any]] = []
+        self.requests: list[tuple[str, str]] = []
         self.sender, self.verified = sender or {}, verified
 
     def handle(self, req: httpx2.Request) -> httpx2.Response:
         path = req.url.path
+        self.requests.append((req.method, path))
         if path.startswith("/api/v1/accounts/"):  # Chatwoot
             meta = {"sender": self.sender, "hmac_verified": self.verified}
             return httpx2.Response(200, json={"id": 42, "meta": meta})
@@ -156,6 +168,9 @@ async def test_dry_run_without_credentials(pool: asyncpg.Pool, files: S3) -> Non
         pool=pool, crm=None, config=CONFIG, plans=PLANS, chatwoot=None, files=files, booking_url=""
     )
     assert await acts.sync(CrmEvent(kind="user.created", eventId="user:x", userId="x")) == "dry-run"
+    with pytest.raises(ApplicationError, match="CRM is not configured") as error:
+        await acts.sync(CrmEvent(kind="tawk.chat", eventId="tawk:x"))
+    assert error.value.non_retryable
 
 
 async def test_signup_and_org_create_person_and_company_once(pool: asyncpg.Pool, files: S3) -> None:
@@ -192,6 +207,107 @@ async def test_lead_from_a_booking_becomes_the_signed_up_user(
     await acts.sync(CrmEvent("user.created", f"user:{user_id}", userId=user_id))
     [person] = fake.rows["people"]  # matched by email and stamped with the app user id
     assert (person["appUserId"], person["name"]["firstName"]) == (user_id, "Grace")
+
+
+async def test_tawk_chat_writes_one_note_and_discards_transient_email(
+    pool: asyncpg.Pool, files: S3
+) -> None:
+    fake = FakeTwenty()
+    acts = fake.activities(pool, files)
+    key = f"{SUPPORT_PREFIX}{datetime.now(UTC).date()}/{uuid.uuid4()}.json"
+    email = f"{uuid.uuid4()}@example.com"
+    await files.put(key, json.dumps({"email": email}).encode())
+    e = CrmEvent("tawk.chat", "tawk:fixture", supportKey=key)
+    assert await acts.sync(e) == "note"
+    assert await acts.sync(e) == "gone"
+    assert await files.get(key) == b"{}"
+    [person] = fake.rows["people"]
+    assert not person.get("appUserId")
+    [note] = fake.rows["notes"]
+    assert note["appEventId"] == e.eventId
+    assert email not in str(note)
+    assert fake.count("POST", "notes") == 1
+
+
+async def test_solidtime_report_links_one_note_to_the_explicit_company() -> None:
+    fake = FakeTwenty()
+    company_id = str(uuid.uuid4())
+    client_id = str(uuid.uuid4())
+    fake.rows["companies"].append({"id": company_id, "name": "Mapped company"})
+    files = AsyncMock(spec=S3)
+    key = "crm-solidtime/2026-11-28/fixture.json"
+    files.get.return_value = json.dumps(
+        {
+            "clientId": client_id,
+            "companyId": company_id,
+            "title": "Solidtime hours, 2026-10-29 through 2026-11-27 UTC",
+            "body": "Total: 1 h\n\n- Launch: 1 h",
+        }
+    ).encode()
+    acts = fake.activities(AsyncMock(spec=asyncpg.Pool), files)
+    event = CrmEvent(
+        "solidtime.report",
+        "solidtime:fixture",
+        solidtimeKey=key,
+        solidtimeCompanyId=company_id.upper(),
+    )
+    files.get.side_effect = NotFound(key)
+    with pytest.raises(ApplicationError, match="snapshot expired"):
+        await acts.sync(event)
+    files.get.side_effect = None
+    payload = files.get.return_value
+    before = list(fake.requests)
+    for corrupt in (
+        b"[]",
+        b"{}",
+        b"\xff",
+        b'{"title":"\xed\xa0\x80"}',
+        b'{"value":' + b"1" * 5000 + b"}",
+        json.dumps({"companyId": company_id, "title": "Invalid\ud800", "body": "Invalid"}).encode(),
+        json.dumps({"companyId": company_id, "title": "Invalid"}).encode(),
+        json.dumps(
+            {"companyId": company_id, "clientId": 42, "title": "Invalid", "body": "Invalid"}
+        ).encode(),
+        json.dumps({"companyId": str(uuid.uuid4()), "delivered": True}).encode(),
+    ):
+        files.get.return_value = corrupt
+        with pytest.raises(ApplicationError) as error:
+            await acts.sync(event)
+        assert error.value.non_retryable
+        assert fake.requests == before
+    assert fake.count("POST", "notes") == 0
+    files.get.return_value = payload
+    assert await acts.sync(event) == "note"
+    marker = json.dumps(
+        {"companyId": company_id, "delivered": True, "clientId": client_id}
+    ).encode()
+    files.get.return_value = marker
+    assert await acts.sync(event) == "note"
+    files.get.return_value = json.dumps(
+        {"companyId": company_id, "delivered": True, "clientId": None}
+    ).encode()
+    assert await acts.sync(CrmEvent("solidtime.report", event.eventId, solidtimeKey=key)) == "note"
+    files.get.side_effect = NotFound(key)
+    assert await acts.sync(event) == "note"
+    assert fake.count("POST", "notes") == 1
+    [note] = fake.rows["notes"]
+    assert note["bodyV2"]["markdown"] == "Total: 1 h\n\n- Launch: 1 h"
+    [target] = fake.rows["noteTargets"]
+    assert (target["noteId"], target["targetCompanyId"]) == (note["id"], company_id)
+    files.put.assert_awaited_once_with(key, marker)
+
+
+async def test_crm_lookup_failure_has_no_email_or_query_in_report() -> None:
+    email = "private+visitor@example.com"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda request: httpx2.Response(401, request=request))
+    ) as http:
+        crm = Twenty("https://twenty.example.test", "fixture-key", http)
+        with pytest.raises(ApplicationError, match="CRM returned HTTP 401") as exc:
+            await crm.person(app_user_id="", email=email, name="")
+    assert email not in str(exc.value)
+    assert quote(email, safe="") not in str(exc.value)
+    assert exc.value.__cause__ is None
 
 
 async def test_unverified_signup_does_not_claim_a_person(pool: asyncpg.Pool, files: S3) -> None:

@@ -12,10 +12,13 @@ export function useAuthConfig() {
   });
 }
 
-export function useAppName() {
-  const name = useAuthConfig().data?.appName;
+export function useCompanyBrand() {
+  const config = useAuthConfig().data;
+  const name = config?.appName;
   useEffect(() => {
     if (name) document.title = name;
   }, [name]);
-  return name ?? '';
+  const logo = config?.logoUrl ? new URL(config.logoUrl) : null;
+  // The same release can be reached through a hostname other than BETTER_AUTH_URL.
+  return { name, logoUrl: logo && logo.origin !== window.location.origin ? logo.href : undefined };
 }
