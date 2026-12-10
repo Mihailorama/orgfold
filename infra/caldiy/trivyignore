@@ -1,3 +1,9 @@
 # linux-libc-dev (kernel headers in the Debian base): ksmbd heap overflow in the kernel itself.
 # Found 2026-11-15; the container runs on the host's kernel. Drop once the base image has 6.1.192.
 CVE-2026-99083
+# linux-libc-dev: IPv6 fragment firewall bypass in the kernel itself. Found 2026-12-10; same reason,
+# the container runs on the host's kernel. Drop once the base image has 6.1.194.
+CVE-2026-139281
+# cross-spawn 6.0.6/7.0.6 inside upstream Cal.diy's node_modules: command injection only on Windows
+# when spawning batch files. The image is Linux. Found 2026-12-10; drop on the next REF bump that has 7.1.
+CVE-2026-137199
