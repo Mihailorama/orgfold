@@ -293,9 +293,13 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
         if (!t.includes('{hex:')) env[k] = expand(t);
         else {
           generated.push(k);
-          env[k] = keep && current[k] && !rotate.includes(k) ? current[k] : expand(t);
+          const retain = c.install.retain?.includes(k);
+          env[k] = (keep || retain) && current[k] && !rotate.includes(k) ? current[k] : expand(t);
         }
       }
+    } else {
+      // Retained keys unlock data on disk after disabling and re-enabling a component.
+      for (const k of c.install?.retain ?? []) if (current[k]) env[k] = current[k];
     }
     const settings =
       c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)

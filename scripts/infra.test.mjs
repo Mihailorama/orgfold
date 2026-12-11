@@ -70,6 +70,14 @@ test('Paperclip install and connect both require the staff gate', () => {
   assert.equal(connected.PAPERCLIP_DB_PASSWORD, undefined);
   assert.ok(!connected.COMPOSE_PROFILES.split(',').includes('paperclip'));
   assert.ok(connected.STACK_MODES.split(',').includes('paperclip:connect'));
+  assert.equal(connected.PAPERCLIP_SECRETS_MASTER_KEY, installed.PAPERCLIP_SECRETS_MASTER_KEY);
+  const resumed = render(
+    { ...a, components: { ...a.components, paperclip: { mode: 'install' } } },
+    connected,
+    { previous: a },
+  ).env;
+  assert.equal(resumed.PAPERCLIP_SECRETS_MASTER_KEY, installed.PAPERCLIP_SECRETS_MASTER_KEY);
+  assert.equal(resumed.PAPERCLIP_PROXY_UPSTREAM, undefined);
 
   a.components.paperclip.PAPERCLIP_PROXY_UPSTREAM = 'https://origin.example.com/board';
   assert.match(validateAnswers(a).join(' '), /PAPERCLIP_PROXY_UPSTREAM/);
