@@ -1,0 +1,14 @@
+# ORGFOLD-158: all browser and API paths, including WebSocket upgrades, use the staff gate.
+{$PAPERCLIP_PUBLIC_URL} {
+	tls {$CADDY_TLS}
+	route {
+		import gate_check
+		reverse_proxy {$PAPERCLIP_PROXY_UPSTREAM} {
+			header_up Host {hostport}
+			header_up -X-Auth-Request-User
+			header_up -X-Auth-Request-Email
+			header_up Cookie "(^|;[ ]*)_oauth2_proxy(_[0-9]+)?=[^;]*" ""
+			stream_timeout 30m
+		}
+	}
+}

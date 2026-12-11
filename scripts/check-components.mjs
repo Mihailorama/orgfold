@@ -42,6 +42,8 @@ export function checkComponents(components, profiles, keys, exists = () => true)
         errors.push(`${at}: rotate ${k} is not generated`);
     if (c.install?.site && !(c.install.site in (c.install.env ?? {})))
       errors.push(`${at}: site ${c.install.site} is not in install.env`);
+    if (c.connectProxy && (!c.modes.includes('connect') || !c.install?.profile || !c.install.site))
+      errors.push(`${at}: connectProxy needs connect mode, an install profile and a site`);
     if (c.connectSite && !c.connect?.some((field) => field.key === c.connectSite && !field.secret))
       errors.push(`${at}: connectSite ${c.connectSite} must be a public connect field`);
     for (const f of c.connect ?? []) {

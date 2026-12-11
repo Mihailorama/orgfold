@@ -267,3 +267,50 @@ Live external document or channel connectors and ten-seat workload validation re
 
 Publishing an app a builder made onto this server (its own profile and site) is the next step of
 SAASSTARTER-104.
+
+## Paperclip (agent teams)
+
+[ORGFOLD-158](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-158/) adds a workspace
+for assigning tasks to agent teams and reviewing their runs. Choose **Agent teams
+(Paperclip)** in setup, or run `pnpm run infra -- add paperclip <env>`.
+
+- **Install.** Choose the staff sign-in gate and the on-server Postgres database.
+  Point `paperclip.<app-domain>` at the stack. Open that address from Stack and
+  sign in as an Orgfold operator with two-factor authentication. Create the
+  Paperclip account and choose **Claim this instance**. Paperclip still manages its own
+  accounts and company roles. After creating the staff accounts you need, set
+  `PAPERCLIP_AUTH_DISABLE_SIGN_UP=true` in the encrypted deployment settings and redeploy.
+- **Connect.** Enter the existing Paperclip server's HTTPS origin. Give Orgfold's
+  Caddy access to that origin and restrict direct access at the origin's ingress.
+  Set the existing Paperclip deployment's canonical URL to
+  `https://paperclip.<app-domain>`, and add that hostname to its ingress if it
+  routes by Host. Staff open the Orgfold address from Stack. Paperclip accounts,
+  storage, monitoring and backups remain with the connected deployment.
+
+### Run a task on a company subscription
+
+Connect a subscription from the Stack console first. In Paperclip add a
+**Process** agent with command `node`, arguments
+`["/etc/orgfold/paperclip-agent.mjs", "claude", "claude-sonnet-5-5"]`, and a timeout
+of 240 seconds. The second and third arguments select an enabled CLI and the model
+for that subscription. Assign an analysis or writing task to the agent. The adapter
+claims an assigned task, calls llm-cli, posts its answer, and sends the task to
+**In review** for staff. It uses the installation's inference-only key and
+does not copy provider credentials into Paperclip. This adapter is included for
+on-stack installations. The connected deployment manages its own adapters.
+
+### Data and operations
+
+The install profile creates a dedicated Postgres database and role named
+`paperclip`, plus a `paperclip` bucket in the stack's S3. New run evidence uses
+the same bucket. Back up the database with pgBackRest and the bucket with the
+backup overlay. Include `paperclip` in any custom `BACKUP_APP_BUCKETS` list.
+Include `paperclip.public.companies` and `paperclip.public.issues` in custom
+`RESTORE_CHECK_TABLES` settings. Keep the SOPS and age material used to restore
+the deployment, including `PAPERCLIP_SECRETS_MASTER_KEY` and the signing secret.
+The `paperclip_data` volume holds local worktrees and runtime state. Archive it
+separately if your agents use durable local worktrees.
+
+Set `PAPERCLIP_OTLP_ENDPOINT` to the collector's HTTP OTLP base URL. It defaults
+to the stack's `OTEL_EXPORTER_OTLP_ENDPOINT` if set. Set `PAPERCLIP_SENTRY_DSN`
+to a GlitchTip project DSN to enable server error reporting.

@@ -48,6 +48,7 @@ on an image that is not. Their primary software licenses:
 | `quay.io/oauth2-proxy/oauth2-proxy`                | staff sign-in gate for tools without a login (`gate` profile)   | MIT                         |
 | `ghcr.io/openhands/agent-canvas`                   | app builder: coding agents on this server (`openhands` profile) | MIT                         |
 | `ghcr.io/stackblitz-labs/bolt.diy`                 | app builder in the browser (`bolt` profile)                     | MIT (+ WebContainers terms) |
+| `ghcr.io/paperclipai/paperclip`                      | agent coordination (`paperclip` profile)                       | MIT (Paperclip core; bundled CLIs have separate terms) |
 | `nousresearch/hermes-agent`                        | personal agent for staff (`hermes` profile)                     | MIT                         |
 | `frankescobar/allure-docker-service`               | test reports with history (`allure` profile)                    | Apache-2.0                  |
 | `reportportal/service-api`                         | ReportPortal API (`reportportal` profile)                       | Apache-2.0                  |
@@ -292,6 +293,10 @@ Notes:
     it where the owner picks bolt.diy.
   - `nousresearch/hermes-agent` (v0.23.3, `hermes` profile, checked 2026-11-23): MIT
     ([LICENSE](https://github.com/NousResearch/hermes-agent/blob/main/LICENSE)), run unmodified.
+- Paperclip (`paperclip` profile, ORGFOLD-158): [MIT core at v2026.1207.0](https://github.com/paperclipai/paperclip/blob/v2026.1207.0/LICENSE).
+  The [upstream release job](https://github.com/paperclipai/paperclip/actions/runs/47953893607/job/147105475836)
+  pushed the Compose digest. The image is fetched and run unmodified. Upstream bundles vendor CLIs
+  under their own terms, including proprietary CLIs. Orgfold does not redistribute the image.
 - Test reports ([docs/test-reports.md](test-reports.md)), checked 2026-11-17, all run unmodified:
   - `frankescobar/allure-docker-service` (2.44.0, `allure` profile): Apache-2.0
     ([LICENSE](https://github.com/fescobar/allure-docker-service/blob/master/LICENSE)); it bundles

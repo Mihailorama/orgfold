@@ -143,6 +143,9 @@ const FILES = {
   'temporal-setup.sh': 'infra/temporal/setup-postgres.sh',
   'temporal-dynamicconfig.yaml': 'infra/temporal/dynamicconfig.yaml',
   'db-init.sh': 'deploy/db-init.sh',
+  ...(releaseFiles('deploy').includes('paperclip-agent.mjs')
+    ? { 'paperclip-agent.mjs': 'deploy/paperclip-agent.mjs' }
+    : {}),
   // Backup overlay and its image's build context, used when the env file sets
   // COMPOSE_FILE=compose.yaml:compose.backup.yaml (docs/backups.md, docs/deploy.md section 6).
   'compose.backup.yaml': 'compose.backup.yaml',
@@ -178,7 +181,7 @@ const snapshots = `save_config() (
   umask 077
   archive=$1
   set -- compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh sites
-  for f in compose.backup.yaml infra/backup; do
+  for f in compose.backup.yaml infra/backup paperclip-agent.mjs; do
     if [ -e "$f" ]; then set -- "$@" "$f"; fi
   done
   tar -cf "$archive.next" secrets.env release.env "$@"
@@ -192,6 +195,11 @@ restore_config() (
   for f in secrets.env release.env compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh; do
     cat "$from/$f" > "$f"
   done
+  if [ -f "$from/paperclip-agent.mjs" ]; then
+    cat "$from/paperclip-agent.mjs" > paperclip-agent.mjs
+  else
+    rm -f paperclip-agent.mjs
+  fi
   mkdir -p sites infra/backup
   find sites -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   if [ -f "$from/compose.backup.yaml" ]; then
@@ -676,10 +684,17 @@ if (profiles.includes('booking')) {
 }
 // Caddy sites of the enabled on-box profiles (deploy/sites/<profile>.caddy).
 const availableSites = releaseFiles('deploy/sites');
-const sites = profiles.filter((p) => availableSites.includes(`${p}.caddy`));
+const deployComponents = JSON.parse(releaseFile('config/components.json')).components;
+const modes = new Set((env.STACK_MODES ?? '').split(','));
+const proxyProfiles = deployComponents
+  .filter((c) => c.connectProxy && modes.has(`${c.id}:connect`))
+  .map((c) => c.install.profile);
+const sites = [...new Set([...profiles, ...proxyProfiles])].filter((p) =>
+  availableSites.includes(`${p}.caddy`),
+);
 const componentSetup = args.includes('--component-setup')
-  ? JSON.parse(releaseFile('config/components.json'))
-      .components.filter((c) => c.install?.after && profiles.includes(c.install.profile))
+  ? deployComponents
+      .filter((c) => c.install?.after && profiles.includes(c.install.profile))
       .map((c) => `(\n${releaseFile(c.install.after)}\n)\n`)
       .join('')
   : '';

@@ -85,10 +85,10 @@ services:
       BACKUP_DIFF_CRON: ${BACKUP_DIFF_CRON:-0 2 * * 1-6}
       BACKUP_OBJECTS_CRON: ${BACKUP_OBJECTS_CRON:-15 * * * *}
       RESTORE_CHECK_CRON: ${RESTORE_CHECK_CRON:-0 4 * * 0}
-      RESTORE_CHECK_TABLES: ${RESTORE_CHECK_TABLES:-app.public.organization app.public.user app.public.projects app.public.audit_log chatwoot.public.conversations chatwoot.public.messages}
+      RESTORE_CHECK_TABLES: ${RESTORE_CHECK_TABLES:-app.public.organization app.public.user app.public.projects app.public.audit_log chatwoot.public.conversations chatwoot.public.messages paperclip.public.companies paperclip.public.issues}
       RESTORE_CHECK_TOLERANCE: ${RESTORE_CHECK_TOLERANCE:-0.05}
       BACKUP_PUSHGATEWAY_URL: ${BACKUP_PUSHGATEWAY_URL-http://pushgateway:9091}
-      BACKUP_APP_BUCKETS: ${BACKUP_APP_BUCKETS:-attachments ai-calls langfuse chatwoot docmost}
+      BACKUP_APP_BUCKETS: ${BACKUP_APP_BUCKETS:-attachments ai-calls langfuse chatwoot docmost paperclip}
       BACKUP_APP_S3_ENDPOINT: ${BACKUP_APP_S3_ENDPOINT:-http://s3:8333}
       BACKUP_APP_S3_REGION: ${BACKUP_APP_S3_REGION:-us-east-1}
       BACKUP_APP_S3_ACCESS_KEY_ID: ${BACKUP_APP_S3_ACCESS_KEY_ID:-local-dev-access-key}

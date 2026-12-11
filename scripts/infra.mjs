@@ -282,6 +282,9 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
     for (const f of fields(c, ca)) owned.add(f.key);
+    if (mode === 'connect' && c.connectProxy) {
+      env[c.install.site] = expand(c.install.env[c.install.site]);
+    }
     if (mode === 'install' && c.install) {
       if (c.install.profile) profiles.push(c.install.profile);
       // A value generated while this component was installed survives re-runs.
@@ -704,7 +707,11 @@ export function previewAddress(ips) {
 async function checkDns(a, env) {
   const server = await addresses(a.server.host);
   const sites = catalog
-    .filter((c) => modeOf(a, c) === 'install' && c.install?.site)
+    .filter(
+      (c) =>
+        c.install?.site &&
+        (modeOf(a, c) === 'install' || (modeOf(a, c) === 'connect' && c.connectProxy)),
+    )
     .map((c) => new URL(env[c.install.site]).hostname);
   const wrong = [];
   for (const name of [a.domain, ...sites]) {
