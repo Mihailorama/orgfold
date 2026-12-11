@@ -134,7 +134,7 @@
       "name": "Paperclip (self-hosted agent workspace)",
       "category": "service",
       "purpose": "Assigns work to agents and records tasks and runs on the same infrastructure.",
-      "data": "Staff account details, tasks, files and agent runs."
+      "data": "Staff account details, tasks, files and agent runs. If enabled by the operator, traces and error details go to the configured monitoring endpoints."
     },
     {
       "id": "paperclip-connected",
@@ -144,16 +144,6 @@
       "category": "service",
       "purpose": "Serves the connected agent workspace to authorized staff.",
       "data": "Staff account details, tasks, files and agent runs."
-    },
-    {
-      "id": "paperclip-errors",
-      "component": "paperclip",
-      "modes": ["install"],
-      "env": ["PAPERCLIP_SENTRY_DSN"],
-      "name": "Paperclip error tracking (GlitchTip or a Sentry-compatible host)",
-      "category": "service",
-      "purpose": "Reports Paperclip server errors to the configured endpoint.",
-      "data": "Error details and runtime metadata."
     },
     {
       "id": "posthog",
