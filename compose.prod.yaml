@@ -112,6 +112,8 @@ services:
       OPENHANDS_PUBLIC_URL: ${OPENHANDS_PUBLIC_URL:-}
       BOLT_PUBLIC_URL: ${BOLT_PUBLIC_URL:-}
       HERMES_PUBLIC_URL: ${HERMES_PUBLIC_URL:-}
+      PAPERCLIP_PUBLIC_URL: ${PAPERCLIP_PUBLIC_URL:-}
+      PAPERCLIP_PROXY_UPSTREAM: ${PAPERCLIP_PROXY_UPSTREAM:-http://paperclip:3100}
       # hermes site: Caddy hands Hermes its deployment token after the gate let the visitor in
       HERMES_SESSION_TOKEN: ${HERMES_SESSION_TOKEN:-}
       ALLURE_PUBLIC_URL: ${ALLURE_PUBLIC_URL:-}
@@ -133,7 +135,7 @@ services:
       - caddy_config:/config
     # builders: the app builders' own network (below); Caddy and the gate are the only way in.
     # agents: Hermes' network, with Caddy and llm-cli only.
-    networks: [default, builders, tests, seo, agents]
+    networks: [default, builders, tests, seo, agents, paperclip]
   # One-shot: schema migrations + app role. scripts/deploy.mjs runs it with `docker compose run`
   # BEFORE `up`: within one `up`, Compose recreates api/worker/web before waiting for it, so a
   # failing migration would stop the running release. depends_on below keeps the order anyway.
@@ -212,6 +214,7 @@ services:
       - MAIL_FROM
       - CRM_PUBLIC_URL
       - WIKI_PUBLIC_URL
+      - PAPERCLIP_PUBLIC_URL
       - UMAMI_PUBLIC_URL
       - VAULT_PUBLIC_URL
       - WEBHOOK_ENCRYPTION_KEYS
@@ -424,7 +427,7 @@ services:
     volumes:
       - ${LLM_CLI_SECRETS_DIR:-./llm-cli-secrets}:/run/secrets/llm-cli
     # agents: Hermes (profile hermes) reaches the subscriptions here, and nothing else of the stack.
-    networks: [default, agents]
+    networks: [default, agents, paperclip]
 
   web:
     image: ${IMAGE_WEB:?no release, deploy with scripts/deploy.mjs}
@@ -539,6 +542,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: app
     volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [default, paperclip]
     healthcheck:
       # Over TCP: initdb's temporary server listens on the socket only, so a socket check
       # passes before the real server is up and migrate's TCP connect is refused.
@@ -556,7 +560,9 @@ services:
     mem_limit: 256m
     restart: unless-stopped
     # SeaweedFS grows seven volumes per bucket. The default eight slots fit only one bucket.
-    command: server -dir=/data -s3 -ip.bind=0.0.0.0 -volume.max=64
+    command: >-
+      server -dir=/data -s3 -ip.bind=0.0.0.0 -volume.max=64
+      ${PAPERCLIP_DB_PASSWORD:+-s3.iam.readOnly=false -s3.iam.selfServiceRequiresGrant=true}
     environment:
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
@@ -1101,6 +1107,94 @@ services:
       retries: 12
     networks: [agents]
 
+  # ORGFOLD-158: Paperclip uses a separate database on the backed-up Postgres.
+  paperclip-db:
+    profiles: [paperclip]
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    logging: *logging
+    mem_limit: 64m
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: app
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      DB_PASSWORD: ${PAPERCLIP_DB_PASSWORD:-}
+      DB_NAME: paperclip
+    entrypoint: ["/bin/sh", "/db-init.sh"]
+    volumes: ["./db-init.sh:/db-init.sh:ro"]
+    depends_on:
+      postgres: { condition: service_healthy, required: false }
+
+  paperclip-s3:
+    profiles: [paperclip]
+    image: ${IMAGE_WORKER:?no release, deploy with scripts/deploy.mjs}
+    logging: *logging
+    mem_limit: 64m
+    environment:
+      - PYTHONPATH=/app/services/worker-py
+      - S3_ENDPOINT
+      - S3_REGION=${S3_REGION:-us-east-1}
+      - S3_ACCESS_KEY_ID
+      - S3_SECRET_ACCESS_KEY
+      - S3_BUCKET=${S3_BUCKET:-attachments}
+      - AI_CONTENT_BUCKET=${AI_CONTENT_BUCKET:-ai-calls}
+      - DOCMOST_S3_BUCKET=${DOCMOST_S3_BUCKET:-docmost}
+      - PAPERCLIP_S3_BUCKET=${PAPERCLIP_S3_BUCKET:-paperclip}
+      - PAPERCLIP_S3_ACCESS_KEY_ID
+      - PAPERCLIP_S3_SECRET_ACCESS_KEY
+    configs: [{ source: paperclip_s3_init, target: /etc/orgfold/paperclip-s3.py }]
+    entrypoint: [python, /etc/orgfold/paperclip-s3.py]
+    depends_on:
+      s3: { condition: service_healthy, required: false }
+
+  paperclip:
+    profiles: [paperclip]
+    image: ghcr.io/paperclipai/paperclip:2026.1207.0@sha256:587d4519df5ddeb56b1f23f69692211f959b6ce7ed64dab8c91e8bec89d114f2
+    logging: *logging
+    mem_limit: 960m
+    pids_limit: 1024
+    stop_grace_period: 90s
+    restart: unless-stopped
+    environment:
+      PAPERCLIP_DEPLOYMENT_MODE: authenticated
+      PAPERCLIP_DEPLOYMENT_EXPOSURE: private
+      PAPERCLIP_AUTH_DISABLE_SIGN_UP: ${PAPERCLIP_AUTH_DISABLE_SIGN_UP:-false}
+      PAPERCLIP_PUBLIC_URL: ${PAPERCLIP_PUBLIC_URL:-}
+      # An agent authenticates to the local API with its run token. Caddy is for staff browsers.
+      PAPERCLIP_API_URL: http://127.0.0.1:3100
+      BETTER_AUTH_SECRET: ${PAPERCLIP_AUTH_SECRET:-}
+      PAPERCLIP_TOOL_ACTION_SIGNING_SECRET: ${PAPERCLIP_TOOL_ACTION_SIGNING_SECRET:-}
+      PAPERCLIP_SECRETS_MASTER_KEY: ${PAPERCLIP_SECRETS_MASTER_KEY:-}
+      DATABASE_URL: postgresql://paperclip:${PAPERCLIP_DB_PASSWORD:-}@postgres:5432/paperclip
+      PAPERCLIP_STORAGE_PROVIDER: s3
+      PAPERCLIP_STORAGE_S3_BUCKET: ${PAPERCLIP_S3_BUCKET:-paperclip}
+      PAPERCLIP_STORAGE_S3_ENDPOINT: ${PAPERCLIP_S3_ENDPOINT:-http://caddy:8333}
+      PAPERCLIP_STORAGE_S3_REGION: ${S3_REGION:-us-east-1}
+      PAPERCLIP_STORAGE_S3_FORCE_PATH_STYLE: "true"
+      AWS_ACCESS_KEY_ID: ${PAPERCLIP_S3_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${PAPERCLIP_S3_SECRET_ACCESS_KEY:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${PAPERCLIP_OTLP_ENDPOINT:-${OTEL_EXPORTER_OTLP_ENDPOINT:-}}
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      SENTRY_DSN_BACKEND: ${PAPERCLIP_SENTRY_DSN:-}
+      ORGFOLD_LLM_TOKEN: ${LLM_CLI_HERMES_TOKEN:-}
+    configs: [{ source: paperclip_agent, target: /etc/orgfold/paperclip-agent.mjs }]
+    volumes: [paperclip_data:/paperclip]
+    networks: [paperclip]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3100/api/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)",
+        ]
+      interval: 10s
+      start_period: 120s
+      retries: 12
+    depends_on:
+      paperclip-db: { condition: service_completed_successfully }
+      paperclip-s3: { condition: service_completed_successfully }
+
   # --- Test reports (docs/test-reports.md): CI sends each run's JUnit XML (scripts/test-report.mjs)
   # to one or both. They sit on the `tests` network, reachable only through Caddy.
   # Allure (Apache-2.0, allure-docker-service): a report per run with history and trends. CI signs
@@ -1454,6 +1548,7 @@ volumes:
   openhands_state:
   openhands_projects:
   hermes_data:
+  paperclip_data:
   allure_projects:
   rp_postgres:
   rp_opensearch:
@@ -1471,6 +1566,7 @@ networks:
   tests:
   seo:
   agents:
+  paperclip:
 
 configs:
   # managed staff configs
@@ -1515,6 +1611,10 @@ configs:
           }
         };
       }
+  paperclip_agent:
+    file: ./paperclip-agent.mjs
+  paperclip_s3_init:
+    file: ./paperclip-s3.py
   # Hermes' managed config (docs/app-builders.md): the model, which its own settings cannot change.
   # llm-cli answers without streaming, so streaming is off.
   hermes_managed:

@@ -42,7 +42,7 @@ test('managed seats get distinct state and credentials with ingress through the 
   const out = staffDeployment(env, compose);
   assert.match(
     out.compose,
-    /^ {4}networks: \[default, builders, tests, seo, agents, staff-first, staff-second\]$/m,
+    /^ {4}networks: \[default, builders, tests, seo, agents, paperclip, staff-first, staff-second\]$/m,
   );
   assert.match(out.compose, /networks: \["staff-first"\]/);
   assert.match(out.compose, /networks: \["staff-second"\]/);

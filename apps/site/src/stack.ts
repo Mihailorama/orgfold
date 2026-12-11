@@ -86,6 +86,14 @@ export const stack: { group: string; tools: Tool[] }[] = [
         href: 'https://github.com/NousResearch/hermes-agent',
       },
       {
+        name: 'Paperclip',
+        role: 'assign work to AI agent teams and review their runs behind staff sign-in',
+        license: 'MIT (Paperclip core; bundled CLIs have separate terms)',
+        images: ['ghcr.io/paperclipai/paperclip'],
+        href: 'https://github.com/paperclipai/paperclip',
+        connect: 'a Paperclip server you already run',
+      },
+      {
         name: 'Temporal',
         role: 'durable background jobs',
         license: 'MIT',

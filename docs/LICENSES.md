@@ -7,68 +7,69 @@ unmodified, not distributed with the app**, so any license is acceptable, AGPL a
 source-available included. Every image must still be listed below; `pnpm check:licenses` fails
 on an image that is not. Their primary software licenses:
 
-| Image                                              | Used for                                                        | License                     |
-| -------------------------------------------------- | --------------------------------------------------------------- | --------------------------- |
-| `postgres`                                         | database (app + Temporal)                                       | PostgreSQL                  |
-| `redis`                                            | rate-limit store                                                | RSALv2 / SSPLv1 / AGPLv3    |
-| `valkey/valkey`                                    | rate-limit store (permissive twin)                              | BSD-3-Clause                |
-| `chrislusf/seaweedfs`                              | local S3-compatible storage (dev only)                          | Apache-2.0                  |
-| `temporalio/server`                                | workflow engine                                                 | MIT                         |
-| `temporalio/admin-tools`                           | Temporal schema setup, namespace                                | MIT                         |
-| `temporalio/ui`                                    | Temporal Web UI                                                 | MIT                         |
-| `otel/opentelemetry-collector-contrib`             | telemetry pipeline, container logs (observability)              | Apache-2.0                  |
-| `jaegertracing/jaeger`                             | traces (observability profile)                                  | Apache-2.0                  |
-| `prom/prometheus`                                  | metrics, alert rules (observability)                            | Apache-2.0                  |
-| `grafana/loki`                                     | logs (observability profile)                                    | AGPL-3.0                    |
-| `grafana/grafana`                                  | dashboards, single pane (observability)                         | AGPL-3.0                    |
-| `glitchtip/glitchtip`                              | error tracking, Sentry API (glitchtip profile)                  | MIT                         |
-| `node`                                             | API runtime and web build                                       | MIT                         |
-| `nginxinc/nginx-unprivileged`                      | web static files + `/api` proxy                                 | BSD-2-Clause                |
-| `caddy`                                            | TLS + ingress in `compose.prod.yaml` (ADR 0016)                 | Apache-2.0                  |
-| `ghcr.io/astral-sh/uv`                             | worker build stage                                              | MIT OR Apache-2.0           |
-| `python`                                           | worker runtime                                                  | Python-2.0 (PSF)            |
-| `ghcr.io/umami-software/umami`                     | product analytics (`analytics` profile)                         | MIT                         |
-| `axllent/mailpit`                                  | catches outgoing mail in dev (UI/API :8025)                     | MIT                         |
-| `ghcr.io/promptfoo/promptfoo`                      | eval engine for `pnpm eval` (eval profile)                      | MIT                         |
-| `langfuse/langfuse`                                | Langfuse web (llmops profile)                                   | MIT core + `ee/` commercial |
-| `langfuse/langfuse-worker`                         | Langfuse worker (llmops profile)                                | MIT core + `ee/` commercial |
-| `clickhouse/clickhouse-server`                     | Langfuse trace store (llmops profile)                           | Apache-2.0                  |
-| `chatwoot/chatwoot`                                | service desk, `-ce` tag only (`support` profile)                | MIT                         |
-| `saas-agent-starter-postgres`                      | Postgres 17 + pgvector extension (built)                        | PostgreSQL                  |
-| `ghcr.io/gitroomhq/postiz-app`                     | social post scheduling (`marketing` profile)                    | AGPL-3.0                    |
-| `towfiqi/serpbear`                                 | keyword rank tracking (`marketing` profile)                     | MIT                         |
-| `ghcr.io/every-app/open-seo-standalone`            | SEO research, OpenSEO (`openseo` profile)                       | MIT                         |
-| `rustfs/rustfs`                                    | OpenSEO's state store (`openseo` profile)                       | Apache-2.0                  |
-| `nginx`                                            | OpenSEO's proxy (`openseo` profile)                             | BSD-2-Clause                |
-| `twentycrm/twenty`                                 | CRM: people, companies, deals (`crm` profile)                   | AGPL-3.0 + app exception    |
-| `docmost/docmost`                                  | team wiki and docs (`docmost` profile)                          | AGPL-3.0 + `ee/` commercial |
-| `solidtime/solidtime`                              | time tracking (`solidtime` profile)                             | AGPL-3.0-or-later           |
-| `caldiy` (built from calcom/cal.diy)               | booking: "Book a demo" (`booking` profile)                      | MIT                         |
-| `vaultwarden/server`                               | secrets vault for humans and agents (`vault` profile)           | AGPL-3.0                    |
-| `quay.io/oauth2-proxy/oauth2-proxy`                | staff sign-in gate for tools without a login (`gate` profile)   | MIT                         |
-| `ghcr.io/openhands/agent-canvas`                   | app builder: coding agents on this server (`openhands` profile) | MIT                         |
-| `ghcr.io/stackblitz-labs/bolt.diy`                 | app builder in the browser (`bolt` profile)                     | MIT (+ WebContainers terms) |
-| `nousresearch/hermes-agent`                        | personal agent for staff (`hermes` profile)                     | MIT                         |
-| `frankescobar/allure-docker-service`               | test reports with history (`allure` profile)                    | Apache-2.0                  |
-| `reportportal/service-api`                         | ReportPortal API (`reportportal` profile)                       | Apache-2.0                  |
-| `reportportal/service-ui`                          | ReportPortal web UI (`reportportal` profile)                    | Apache-2.0                  |
-| `reportportal/service-index`                       | ReportPortal entry page (`reportportal` profile)                | Apache-2.0                  |
-| `reportportal/service-authorization`               | ReportPortal sign-in (`reportportal` profile)                   | Apache-2.0                  |
-| `reportportal/service-jobs`                        | ReportPortal cleanup jobs (`reportportal` profile)              | Apache-2.0                  |
-| `reportportal/service-auto-analyzer`               | ReportPortal failure triage (`reportportal` profile)            | Apache-2.0                  |
-| `reportportal/migrations`                          | ReportPortal schema (`reportportal` profile)                    | Apache-2.0                  |
-| `traefik`                                          | ReportPortal path router (`reportportal` profile)               | MIT                         |
-| `rabbitmq`                                         | ReportPortal queue (`reportportal` profile)                     | MPL-2.0                     |
-| `opensearchproject/opensearch`                     | ReportPortal log search (`reportportal` profile)                | Apache-2.0                  |
-| `stripe/stripe-mock`                               | Stripe API mock for tests/dev (`billing` profile)               | MIT                         |
-| `node` + `@modelcontextprotocol/server-everything` | reference MCP server, run unmodified via `npx` (`mcp` profile)  | MIT / Apache-2.0            |
-| `vllm/vllm-openai`                                 | self-hosted models, GPU (`local-llm` profile)                   | Apache-2.0                  |
-| `vllm/vllm-openai-cpu`                             | self-hosted models, CPU smoke (`local-llm-cpu`)                 | Apache-2.0                  |
-| `ollama/ollama`                                    | self-hosted models, dev (`local-llm` profile)                   | MIT                         |
-| `saas-agent-starter-pgbackup`                      | Postgres + backup tools (`compose.backup.yaml`)                 | PostgreSQL + MIT            |
-| `prom/pushgateway`                                 | backup metrics for Prometheus (backup overlay)                  | Apache-2.0                  |
-| `ubuntu`                                           | fresh-server stand-in of the infra e2e (deploy/setup/e2e/)      | various (Debian/Ubuntu OS)  |
-| `registry`                                         | release image registry of the infra e2e (test only)             | Apache-2.0                  |
+| Image                                              | Used for                                                        | License                                                |
+| -------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------ |
+| `postgres`                                         | database (app + Temporal)                                       | PostgreSQL                                             |
+| `redis`                                            | rate-limit store                                                | RSALv2 / SSPLv1 / AGPLv3                               |
+| `valkey/valkey`                                    | rate-limit store (permissive twin)                              | BSD-3-Clause                                           |
+| `chrislusf/seaweedfs`                              | local S3-compatible storage (dev only)                          | Apache-2.0                                             |
+| `temporalio/server`                                | workflow engine                                                 | MIT                                                    |
+| `temporalio/admin-tools`                           | Temporal schema setup, namespace                                | MIT                                                    |
+| `temporalio/ui`                                    | Temporal Web UI                                                 | MIT                                                    |
+| `otel/opentelemetry-collector-contrib`             | telemetry pipeline, container logs (observability)              | Apache-2.0                                             |
+| `jaegertracing/jaeger`                             | traces (observability profile)                                  | Apache-2.0                                             |
+| `prom/prometheus`                                  | metrics, alert rules (observability)                            | Apache-2.0                                             |
+| `grafana/loki`                                     | logs (observability profile)                                    | AGPL-3.0                                               |
+| `grafana/grafana`                                  | dashboards, single pane (observability)                         | AGPL-3.0                                               |
+| `glitchtip/glitchtip`                              | error tracking, Sentry API (glitchtip profile)                  | MIT                                                    |
+| `node`                                             | API runtime and web build                                       | MIT                                                    |
+| `nginxinc/nginx-unprivileged`                      | web static files + `/api` proxy                                 | BSD-2-Clause                                           |
+| `caddy`                                            | TLS + ingress in `compose.prod.yaml` (ADR 0016)                 | Apache-2.0                                             |
+| `ghcr.io/astral-sh/uv`                             | worker build stage                                              | MIT OR Apache-2.0                                      |
+| `python`                                           | worker runtime                                                  | Python-2.0 (PSF)                                       |
+| `ghcr.io/umami-software/umami`                     | product analytics (`analytics` profile)                         | MIT                                                    |
+| `axllent/mailpit`                                  | catches outgoing mail in dev (UI/API :8025)                     | MIT                                                    |
+| `ghcr.io/promptfoo/promptfoo`                      | eval engine for `pnpm eval` (eval profile)                      | MIT                                                    |
+| `langfuse/langfuse`                                | Langfuse web (llmops profile)                                   | MIT core + `ee/` commercial                            |
+| `langfuse/langfuse-worker`                         | Langfuse worker (llmops profile)                                | MIT core + `ee/` commercial                            |
+| `clickhouse/clickhouse-server`                     | Langfuse trace store (llmops profile)                           | Apache-2.0                                             |
+| `chatwoot/chatwoot`                                | service desk, `-ce` tag only (`support` profile)                | MIT                                                    |
+| `saas-agent-starter-postgres`                      | Postgres 17 + pgvector extension (built)                        | PostgreSQL                                             |
+| `ghcr.io/gitroomhq/postiz-app`                     | social post scheduling (`marketing` profile)                    | AGPL-3.0                                               |
+| `towfiqi/serpbear`                                 | keyword rank tracking (`marketing` profile)                     | MIT                                                    |
+| `ghcr.io/every-app/open-seo-standalone`            | SEO research, OpenSEO (`openseo` profile)                       | MIT                                                    |
+| `rustfs/rustfs`                                    | OpenSEO's state store (`openseo` profile)                       | Apache-2.0                                             |
+| `nginx`                                            | OpenSEO's proxy (`openseo` profile)                             | BSD-2-Clause                                           |
+| `twentycrm/twenty`                                 | CRM: people, companies, deals (`crm` profile)                   | AGPL-3.0 + app exception                               |
+| `docmost/docmost`                                  | team wiki and docs (`docmost` profile)                          | AGPL-3.0 + `ee/` commercial                            |
+| `solidtime/solidtime`                              | time tracking (`solidtime` profile)                             | AGPL-3.0-or-later                                      |
+| `caldiy` (built from calcom/cal.diy)               | booking: "Book a demo" (`booking` profile)                      | MIT                                                    |
+| `vaultwarden/server`                               | secrets vault for humans and agents (`vault` profile)           | AGPL-3.0                                               |
+| `quay.io/oauth2-proxy/oauth2-proxy`                | staff sign-in gate for tools without a login (`gate` profile)   | MIT                                                    |
+| `ghcr.io/openhands/agent-canvas`                   | app builder: coding agents on this server (`openhands` profile) | MIT                                                    |
+| `ghcr.io/stackblitz-labs/bolt.diy`                 | app builder in the browser (`bolt` profile)                     | MIT (+ WebContainers terms)                            |
+| `ghcr.io/paperclipai/paperclip`                    | agent coordination (`paperclip` profile)                        | MIT (Paperclip core; bundled CLIs have separate terms) |
+| `nousresearch/hermes-agent`                        | personal agent for staff (`hermes` profile)                     | MIT                                                    |
+| `frankescobar/allure-docker-service`               | test reports with history (`allure` profile)                    | Apache-2.0                                             |
+| `reportportal/service-api`                         | ReportPortal API (`reportportal` profile)                       | Apache-2.0                                             |
+| `reportportal/service-ui`                          | ReportPortal web UI (`reportportal` profile)                    | Apache-2.0                                             |
+| `reportportal/service-index`                       | ReportPortal entry page (`reportportal` profile)                | Apache-2.0                                             |
+| `reportportal/service-authorization`               | ReportPortal sign-in (`reportportal` profile)                   | Apache-2.0                                             |
+| `reportportal/service-jobs`                        | ReportPortal cleanup jobs (`reportportal` profile)              | Apache-2.0                                             |
+| `reportportal/service-auto-analyzer`               | ReportPortal failure triage (`reportportal` profile)            | Apache-2.0                                             |
+| `reportportal/migrations`                          | ReportPortal schema (`reportportal` profile)                    | Apache-2.0                                             |
+| `traefik`                                          | ReportPortal path router (`reportportal` profile)               | MIT                                                    |
+| `rabbitmq`                                         | ReportPortal queue (`reportportal` profile)                     | MPL-2.0                                                |
+| `opensearchproject/opensearch`                     | ReportPortal log search (`reportportal` profile)                | Apache-2.0                                             |
+| `stripe/stripe-mock`                               | Stripe API mock for tests/dev (`billing` profile)               | MIT                                                    |
+| `node` + `@modelcontextprotocol/server-everything` | reference MCP server, run unmodified via `npx` (`mcp` profile)  | MIT / Apache-2.0                                       |
+| `vllm/vllm-openai`                                 | self-hosted models, GPU (`local-llm` profile)                   | Apache-2.0                                             |
+| `vllm/vllm-openai-cpu`                             | self-hosted models, CPU smoke (`local-llm-cpu`)                 | Apache-2.0                                             |
+| `ollama/ollama`                                    | self-hosted models, dev (`local-llm` profile)                   | MIT                                                    |
+| `saas-agent-starter-pgbackup`                      | Postgres + backup tools (`compose.backup.yaml`)                 | PostgreSQL + MIT                                       |
+| `prom/pushgateway`                                 | backup metrics for Prometheus (backup overlay)                  | Apache-2.0                                             |
+| `ubuntu`                                           | fresh-server stand-in of the infra e2e (deploy/setup/e2e/)      | various (Debian/Ubuntu OS)                             |
+| `registry`                                         | release image registry of the infra e2e (test only)             | Apache-2.0                                             |
 
 Base OS layers (Alpine, Debian) contain packages under various licenses, including GPL
 utilities. They are separate programs in the image, not linked into or distributed as part of
@@ -292,6 +293,10 @@ Notes:
     it where the owner picks bolt.diy.
   - `nousresearch/hermes-agent` (v0.23.3, `hermes` profile, checked 2026-11-23): MIT
     ([LICENSE](https://github.com/NousResearch/hermes-agent/blob/main/LICENSE)), run unmodified.
+- Paperclip (`paperclip` profile, ORGFOLD-158): [MIT core at v2026.1207.0](https://github.com/paperclipai/paperclip/blob/v2026.1207.0/LICENSE).
+  The [upstream release job](https://github.com/paperclipai/paperclip/actions/runs/47953893607/job/147105475836)
+  pushed the Compose digest. The image is fetched and run unmodified. Upstream bundles vendor CLIs
+  under their own terms, including proprietary CLIs. Orgfold does not redistribute the image.
 - Test reports ([docs/test-reports.md](test-reports.md)), checked 2026-11-17, all run unmodified:
   - `frankescobar/allure-docker-service` (2.44.0, `allure` profile): Apache-2.0
     ([LICENSE](https://github.com/fescobar/allure-docker-service/blob/master/LICENSE)); it bundles
@@ -371,17 +376,18 @@ docker compose -f docker-compose.yml -f compose.permissive.yaml --profile observ
 # or once: COMPOSE_FILE=docker-compose.yml:compose.permissive.yaml in .env
 ```
 
-| Component            | Default (license)                          | Permissive twin (license)                                                                      | What you lose                                                                                                                                                                                          |
-| -------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Rate-limit store     | Redis 8 (RSALv2/SSPLv1/AGPLv3)             | Valkey 9 (BSD-3-Clause), same protocol and `REDIS_URL`                                         | Nothing the app uses. Redis-only modules/features (e.g. Redis Query Engine) are not in Valkey.                                                                                                         |
-| Logs                 | Loki (AGPL-3.0)                            | none: `docker compose logs`, or ship the collector's logs to any OTLP backend you license      | Central log search, log-to-trace links, log retention. The collector still runs; its Loki log pipeline is dropped.                                                                                     |
-| Dashboards/alerts UI | Grafana (AGPL-3.0)                         | Prometheus UI (graphs, `/alerts`) + Jaeger UI (traces), both Apache-2.0                        | Provisioned dashboards, one pane across logs/metrics/traces, Grafana alerting UI. Alert rules still evaluate in Prometheus (`infra/otel/alerts.yml`); add Alertmanager (Apache-2.0) for notifications. |
-| Error tracking       | GlitchTip (MIT), already permissive        | (Sentry SaaS / self-hosted is FSL: a bigger, not a more permissive, option)                    | n/a                                                                                                                                                                                                    |
-| Object storage       | SeaweedFS (Apache-2.0), already permissive | n/a                                                                                            | n/a                                                                                                                                                                                                    |
-| Social posting       | Postiz (AGPL-3.0, `marketing` profile)     | none in compose: post natively, or run Mixpost Lite (MIT, Laravel + MySQL) separately          | One calendar for every network, scheduling, team approval. SerpBear (MIT) and the site are unaffected.                                                                                                 |
-| CRM                  | Twenty (AGPL-3.0, `crm` profile)           | none in compose: a SaaS CRM behind the same `Crm` class, or Krayin (MIT, Laravel) separately   | Customer records in the stack. The sync dry-runs until another CRM is wired in (docs/crm.md "Swapping the CRM").                                                                                       |
-| Secrets vault        | Vaultwarden (AGPL-3.0, `vault` profile)    | none in compose: connect `scripts/vault.mjs` to Bitwarden Cloud or a licensed Bitwarden server | The vault in the stack. The wrapper, the agent rules and the deploy flow are unchanged (docs/secrets.md "Connect").                                                                                    |
-| Team wiki            | Docmost (AGPL-3.0, `docmost` profile)      | none in compose: connect AppFlowy (paid licence), or run BookStack (MIT) separately            | The wiki in the stack. Nothing else depends on it.                                                                                                                                                     |
+| Component            | Default (license)                                   | Permissive twin (license)                                                                      | What you lose                                                                                                                                                                                          |
+| -------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Rate-limit store     | Redis 8 (RSALv2/SSPLv1/AGPLv3)                      | Valkey 9 (BSD-3-Clause), same protocol and `REDIS_URL`                                         | Nothing the app uses. Redis-only modules/features (e.g. Redis Query Engine) are not in Valkey.                                                                                                         |
+| Logs                 | Loki (AGPL-3.0)                                     | none: `docker compose logs`, or ship the collector's logs to any OTLP backend you license      | Central log search, log-to-trace links, log retention. The collector still runs; its Loki log pipeline is dropped.                                                                                     |
+| Dashboards/alerts UI | Grafana (AGPL-3.0)                                  | Prometheus UI (graphs, `/alerts`) + Jaeger UI (traces), both Apache-2.0                        | Provisioned dashboards, one pane across logs/metrics/traces, Grafana alerting UI. Alert rules still evaluate in Prometheus (`infra/otel/alerts.yml`); add Alertmanager (Apache-2.0) for notifications. |
+| Error tracking       | GlitchTip (MIT), already permissive                 | (Sentry SaaS / self-hosted is FSL: a bigger, not a more permissive, option)                    | n/a                                                                                                                                                                                                    |
+| Object storage       | SeaweedFS (Apache-2.0), already permissive          | n/a                                                                                            | n/a                                                                                                                                                                                                    |
+| Social posting       | Postiz (AGPL-3.0, `marketing` profile)              | none in compose: post natively, or run Mixpost Lite (MIT, Laravel + MySQL) separately          | One calendar for every network, scheduling, team approval. SerpBear (MIT) and the site are unaffected.                                                                                                 |
+| CRM                  | Twenty (AGPL-3.0, `crm` profile)                    | none in compose: a SaaS CRM behind the same `Crm` class, or Krayin (MIT, Laravel) separately   | Customer records in the stack. The sync dry-runs until another CRM is wired in (docs/crm.md "Swapping the CRM").                                                                                       |
+| Secrets vault        | Vaultwarden (AGPL-3.0, `vault` profile)             | none in compose: connect `scripts/vault.mjs` to Bitwarden Cloud or a licensed Bitwarden server | The vault in the stack. The wrapper, the agent rules and the deploy flow are unchanged (docs/secrets.md "Connect").                                                                                    |
+| Team wiki            | Docmost (AGPL-3.0, `docmost` profile)               | none in compose: connect AppFlowy (paid licence), or run BookStack (MIT) separately            | The wiki in the stack. Nothing else depends on it.                                                                                                                                                     |
+| Agent teams          | Paperclip (MIT core, with bundled proprietary CLIs) | Connect an existing Paperclip service                                                          | The on-stack Paperclip profile is disabled. Staff access remains behind Orgfold’s sign-in gate.                                                                                                        |
 
 SBOMs and notices for a delivery: `pnpm run sbom` writes one CycloneDX SBOM per image (both
 twins, all profiles) and `THIRD_PARTY_NOTICES.md` to `dist/sbom/` (also a CI artifact on

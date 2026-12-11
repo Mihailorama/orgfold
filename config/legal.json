@@ -128,6 +128,24 @@
       "data": "The text sent to the model and its answer."
     },
     {
+      "id": "paperclip-installed",
+      "component": "paperclip",
+      "modes": ["install"],
+      "name": "Paperclip (self-hosted agent workspace)",
+      "category": "service",
+      "purpose": "Assigns work to agents and records tasks and runs on the same infrastructure.",
+      "data": "Staff account details, tasks, files and agent runs. If enabled by the operator, traces and error details go to the configured monitoring endpoints."
+    },
+    {
+      "id": "paperclip-connected",
+      "component": "paperclip",
+      "modes": ["connect"],
+      "name": "Customer-designated Paperclip host",
+      "category": "service",
+      "purpose": "Serves the connected agent workspace to authorized staff.",
+      "data": "Staff account details, tasks, files and agent runs."
+    },
+    {
       "id": "posthog",
       "component": "analytics",
       "name": "PostHog",

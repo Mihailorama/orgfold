@@ -29,6 +29,21 @@
 	reverse_proxy {args[0]}
 }
 
+# Caddy exposes S3 data paths. IAM administration stays on SeaweedFS's private port.
+(s3_api) {
+	@iamPost {
+		path /
+		method POST
+	}
+	@iamQuery {
+		path /
+		query Action=*
+	}
+	respond @iamPost 403
+	respond @iamQuery 403
+	reverse_proxy s3:8333
+}
+
 # Staff pilot: import staff_workspace <seat> <seat-gate> <seat-agent> <seat-dashboard-token>.
 # Run each seat on a separate network and data volume (docs/app-builders.md).
 (staff_workspace) {

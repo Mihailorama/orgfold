@@ -48,6 +48,62 @@ const answers = () => ({
     vault: { mode: 'skip' },
   },
 });
+test('Paperclip gives native agent runs an API address inside the container (ORGFOLD-158)', () => {
+  const compose = readFileSync(new URL('../compose.prod.yaml', import.meta.url), 'utf8');
+  const paperclip = compose.split('\n  paperclip:\n')[1].split('\n  # ---', 1)[0];
+  assert.match(paperclip, /^ {6}PAPERCLIP_PUBLIC_URL: /m);
+  assert.match(paperclip, /^ {6}PAPERCLIP_API_URL: http:\/\/127\.0\.0\.1:3100$/m);
+  assert.match(paperclip, /^ {4}networks: \[paperclip\]$/m);
+  assert.match(paperclip, /^ {6}AWS_ACCESS_KEY_ID: \$\{PAPERCLIP_S3_ACCESS_KEY_ID:-\}$/m);
+  assert.match(paperclip, /^ {6}AWS_SECRET_ACCESS_KEY: \$\{PAPERCLIP_S3_SECRET_ACCESS_KEY:-\}$/m);
+  assert.match(
+    compose,
+    /paperclip-db:\n {4}profiles: \[paperclip\]\n {4}image: postgres:17-alpine@sha256:[a-f0-9]{64}/,
+  );
+});
+
+test('Paperclip install and connect both require the staff gate', () => {
+  const a = answers();
+  a.components.paperclip = { mode: 'install' };
+  assert.match(validateAnswers(a).join(' '), /paperclip.*needs gate install/);
+  a.components.gate = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const installed = render(a, { PAPERCLIP_S3_BUCKET: 'company-paperclip-data' }).env;
+  assert.equal(installed.PAPERCLIP_S3_BUCKET, 'company-paperclip-data');
+  assert.match(installed.PAPERCLIP_S3_ACCESS_KEY_ID, /^[a-f0-9]{32}$/);
+  assert.match(installed.PAPERCLIP_S3_SECRET_ACCESS_KEY, /^[a-f0-9]{48}$/);
+  assert.equal(installed.PAPERCLIP_PUBLIC_URL, 'https://paperclip.app.example.com');
+  assert.match(installed.PAPERCLIP_DB_PASSWORD, /^[a-f0-9]{48}$/);
+  assert.ok(installed.COMPOSE_PROFILES.split(',').includes('paperclip'));
+
+  a.components.paperclip = {
+    mode: 'connect',
+    PAPERCLIP_PROXY_UPSTREAM: 'https://paperclip-origin.example.com:8443',
+  };
+  assert.deepEqual(validateAnswers(a), []);
+  const connected = render(a, installed).env;
+  assert.equal(connected.PAPERCLIP_PUBLIC_URL, installed.PAPERCLIP_PUBLIC_URL);
+  assert.equal(connected.PAPERCLIP_PROXY_UPSTREAM, a.components.paperclip.PAPERCLIP_PROXY_UPSTREAM);
+  assert.equal(connected.PAPERCLIP_DB_PASSWORD, undefined);
+  assert.ok(!connected.COMPOSE_PROFILES.split(',').includes('paperclip'));
+  assert.ok(connected.STACK_MODES.split(',').includes('paperclip:connect'));
+  assert.equal(connected.PAPERCLIP_SECRETS_MASTER_KEY, installed.PAPERCLIP_SECRETS_MASTER_KEY);
+  const resumed = render(
+    { ...a, components: { ...a.components, paperclip: { mode: 'install' } } },
+    connected,
+    { previous: a },
+  ).env;
+  assert.equal(resumed.PAPERCLIP_SECRETS_MASTER_KEY, installed.PAPERCLIP_SECRETS_MASTER_KEY);
+  assert.equal(resumed.PAPERCLIP_PROXY_UPSTREAM, undefined);
+  const skipped = { ...a, components: { ...a.components, paperclip: { mode: 'skip' } } };
+  assert.equal(render(skipped, installed).env.PAPERCLIP_S3_BUCKET, 'company-paperclip-data');
+
+  a.components.paperclip.PAPERCLIP_PROXY_UPSTREAM = 'https://origin.example.com/board';
+  assert.match(validateAnswers(a).join(' '), /PAPERCLIP_PROXY_UPSTREAM/);
+  a.components.gate.mode = 'skip';
+  assert.match(validateAnswers(a).join(' '), /paperclip.*needs gate install/);
+});
+
 const secrets = {
   SMTP_URL: 'smtp://local-dev-user:local-dev-pass@smtp.example.com:587',
   ANTHROPIC_API_KEY: 'local-dev-anthropic-key',
@@ -512,6 +568,7 @@ test('the catalog covers every prod profile and example.env key', () => {
     'openhands',
     'bolt',
     'hermes',
+    'paperclip',
     'allure',
     'reportportal',
     'openseo',
@@ -634,7 +691,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, linear skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, linear skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
