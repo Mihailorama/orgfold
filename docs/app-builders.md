@@ -289,6 +289,7 @@ for assigning tasks to agent teams and reviewing their runs. Choose **Agent team
 
 ### Run a task on a company subscription
 
+Paperclip is a staff tool and uses llm-cli directly, like Hermes Agent.
 Connect a subscription from the Stack console first. In Paperclip add a
 **Process** agent with command `node`, arguments
 `["/etc/orgfold/paperclip-agent.mjs", "claude", "claude-sonnet-5-5"]`, and a timeout
@@ -303,14 +304,25 @@ on-stack installations. The connected deployment manages its own adapters.
 ### Data and operations
 
 The install profile creates a dedicated Postgres database and role named
-`paperclip`, plus a `paperclip` bucket in the stack's S3. New run evidence uses
-the same bucket. Back up the database with pgBackRest and the bucket with the
-backup overlay. Include `paperclip` in any custom `BACKUP_APP_BUCKETS` list.
-Include `paperclip.public.companies` and `paperclip.public.issues` in custom
-`RESTORE_CHECK_TABLES` settings. Keep the SOPS and age material used to restore
-the deployment, including `PAPERCLIP_SECRETS_MASTER_KEY` and the signing secret.
-The `paperclip_data` volume holds local worktrees and runtime state. Archive it
-separately if your agents use durable local worktrees.
+`paperclip`. Paperclip runs on its own network with Caddy, Postgres and llm-cli.
+For on-server SeaweedFS, it reaches the S3 API through Caddy. The initializer
+creates the bucket and provisions scoped credentials. Paperclip receives only
+the scoped credentials.
+
+Set `PAPERCLIP_S3_BUCKET` in the encrypted settings to change the default
+`paperclip` bucket. With managed S3, create a dedicated bucket in your account,
+set its name, and provide `PAPERCLIP_S3_ACCESS_KEY_ID` and
+`PAPERCLIP_S3_SECRET_ACCESS_KEY` for that bucket in the encrypted settings.
+Grant the runtime only bucket listing, location and multipart listing plus
+object read, write, delete and multipart operations. Configure the backup
+identity to read that bucket and write it during a restore. The installer checks
+access to the managed bucket before starting Paperclip. Copy existing objects
+and verify the backup before changing the bucket of an existing installation.
+
+pgBackRest covers the database and the backup overlay includes the selected S3
+bucket. Keep the SOPS and age material used to restore the deployment, including
+`PAPERCLIP_SECRETS_MASTER_KEY` and the signing secret. See [Backups](backups.md)
+for the local `paperclip_data` volume.
 
 Set `PAPERCLIP_OTLP_ENDPOINT` to the collector's HTTP OTLP base URL. It defaults
 to the stack's `OTEL_EXPORTER_OTLP_ENDPOINT` if set. Set `PAPERCLIP_SENTRY_DSN`

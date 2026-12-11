@@ -47,6 +47,10 @@ restore check within a minute, then the schedule below. Watch it with
 | Any database a future profile creates on this server                                                                                                                                    | same, automatically                               | same                     |
 | Buckets `attachments`, `ai-calls`, `langfuse`, `chatwoot`, `docmost` (`BACKUP_APP_BUCKETS`; missing = skipped)                                                                          | rclone, hourly encrypted copy + dated versions    | hourly                   |
 
+When Paperclip is installed, the backup overlay includes its configured
+`PAPERCLIP_S3_BUCKET` in backup and restore, including when you set a custom
+`BACKUP_APP_BUCKETS` list. pgBackRest covers the `paperclip` database.
+
 **Not backed up:**
 
 - **Redis / Valkey**: rate-limit counters only, they rebuild themselves. GlitchTip's queue in
@@ -68,6 +72,10 @@ restore check within a minute, then the schedule below. Watch it with
   memories, skills, schedules, the agent's files). If the agent's memory matters,
   `docker compose exec hermes hermes backup -o /opt/data/hermes-backup.zip` zips it (keys included:
   keep it private); copy that file off the server. `hermes import <zip>` restores it.
+- **Paperclip** ([ORGFOLD-158](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-158/)):
+  the `paperclip_data` volume contains local worktrees and runtime state. Archive it
+  separately if you need to recover those files. The database and object bucket are
+  covered by the overlay.
 - **Managed staff workspaces** ([ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/)):
   back up each generated `staff-<seat>-agent` separately with the same Hermes command.
   Restore a workspace only to its original organization, user, and membership. Before running

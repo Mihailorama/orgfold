@@ -3,5 +3,5 @@
 # S3_PUBLIC_ENDPOINT=https://s3.example.com and S3_PUBLIC_ORIGIN to the same.
 {$S3_PUBLIC_ENDPOINT} {
 	tls {$CADDY_TLS}
-	reverse_proxy s3:8333
+	import s3_api
 }

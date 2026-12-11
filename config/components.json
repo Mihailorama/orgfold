@@ -697,13 +697,18 @@
           "PAPERCLIP_DB_PASSWORD": "{hex:24}",
           "PAPERCLIP_AUTH_SECRET": "{hex:32}",
           "PAPERCLIP_TOOL_ACTION_SIGNING_SECRET": "{hex:32}",
-          "PAPERCLIP_SECRETS_MASTER_KEY": "{hex:32}"
+          "PAPERCLIP_SECRETS_MASTER_KEY": "{hex:32}",
+          "PAPERCLIP_S3_ACCESS_KEY_ID": "{hex:16}",
+          "PAPERCLIP_S3_SECRET_ACCESS_KEY": "{hex:24}"
         },
         "rotate": ["PAPERCLIP_DB_PASSWORD"],
         "retain": [
           "PAPERCLIP_AUTH_SECRET",
           "PAPERCLIP_TOOL_ACTION_SIGNING_SECRET",
-          "PAPERCLIP_SECRETS_MASTER_KEY"
+          "PAPERCLIP_SECRETS_MASTER_KEY",
+          "PAPERCLIP_S3_ACCESS_KEY_ID",
+          "PAPERCLIP_S3_SECRET_ACCESS_KEY",
+          "PAPERCLIP_S3_BUCKET"
         ]
       },
       "connectProxy": true,
@@ -715,7 +720,12 @@
           "validate": "^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]{1,5})?$"
         }
       ],
-      "keys": ["PAPERCLIP_AUTH_DISABLE_SIGN_UP", "PAPERCLIP_OTLP_ENDPOINT", "PAPERCLIP_SENTRY_DSN"],
+      "keys": [
+        "PAPERCLIP_AUTH_DISABLE_SIGN_UP",
+        "PAPERCLIP_OTLP_ENDPOINT",
+        "PAPERCLIP_SENTRY_DSN",
+        "PAPERCLIP_S3_BUCKET"
+      ],
       "verify": {
         "install": "docker compose exec -T paperclip node -e 'fetch(\"http://127.0.0.1:3100/api/health\").then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)'"
       }

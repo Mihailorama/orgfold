@@ -53,6 +53,13 @@ test('Paperclip gives native agent runs an API address inside the container (ORG
   const paperclip = compose.split('\n  paperclip:\n')[1].split('\n  # ---', 1)[0];
   assert.match(paperclip, /^ {6}PAPERCLIP_PUBLIC_URL: /m);
   assert.match(paperclip, /^ {6}PAPERCLIP_API_URL: http:\/\/127\.0\.0\.1:3100$/m);
+  assert.match(paperclip, /^ {4}networks: \[paperclip\]$/m);
+  assert.match(paperclip, /^ {6}AWS_ACCESS_KEY_ID: \$\{PAPERCLIP_S3_ACCESS_KEY_ID:-\}$/m);
+  assert.match(paperclip, /^ {6}AWS_SECRET_ACCESS_KEY: \$\{PAPERCLIP_S3_SECRET_ACCESS_KEY:-\}$/m);
+  assert.match(
+    compose,
+    /paperclip-db:\n {4}profiles: \[paperclip\]\n {4}image: postgres:17-alpine@sha256:[a-f0-9]{64}/,
+  );
 });
 
 test('Paperclip install and connect both require the staff gate', () => {
@@ -61,7 +68,10 @@ test('Paperclip install and connect both require the staff gate', () => {
   assert.match(validateAnswers(a).join(' '), /paperclip.*needs gate install/);
   a.components.gate = { mode: 'install' };
   assert.deepEqual(validateAnswers(a), []);
-  const installed = render(a).env;
+  const installed = render(a, { PAPERCLIP_S3_BUCKET: 'company-paperclip-data' }).env;
+  assert.equal(installed.PAPERCLIP_S3_BUCKET, 'company-paperclip-data');
+  assert.match(installed.PAPERCLIP_S3_ACCESS_KEY_ID, /^[a-f0-9]{32}$/);
+  assert.match(installed.PAPERCLIP_S3_SECRET_ACCESS_KEY, /^[a-f0-9]{48}$/);
   assert.equal(installed.PAPERCLIP_PUBLIC_URL, 'https://paperclip.app.example.com');
   assert.match(installed.PAPERCLIP_DB_PASSWORD, /^[a-f0-9]{48}$/);
   assert.ok(installed.COMPOSE_PROFILES.split(',').includes('paperclip'));
@@ -85,6 +95,8 @@ test('Paperclip install and connect both require the staff gate', () => {
   ).env;
   assert.equal(resumed.PAPERCLIP_SECRETS_MASTER_KEY, installed.PAPERCLIP_SECRETS_MASTER_KEY);
   assert.equal(resumed.PAPERCLIP_PROXY_UPSTREAM, undefined);
+  const skipped = { ...a, components: { ...a.components, paperclip: { mode: 'skip' } } };
+  assert.equal(render(skipped, installed).env.PAPERCLIP_S3_BUCKET, 'company-paperclip-data');
 
   a.components.paperclip.PAPERCLIP_PROXY_UPSTREAM = 'https://origin.example.com/board';
   assert.match(validateAnswers(a).join(' '), /PAPERCLIP_PROXY_UPSTREAM/);

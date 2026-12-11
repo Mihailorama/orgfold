@@ -137,15 +137,19 @@ const releaseFiles = (dir) =>
         .split('\0')
         .filter(Boolean)
     : readdirSync(dir);
+const paperclipFiles = ['paperclip-agent.mjs', 'paperclip-s3.py'];
+const deployFiles = releaseFiles('deploy');
 const FILES = {
   'compose.yaml': 'compose.prod.yaml',
   Caddyfile: 'deploy/Caddyfile',
   'temporal-setup.sh': 'infra/temporal/setup-postgres.sh',
   'temporal-dynamicconfig.yaml': 'infra/temporal/dynamicconfig.yaml',
   'db-init.sh': 'deploy/db-init.sh',
-  ...(releaseFiles('deploy').includes('paperclip-agent.mjs')
-    ? { 'paperclip-agent.mjs': 'deploy/paperclip-agent.mjs' }
-    : {}),
+  ...Object.fromEntries(
+    paperclipFiles
+      .filter((file) => deployFiles.includes(file))
+      .map((file) => [file, `deploy/${file}`]),
+  ),
   // Backup overlay and its image's build context, used when the env file sets
   // COMPOSE_FILE=compose.yaml:compose.backup.yaml (docs/backups.md, docs/deploy.md section 6).
   'compose.backup.yaml': 'compose.backup.yaml',
@@ -181,7 +185,7 @@ const snapshots = `save_config() (
   umask 077
   archive=$1
   set -- compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh sites
-  for f in compose.backup.yaml infra/backup paperclip-agent.mjs; do
+  for f in compose.backup.yaml infra/backup ${paperclipFiles.join(' ')}; do
     if [ -e "$f" ]; then set -- "$@" "$f"; fi
   done
   tar -cf "$archive.next" secrets.env release.env "$@"
@@ -195,11 +199,13 @@ restore_config() (
   for f in secrets.env release.env compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh; do
     cat "$from/$f" > "$f"
   done
-  if [ -f "$from/paperclip-agent.mjs" ]; then
-    cat "$from/paperclip-agent.mjs" > paperclip-agent.mjs
-  else
-    rm -f paperclip-agent.mjs
-  fi
+  for f in ${paperclipFiles.join(' ')}; do
+    if [ -f "$from/$f" ]; then
+      cat "$from/$f" > "$f"
+    else
+      rm -f "$f"
+    fi
+  done
   mkdir -p sites infra/backup
   find sites -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   if [ -f "$from/compose.backup.yaml" ]; then
@@ -600,6 +606,27 @@ ${log('rollback')}`);
 }
 
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
+const installsPaperclip = profiles.includes('paperclip');
+if (
+  installsPaperclip &&
+  cfg('COMPOSE_FILE', '')
+    .split(':')
+    .some((file) => file.split('/').at(-1) === 'compose.permissive.yaml')
+) {
+  die(
+    'Paperclip install is unavailable in the permissive stack. Select Connect (docs/app-builders.md).',
+  );
+}
+const s3Endpoint = env.S3_ENDPOINT?.replace(/\/+$/, '') ?? '';
+const paperclipStorage =
+  installsPaperclip && deployFiles.includes('paperclip-s3.py')
+    ? {
+        PAPERCLIP_S3_ENDPOINT:
+          s3Endpoint === 'http://s3:8333' || (profiles.includes('s3') && !s3Endpoint)
+            ? 'http://caddy:8333'
+            : s3Endpoint || `https://s3.${env.S3_REGION || 'us-east-1'}.amazonaws.com`,
+      }
+    : {};
 let companyMail;
 try {
   companyMail = { ...solidtimeMail(env), ...docmostMail(env) };
@@ -630,7 +657,7 @@ const runtime = Object.assign(
   {},
   // Compose reads this dotenv file before interpolating the service's environment.
   Object.fromEntries(
-    Object.entries(companyMail).map(([key, value]) => [
+    Object.entries({ ...companyMail, ...paperclipStorage }).map(([key, value]) => [
       key,
       JSON.stringify(value.replaceAll('$', () => '$$')),
     ]),
@@ -643,6 +670,7 @@ const replacedMailKeys = new Set([
   ...solidtimeMailKeys,
   ...docmostMailKeys,
   ...Object.keys(companyMail),
+  ...Object.keys(paperclipStorage),
 ]);
 const withoutOldMail = revisionSecrets
   .split('\n')

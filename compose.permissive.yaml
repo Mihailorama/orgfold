@@ -11,6 +11,7 @@ services:
   # No Loki/Grafana (AGPL-3.0): traces in the Jaeger UI, metrics + alerts in the Prometheus UI,
   # logs via `docker compose logs`. The collector skips its Loki log pipeline.
   otel-collector:
+    profiles: [observability]
     command: !override ["--config=/etc/otel/collector.yaml"]
     volumes: !override [./infra/otel:/etc/otel:ro]
     user: !reset null
@@ -46,3 +47,9 @@ services:
     profiles: !override [agpl-disabled]
   vault-tls:
     profiles: !override [agpl-disabled]
+
+  # Paperclip core is MIT, but its upstream image bundles proprietary CLIs.
+  # Use Connect for an existing Paperclip service (docs/LICENSES.md).
+  paperclip: !reset null
+  paperclip-db: !reset null
+  paperclip-s3: !reset null

@@ -41,8 +41,8 @@ export function checkComponents(components, profiles, keys, exists = () => true)
       if (!c.install.env?.[k]?.includes('{hex:'))
         errors.push(`${at}: rotate ${k} is not generated`);
     for (const k of c.install?.retain ?? [])
-      if (!c.install.env?.[k]?.includes('{hex:'))
-        errors.push(`${at}: retained key ${k} is not generated`);
+      if (!c.install.env?.[k]?.includes('{hex:') && !c.keys?.includes(k))
+        errors.push(`${at}: retained key ${k} must be a generated secret or component setting`);
     if (c.install?.site && !(c.install.site in (c.install.env ?? {})))
       errors.push(`${at}: site ${c.install.site} is not in install.env`);
     if (c.connectProxy && (!c.modes.includes('connect') || !c.install?.profile || !c.install.site))

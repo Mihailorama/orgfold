@@ -1,3 +1,9 @@
+# Only the S3 API is proxied to Paperclip's network. SeaweedFS's filer and volume ports stay
+# on the default network, since those ports do not enforce its S3 bucket credentials.
+http://caddy:8333 {
+	import s3_api
+}
+
 # ORGFOLD-158: all browser and API paths, including WebSocket upgrades, use the staff gate.
 {$PAPERCLIP_PUBLIC_URL} {
 	tls {$CADDY_TLS}
