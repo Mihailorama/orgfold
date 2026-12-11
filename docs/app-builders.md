@@ -293,9 +293,9 @@ Connect a subscription from the Stack console first. In Paperclip add a
 **Process** agent with command `node`, arguments
 `["/etc/orgfold/paperclip-agent.mjs", "claude", "claude-sonnet-5-5"]`, and a timeout
 of 240 seconds. The second and third arguments select an enabled CLI and the model
-for that subscription. Assign an analysis or writing task to the agent. The adapter
+for that subscription. Assign the agent an analysis or writing task with a staff creator or responsible user. The adapter
 claims an assigned task, calls llm-cli, posts its answer, and sends the task to
-**In review** for staff. It uses the installation's inference-only key and
+**In review** and assigns it back to that staff reviewer. It uses the installation's inference-only key and
 does not copy provider credentials into Paperclip. The adapter uses its Paperclip
 run token to call the internal API. The browser continues to use the staff-gated address. This adapter is included for
 on-stack installations. The connected deployment manages its own adapters.
