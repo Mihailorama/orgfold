@@ -59,9 +59,8 @@ async function run() {
   );
   if (!claimed) return;
 
-  const { title, description, responsibleUserId, createdByUserId } = await paperclip(path);
-  const reviewer = responsibleUserId ?? createdByUserId;
-  if (!reviewer) throw new Error('Assign a staff reviewer before running this task.');
+  const { title, description, createdByUserId } = await paperclip(path);
+  if (!createdByUserId) throw new Error('Have a staff member create and assign this task.');
   const response = await request(
     `http://llm-cli:8080/${provider}/v1/chat/completions`,
     ORGFOLD_LLM_TOKEN,
@@ -86,7 +85,7 @@ async function run() {
   await paperclip(path, 'PATCH', {
     status: 'in_review',
     assigneeAgentId: null,
-    assigneeUserId: reviewer,
+    assigneeUserId: createdByUserId,
     comment,
   });
 }
