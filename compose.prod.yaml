@@ -1177,7 +1177,13 @@ services:
     configs: [{ source: paperclip_agent, target: /etc/orgfold/paperclip-agent.mjs }]
     volumes: [paperclip_data:/paperclip]
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3100/api/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)",
+        ]
       interval: 10s
       start_period: 120s
       retries: 12
