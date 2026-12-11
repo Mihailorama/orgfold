@@ -48,6 +48,13 @@ const answers = () => ({
     vault: { mode: 'skip' },
   },
 });
+test('Paperclip gives native agent runs an API address inside the container (ORGFOLD-158)', () => {
+  const compose = readFileSync(new URL('../compose.prod.yaml', import.meta.url), 'utf8');
+  const paperclip = compose.split('\n  paperclip:\n')[1].split('\n  # ---', 1)[0];
+  assert.match(paperclip, /^ {6}PAPERCLIP_PUBLIC_URL: /m);
+  assert.match(paperclip, /^ {6}PAPERCLIP_API_URL: http:\/\/127\.0\.0\.1:3100$/m);
+});
+
 test('Paperclip install and connect both require the staff gate', () => {
   const a = answers();
   a.components.paperclip = { mode: 'install' };

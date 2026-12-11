@@ -296,7 +296,8 @@ of 240 seconds. The second and third arguments select an enabled CLI and the mod
 for that subscription. Assign an analysis or writing task to the agent. The adapter
 claims an assigned task, calls llm-cli, posts its answer, and sends the task to
 **In review** for staff. It uses the installation's inference-only key and
-does not copy provider credentials into Paperclip. This adapter is included for
+does not copy provider credentials into Paperclip. The adapter uses its Paperclip
+run token to call the internal API. The browser continues to use the staff-gated address. This adapter is included for
 on-stack installations. The connected deployment manages its own adapters.
 
 ### Data and operations
