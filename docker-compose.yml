@@ -48,7 +48,9 @@ services:
       # Over TCP: initdb's temporary server listens on the socket only, so a socket check
       # passes before the real server is up and migrate's TCP connect is refused.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
-      interval: 2s
+      interval: 30s
+      start_interval: 2s # fast while starting, then every 30s (INFRA-73: 2-3s checks cost a CPU core on the shared host)
+      start_period: 60s
       retries: 30
 
   # Redis: rate-limit store.
@@ -59,7 +61,9 @@ services:
     ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
+      interval: 30s
+      start_interval: 2s
+      start_period: 60s
       retries: 30
 
   # S3-compatible object storage for local dev (SeaweedFS). Production: any S3 via env.
@@ -76,7 +80,9 @@ services:
       - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz >/dev/null"]
-      interval: 2s
+      interval: 30s
+      start_interval: 2s
+      start_period: 60s
       retries: 30
 
   # Mailpit (MIT): catches every outgoing mail in dev. UI + REST API on :8025, SMTP on :1025.
@@ -90,7 +96,9 @@ services:
       - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
     healthcheck:
       test: ["CMD", "/mailpit", "readyz"]
-      interval: 2s
+      interval: 30s
+      start_interval: 2s
+      start_period: 60s
       retries: 30
 
   # Temporal, per temporalio/samples-server compose (postgres variant), on our Postgres server.
@@ -124,7 +132,8 @@ services:
     ports: ["127.0.0.1:${TEMPORAL_PORT:-7233}:7233"]
     healthcheck:
       test: ["CMD", "nc", "-z", "localhost", "7233"]
-      interval: 3s
+      interval: 30s
+      start_interval: 2s
       start_period: 30s
       retries: 60
 
@@ -1062,7 +1071,9 @@ services:
     healthcheck:
       test:
         ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
-      interval: 3s
+      interval: 30s
+      start_interval: 2s
+      start_period: 60s
       retries: 30
 
   langfuse-worker:
