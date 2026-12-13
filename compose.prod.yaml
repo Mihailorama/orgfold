@@ -1,8 +1,8 @@
 # Production stack for one Docker host (tiers S/M). Deployed by `pnpm run deploy -- <env>`
 # (scripts/deploy.mjs, docs/deploy.md), which copies this file to the server as compose.yaml,
 # writes .env (decrypted deploy/env/<env>.enc.env + the IMAGE_* digests of the release) and runs
-# `docker compose up -d --wait`. Nothing is built here: api, worker and web are the images CI
-# pushed on a `v*` tag, pinned by digest. Optional on-box services are profiles, enabled with
+# `docker compose up -d --wait`. The coding-agent consoles build locally. CI
+# publishes api, worker and web on a `v*` tag, pinned by digest. Optional on-box services are profiles, enabled with
 # COMPOSE_PROFILES in the env file: db (Postgres), s3 (SeaweedFS), ops (Temporal UI on loopback),
 # llm-cli (vendor CLI subscriptions, an image you build yourself: docs/llm-providers.md),
 # booking (Cal.diy, image built by CI from a pinned upstream commit, IMAGE_CALDIY),
@@ -112,6 +112,9 @@ services:
       OPENHANDS_PUBLIC_URL: ${OPENHANDS_PUBLIC_URL:-}
       BOLT_PUBLIC_URL: ${BOLT_PUBLIC_URL:-}
       HERMES_PUBLIC_URL: ${HERMES_PUBLIC_URL:-}
+      T3CODE_PUBLIC_URL: ${T3CODE_PUBLIC_URL:-}
+      PASEO_PUBLIC_URL: ${PASEO_PUBLIC_URL:-}
+      BB_PUBLIC_URL: ${BB_PUBLIC_URL:-}
       PAPERCLIP_PUBLIC_URL: ${PAPERCLIP_PUBLIC_URL:-}
       PAPERCLIP_PROXY_UPSTREAM: ${PAPERCLIP_PROXY_UPSTREAM:-http://paperclip:3100}
       # hermes site: Caddy hands Hermes its deployment token after the gate let the visitor in
@@ -135,7 +138,7 @@ services:
       - caddy_config:/config
     # builders: the app builders' own network (below); Caddy and the gate are the only way in.
     # agents: Hermes' network, with Caddy and llm-cli only.
-    networks: [default, builders, tests, seo, agents, paperclip]
+    networks: [default, builders, tests, seo, agents, paperclip, t3code, paseo, bb]
   # One-shot: schema migrations + app role. scripts/deploy.mjs runs it with `docker compose run`
   # BEFORE `up`: within one `up`, Compose recreates api/worker/web before waiting for it, so a
   # failing migration would stop the running release. depends_on below keeps the order anyway.
@@ -215,6 +218,9 @@ services:
       - CRM_PUBLIC_URL
       - WIKI_PUBLIC_URL
       - PAPERCLIP_PUBLIC_URL
+      - T3CODE_PUBLIC_URL
+      - PASEO_PUBLIC_URL
+      - BB_PUBLIC_URL
       - UMAMI_PUBLIC_URL
       - VAULT_PUBLIC_URL
       - WEBHOOK_ENCRYPTION_KEYS
@@ -1107,7 +1113,161 @@ services:
       retries: 12
     networks: [agents]
 
-  # ORGFOLD-158: Paperclip uses a separate database on the backed-up Postgres.
+  # --- Coding-agent consoles (ORGFOLD-128). Build locally for private use with the vendor CLIs.
+  # Each console has a private home and network. Only Caddy joins the browser networks.
+  t3code:
+    profiles: [t3code]
+    image: orgfold-t3code:local
+    pull_policy: build
+    init: true
+    build:
+      dockerfile_inline: |
+        FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64
+        RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git \
+          openssh-client && rm -rf /var/lib/apt/lists/*
+        ARG TARGETARCH
+        RUN set -eu; case "$$TARGETARCH" in \
+            amd64) arch=x64 digest=f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca ;; \
+            arm64) arch=arm64 digest=44663d582c950774ef9fb1507349d96102dd3e71f5b728a88e20acf67b447c04 ;; \
+            *) exit 1 ;; esac; \
+          curl --retry 3 -fsSL -o /tmp/t3.tgz \
+            "https://github.com/pingdotgg/t3code/releases/download/v0.1.16/t3-0.1.16-linux-$$arch.tar.gz"; \
+          echo "$$digest  /tmp/t3.tgz" | sha256sum -c -; mkdir -p /opt/t3; \
+          tar -xzf /tmp/t3.tgz -C /opt/t3 --strip-components=1; rm /tmp/t3.tgz
+        ENV PATH=/opt/t3:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        RUN npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.319 @openai/codex@0.169.0 \
+          && npm cache clean --force
+        USER node
+        WORKDIR /home/node
+    # t3 serve prints a live pairing token and QR code at startup.
+    logging: { driver: none }
+    mem_limit: 4g
+    restart: unless-stopped
+    command: [t3, serve, --host, "0.0.0.0", --port, "3773"]
+    environment:
+      DO_NOT_TRACK: "1"
+      T3CODE_TELEMETRY_ENABLED: "false"
+      DISABLE_AUTOUPDATER: "1"
+    configs: [{ source: t3code_policy, target: /etc/t3code/policy.json }]
+    volumes: [t3code_home:/home/node]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3773/"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
+    networks: [t3code]
+
+  paseo:
+    profiles: [paseo]
+    image: orgfold-paseo:local
+    pull_policy: build
+    build:
+      dockerfile_inline: |
+        FROM ghcr.io/getpaseo/paseo:0.17.1@sha256:4bbf3dafd5f5273fa04ce00b964d062ec181764a549668370567a306088bf831
+        USER root
+        RUN npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.319 @openai/codex@0.169.0 \
+          && npm cache clean --force
+    logging: *logging
+    mem_limit: 4g
+    restart: unless-stopped
+    entrypoint:
+      - /usr/bin/tini
+      - --
+      - sh
+      - -c
+      - '[ -n "$$PASEO_PASSWORD" ] || { echo "PASEO_PASSWORD is not set" >&2; exit 1; }; exec paseo-docker-entrypoint'
+    environment:
+      PASEO_PASSWORD: ${PASEO_PASSWORD:-}
+      PASEO_HOSTNAMES: paseo.${APP_DOMAIN}
+      PASEO_RELAY_ENABLED: "false"
+      DISABLE_AUTOUPDATER: "1"
+    volumes:
+      - paseo_home:/home/paseo # daemon state, agent logins (.claude, .codex)
+      - paseo_workspace:/workspace # the code agents read and write
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:6767/api/health"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
+    networks: [paseo]
+
+  # bb (MIT, alpha): web app and server on 38886. It has no login of its own: the gate is the only
+  # lock, as with OpenHands. Usage data off (BB_TELEMETRY), in-app updates off (the image pins it).
+  bb:
+    profiles: [bb]
+    image: orgfold-bb:local
+    pull_policy: build
+    init: true
+    build:
+      dockerfile_inline: |
+        FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64
+        RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git \
+          openssh-client && rm -rf /var/lib/apt/lists/*
+        RUN npm install -g --no-fund --no-audit bb-app@0.50.1 @anthropic-ai/claude-code@2.1.319 \
+          @openai/codex@0.169.0 && npm cache clean --force
+        USER node
+        WORKDIR /home/node
+    logging: *logging
+    mem_limit: 4g
+    restart: unless-stopped
+    command: [bb-app, --no-in-app-updates]
+    environment:
+      BB_APP_URL: ${BB_PUBLIC_URL:-}
+      BB_SERVER_BIND_HOST: 0.0.0.0
+      BB_TELEMETRY: "false"
+      DISABLE_AUTOUPDATER: "1"
+    volumes:
+      - bb_home:/home/node # ~/.bb (database, settings, threads), agent logins, the code
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:38886/api/health"]
+      interval: 10s
+      start_period: 60s
+      retries: 12
+    networks: [bb]
+
+  # Native Orca clients pair over an SSH tunnel to loopback.
+  orca:
+    profiles: [orca]
+    image: orgfold-orca:local
+    pull_policy: build
+    init: true
+    build:
+      dockerfile_inline: |
+        FROM node:22-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64
+        ARG TARGETARCH
+        RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git \
+          openssh-client && rm -rf /var/lib/apt/lists/*
+        RUN set -eu; case "$$TARGETARCH" in \
+            amd64) a=x64 s=7d6186b5ece0bf7cd3466e967f7f0b59ac54ccde5060d157b66218a468daf7df ;; \
+            arm64) a=arm64 s=fb0cec993d7427dbcf111ba37a8d552015b42b67c62825d759542d76794e8483 ;; esac; \
+          curl -fsSL -o /tmp/orca.tgz \
+            "https://github.com/stablyai/orca/releases/download/v1.4.272/orca-server-linux-$$a.tar.gz"; \
+          echo "$$s  /tmp/orca.tgz" | sha256sum -c -; mkdir -p /opt/orca-server; \
+          tar -xzf /tmp/orca.tgz -C /opt/orca-server --strip-components=1; rm /tmp/orca.tgz
+        RUN npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.319 @openai/codex@0.169.0 \
+          && npm cache clean --force
+        ENV PATH=/opt/orca-server/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        USER node
+        WORKDIR /home/node
+    logging: *logging
+    mem_limit: 4g
+    restart: unless-stopped
+    command: [orca-ide, serve, --port, "6768", --no-pairing, --refuse-public]
+    environment:
+      ORCA_TELEMETRY_DISABLED: "1" # no usage data to Orca (PostHog Cloud, US)
+      DO_NOT_TRACK: "1"
+      DISABLE_AUTOUPDATER: "1"
+    ports: ["127.0.0.1:6768:6768"]
+    volumes:
+      - orca_home:/home/node # Orca's state, paired clients, agent logins, the code
+    healthcheck:
+      test: ["CMD-SHELL", "orca-ide status --json | grep -q reachable.:.true"]
+      interval: 30s
+      start_period: 60s
+      retries: 6
+    networks: [orca]
+
+  # --- ORGFOLD-158: Paperclip uses a separate database on the backed-up Postgres.
   paperclip-db:
     profiles: [paperclip]
     image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
@@ -1547,6 +1707,11 @@ volumes:
   solidtime_storage:
   openhands_state:
   openhands_projects:
+  t3code_home:
+  paseo_home:
+  paseo_workspace:
+  bb_home:
+  orca_home:
   hermes_data:
   paperclip_data:
   allure_projects:
@@ -1560,6 +1725,10 @@ volumes:
   openseo_web:
 
 networks:
+  t3code:
+  paseo:
+  bb:
+  orca:
   # managed staff networks
   default:
   builders:
@@ -1610,6 +1779,14 @@ configs:
             throw new Error('SMTP delivery failed (' + code + ')');
           }
         };
+      }
+  t3code_policy:
+    content: |
+      {
+        "schemaVersion": 1,
+        "organization": "Orgfold",
+        "settings": { "defaultRuntimeMode": { "value": "approval-required", "locked": true } },
+        "limits": { "clients": ["local-browser", "remote"], "connect": false, "telemetry": false }
       }
   paperclip_agent:
     file: ./paperclip-agent.mjs

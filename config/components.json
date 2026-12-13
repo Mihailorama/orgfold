@@ -731,6 +731,93 @@
       }
     },
     {
+      "id": "t3code",
+      "title": "T3 Code",
+      "tier": "optional",
+      "group": "coding",
+      "processor": false,
+      "description": "Review Claude Code and Codex threads in a paired browser. New threads require approval. Unofficial Orgfold integration. (docs/coding-agents.md)",
+      "modes": ["install", "skip"],
+      "requires": {
+        "install": ["gate:install"]
+      },
+      "install": {
+        "profile": "t3code",
+        "ramMiB": 4096,
+        "site": "T3CODE_PUBLIC_URL",
+        "env": {
+          "T3CODE_PUBLIC_URL": "https://code.{domain}"
+        }
+      },
+      "verify": {
+        "install": "docker compose exec -T t3code curl -fsS -o /dev/null http://127.0.0.1:3773/"
+      }
+    },
+    {
+      "id": "paseo",
+      "title": "Paseo",
+      "tier": "optional",
+      "group": "coding",
+      "processor": false,
+      "description": "Run coding agents in parallel worktrees from your browser. Sign in with staff access and a shared Paseo password. (docs/coding-agents.md)",
+      "modes": ["install", "skip"],
+      "requires": {
+        "install": ["gate:install"]
+      },
+      "install": {
+        "profile": "paseo",
+        "ramMiB": 4096,
+        "site": "PASEO_PUBLIC_URL",
+        "env": {
+          "PASEO_PUBLIC_URL": "https://paseo.{domain}",
+          "PASEO_PASSWORD": "{hex:16}"
+        },
+        "rotate": ["PASEO_PASSWORD"]
+      },
+      "verify": {
+        "install": "docker compose exec -T paseo curl -fsS -o /dev/null http://127.0.0.1:6767/api/health"
+      }
+    },
+    {
+      "id": "bb",
+      "title": "bb (alpha)",
+      "tier": "optional",
+      "group": "coding",
+      "processor": false,
+      "description": "Review changes and steer coding agents from a browser. Everyone admitted by the staff gate shares the same workspace. (docs/coding-agents.md)",
+      "modes": ["install", "skip"],
+      "requires": {
+        "install": ["gate:install"]
+      },
+      "install": {
+        "profile": "bb",
+        "ramMiB": 4096,
+        "site": "BB_PUBLIC_URL",
+        "env": {
+          "BB_PUBLIC_URL": "https://bb.{domain}"
+        }
+      },
+      "verify": {
+        "install": "docker compose exec -T bb curl -fsS -o /dev/null http://127.0.0.1:38886/api/health"
+      }
+    },
+    {
+      "id": "orca",
+      "title": "Orca server",
+      "tier": "optional",
+      "group": "coding",
+      "processor": false,
+      "description": "Pair the Orca desktop app over an SSH tunnel to run agents on this server. (docs/coding-agents.md)",
+      "modes": ["install", "skip"],
+      "install": {
+        "profile": "orca",
+        "ramMiB": 4096
+      },
+      "verify": {
+        "install": "docker compose exec -T orca sh -c 'orca-ide status --json | grep -q reachable.:.true'"
+      }
+    },
+    {
       "id": "allure",
       "title": "Test reports (Allure)",
       "tier": "optional",

@@ -608,14 +608,16 @@ ${log('rollback')}`);
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
 const installsPaperclip = profiles.includes('paperclip');
 if (
-  installsPaperclip &&
   cfg('COMPOSE_FILE', '')
     .split(':')
     .some((file) => file.split('/').at(-1) === 'compose.permissive.yaml')
 ) {
-  die(
-    'Paperclip install is unavailable in the permissive stack. Select Connect (docs/app-builders.md).',
-  );
+  if (installsPaperclip)
+    die(
+      'Paperclip install is unavailable in the permissive stack. Select Connect (docs/app-builders.md).',
+    );
+  if (profiles.some((profile) => ['t3code', 'paseo', 'bb', 'orca'].includes(profile)))
+    die('Coding-agent consoles bundle proprietary CLIs. Skip them in the permissive stack.');
 }
 const s3Endpoint = env.S3_ENDPOINT?.replace(/\/+$/, '') ?? '';
 const paperclipStorage =
@@ -767,7 +769,7 @@ ${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' $
 (umask 077; ${put('secrets.env.next', targetSecrets)})
 (umask 077; cat secrets.env.next release.env.next > .env.next)
 ${staff ? 'docker compose -f compose.yaml.next --env-file .env.next config --quiet </dev/null' : ''}
-docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing </dev/null
+docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing --ignore-buildable </dev/null
 if grep -q '^STAFF_AGENT_SEATS=.' secrets.env.next; then
   docker compose -f compose.yaml.next --env-file .env.next run --no-deps --pull never --rm -T --entrypoint node api --input-type=module -e ${q(staffApiContract)} </dev/null >/dev/null 2>&1 ||
     { echo "candidate API image does not enforce current staff membership" >&2; exit 2; }

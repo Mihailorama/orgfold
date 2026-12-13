@@ -72,6 +72,10 @@ When Paperclip is installed, the backup overlay includes its configured
   memories, skills, schedules, the agent's files). If the agent's memory matters,
   `docker compose exec hermes hermes backup -o /opt/data/hermes-backup.zip` zips it (keys included:
   keep it private); copy that file off the server. `hermes import <zip>` restores it.
+- **[Coding-agent consoles](coding-agents.md)**. The `t3code_home`, `paseo_home`, `paseo_workspace`,
+  `bb_home` and `orca_home` volumes contain working files, threads, pairing state and agent logins.
+  Push branches to the repository. Archive these volumes separately with encryption if you need
+  unpushed changes or session history. A fresh home requires pairing and signing in again.
 - **Paperclip** ([ORGFOLD-158](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-158/)):
   the `paperclip_data` volume contains local worktrees and runtime state. Archive it
   separately if you need to recover those files. The database and object bucket are

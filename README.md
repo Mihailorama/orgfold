@@ -58,6 +58,12 @@ private setup link. Connect team email later, when you are ready to send invitat
   permissive-license twin of the whole stack, SBOMs + third-party notices, CI with gitleaks,
   osv-scanner, CodeQL, Dependabot.
 
+## Develop your product with agents
+
+Choose a [coding-agent console](docs/coding-agents.md) in **Stack** to work on a repository
+from a browser (T3 Code, Paseo or bb) or a paired Orca desktop. Each console runs on your
+server with its own code, agent logins and network.
+
 ## 5-minute quickstart
 
 Prerequisites: Docker, Node 22.18+ with pnpm (`corepack enable`), [uv](https://docs.astral.sh/uv/),

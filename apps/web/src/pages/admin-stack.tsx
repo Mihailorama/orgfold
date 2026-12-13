@@ -36,7 +36,7 @@ import { ModelSection, useAi } from '@/pages/admin-ai';
 
 type Mode = 'install' | 'connect' | 'skip';
 type Status = 'up' | 'down' | 'unchecked';
-type Group = 'app' | 'base' | 'product' | 'tools';
+type Group = 'app' | 'base' | 'product' | 'coding' | 'tools';
 type Component = {
   id: string;
   title: string;
@@ -145,7 +145,8 @@ export function AdminStackPage() {
 function StackBody({ stack }: { stack: Stack }) {
   const [focusedPlan, setFocusedPlan] = useState<string>();
   const used = stack.components.filter(inUse);
-  const free = stack.components.filter((c) => !inUse(c));
+  const consoles = stack.components.filter((c) => c.group === 'coding');
+  const free = stack.components.filter((c) => !inUse(c) && c.group !== 'coding');
   const count = (st: Status) => used.filter((c) => c.status === st).length;
   const ram = used.reduce((sum, c) => sum + (c.mode === 'install' ? (c.ramMiB ?? 0) : 0), 0);
   const titleOf = (id: string) => stack.components.find((c) => c.id === id)?.title ?? id;
@@ -262,6 +263,23 @@ function StackBody({ stack }: { stack: Stack }) {
             </section>
           ) : null;
         })}
+
+      {consoles.length > 0 && (
+        <section className="space-y-3" aria-labelledby="stack-coding">
+          <h2 id="stack-coding" className="text-lg font-semibold">
+            Coding-agent consoles
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Each console shares its projects and agent logins with everyone who can open it.
+          </p>
+          <Rows
+            rows={consoles}
+            titleOf={titleOf}
+            reported={stack.reported}
+            onPlanCreated={setFocusedPlan}
+          />
+        </section>
+      )}
 
       {free.length > 0 && (
         <section className="space-y-3" aria-labelledby="stack-add">

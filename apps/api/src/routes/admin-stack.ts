@@ -92,7 +92,7 @@ const Status = z.enum(['up', 'down', 'unchecked']);
 const Component = z.object({
   id: z.string(),
   title: z.string(),
-  group: z.enum(['app', 'base', 'product', 'tools']),
+  group: z.enum(['app', 'base', 'product', 'coding', 'tools']),
   description: z.string(),
   modes: z.array(Mode),
   mode: Mode.nullable(),
@@ -261,7 +261,8 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
             group:
               c.id === 'core'
                 ? ('app' as const)
-                : ((['base', 'product'] as const).find((g) => g === c.group) ?? ('tools' as const)),
+                : ((['base', 'product', 'coding'] as const).find((g) => g === c.group) ??
+                  ('tools' as const)),
             // Doc pointers help at setup, not here: "(Vaultwarden; docs/secrets.md)" -> "(Vaultwarden)".
             description: c.description
               .replace(/;\s*docs\/[\w./-]+/g, '')

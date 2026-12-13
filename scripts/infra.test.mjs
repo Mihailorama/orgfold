@@ -48,6 +48,38 @@ const answers = () => ({
     vault: { mode: 'skip' },
   },
 });
+test('coding consoles isolate shells and require staff sign-in for every browser origin', () => {
+  const compose = readFileSync(new URL('../compose.prod.yaml', import.meta.url), 'utf8');
+  const permissive = readFileSync(new URL('../compose.permissive.yaml', import.meta.url), 'utf8');
+  const a = answers();
+  for (const id of ['t3code', 'paseo', 'bb', 'orca']) {
+    const service = compose.split(`\n  ${id}:\n`)[1].split(/\n {2}\S/)[0];
+    assert.ok(service.includes(`networks: [${id}]`));
+    assert.match(service, /FROM \S+@sha256:[a-f0-9]{64}/);
+    assert.doesNotMatch(service, /docker\.sock/);
+    assert.ok(permissive.includes(`  ${id}: !reset null`));
+    a.components[id] = { mode: 'install' };
+    if (id === 'orca') {
+      assert.match(service, /ports: \["127\.0\.0\.1:6768:6768"\]/);
+      continue;
+    }
+    assert.doesNotMatch(service, /ports:/);
+    assert.ok(validateAnswers(a).some((error) => error.includes(id) && error.includes('gate')));
+    const site = readFileSync(new URL(`../deploy/sites/${id}.caddy`, import.meta.url), 'utf8');
+    assert.ok(site.includes(`import coding_console ${id}:`));
+  }
+  const caddy = readFileSync(new URL('../deploy/Caddyfile', import.meta.url), 'utf8');
+  assert.match(caddy, /\(coding_console\) \{.*?import gate_check\s+reverse_proxy/s);
+  a.components.gate = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const { env } = render(a, {});
+  assert.equal(env.T3CODE_PUBLIC_URL, 'https://code.app.example.com');
+  assert.equal(env.PASEO_PUBLIC_URL, 'https://paseo.app.example.com');
+  assert.equal(env.BB_PUBLIC_URL, 'https://bb.app.example.com');
+  assert.match(env.PASEO_PASSWORD, /^[a-f0-9]{32}$/);
+  assert.equal(render(a, env).env.PASEO_PASSWORD, env.PASEO_PASSWORD);
+});
+
 test('Paperclip gives native agent runs an API address inside the container (ORGFOLD-158)', () => {
   const compose = readFileSync(new URL('../compose.prod.yaml', import.meta.url), 'utf8');
   const paperclip = compose.split('\n  paperclip:\n')[1].split('\n  # ---', 1)[0];
@@ -569,6 +601,10 @@ test('the catalog covers every prod profile and example.env key', () => {
     'bolt',
     'hermes',
     'paperclip',
+    't3code',
+    'paseo',
+    'bb',
+    'orca',
     'allure',
     'reportportal',
     'openseo',
@@ -691,7 +727,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, linear skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, linear skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server

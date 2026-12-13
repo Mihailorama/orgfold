@@ -302,7 +302,7 @@ export function staffDeployment(env, compose) {
       .join('\n'),
   );
   const caddyNetworks =
-    /^ {4}networks: \[default, builders, tests, seo, agents(?:, paperclip)?\]$/m;
+    /^ {4}networks: \[default, builders, tests, seo, agents(?:, paperclip(?:, t3code, paseo, bb)?)?\]$/m;
   if (!caddyNetworks.test(compose))
     throw new Error('release does not support managed staff ingress');
   compose = compose.replace(

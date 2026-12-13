@@ -151,6 +151,39 @@ export const stack: { group: string; tools: Tool[] }[] = [
     ],
   },
   {
+    group: 'Coding-agent consoles',
+    tools: [
+      {
+        name: 'T3 Code',
+        role: 'review agent threads in a paired browser (unofficial integration, independent of T3 Tools)',
+        license: 'MIT (+ CLI terms)',
+        images: ['orgfold-t3code'],
+        href: 'https://github.com/pingdotgg/t3code',
+      },
+      {
+        name: 'Paseo',
+        role: 'run parallel worktrees behind staff sign-in and a password',
+        license: 'Apache-2.0 (+ CLI terms)',
+        images: ['orgfold-paseo'],
+        href: 'https://github.com/getpaseo/paseo',
+      },
+      {
+        name: 'bb',
+        role: 'an agent IDE in the browser (alpha)',
+        license: 'MIT (+ CLI terms)',
+        images: ['orgfold-bb'],
+        href: 'https://github.com/get-bb/bb',
+      },
+      {
+        name: 'Orca',
+        role: 'pair a desktop client over an SSH tunnel',
+        license: 'MIT (+ CLI terms)',
+        images: ['orgfold-orca'],
+        href: 'https://github.com/stablyai/orca',
+      },
+    ],
+  },
+  {
     group: 'Run',
     tools: [
       {

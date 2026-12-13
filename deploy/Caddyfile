@@ -29,6 +29,20 @@
 	reverse_proxy {args[0]}
 }
 
+# Coding consoles have shells. Keep the staff cookie out of their upstream requests.
+(coding_console) {
+	tls {$CADDY_TLS}
+	route {
+		import gate_check
+		reverse_proxy {args[0]} {
+			header_up -X-Auth-Request-User
+			header_up -X-Auth-Request-Email
+			header_up Cookie "(^|;[ ]*)_oauth2_proxy(_[0-9]+)?=[^;]*" ""
+			stream_timeout 30m
+		}
+	}
+}
+
 # Caddy exposes S3 data paths. IAM administration stays on SeaweedFS's private port.
 (s3_api) {
 	@iamPost {

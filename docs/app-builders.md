@@ -5,6 +5,8 @@ company's own server. Several builders are in the catalog side by side; the owne
 more from the console's Stack page (Add) or with `pnpm run infra -- add <id>`, and each person
 opens the one they like. Tracker: SAASSTARTER-104.
 
+For work on the product repository, see [Develop your product with coding agents](coding-agents.md).
+
 | Component   | What it is                                                                                                      | Where the code runs                      | Projects live               | RAM limit |
 | ----------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | --------------------------- | --------- |
 | `openhands` | [OpenHands](https://github.com/OpenHands/OpenHands) Agent Canvas (MIT): coding agents, a terminal and an editor | in its container on this server          | `openhands_projects` volume | 2 GiB     |

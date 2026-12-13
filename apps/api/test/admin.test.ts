@@ -242,6 +242,12 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(by.s3).toMatchObject({ mode: 'install', status: 'up', url: null }); // an API, not a UI
     expect(by.smtp).toMatchObject({ mode: 'connect', status: 'unchecked' });
     expect(by.crm).toMatchObject({ mode: 'skip', status: 'unchecked', group: 'product' });
+    expect(body.components.filter((c) => c.group === 'coding').map((c) => c.id)).toEqual([
+      't3code',
+      'paseo',
+      'bb',
+      'orca',
+    ]);
     expect(by.backups).toBeUndefined(); // not available yet in config/components.json
     expect(by.n8n).toBeUndefined(); // each organization manages its own webhook destinations
     expect(body.organizationIntegrations).toEqual([
