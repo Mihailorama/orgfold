@@ -75,7 +75,7 @@ Agents read files, people read pages. So the team keeps one source and two views
 
 A wiki with an open API lets an agent refresh pages from git automatically. Docmost Community has
 no public REST API (it is in the paid edition), so with the installed wiki the refresh is manual.
-or scripted against its internal endpoints. [ORGFOLD-159](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-159/)
+[ORGFOLD-159](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-159/)
 
 ## Usage data
 
