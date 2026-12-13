@@ -103,9 +103,10 @@ one shared vault lock. So the team's agents follow these rules:
 
 1. If a tool has a CLI or a plain API, skills call it directly instead of loading a global MCP.
    Examples: the GitLab CLI (`glab`), the GitHub CLI (`gh`), the OpenSEO CLI.
-2. Search goes through one wrapper for all search engines and scraping through one wrapper for
-   all fetch and scraping providers. Skills call the wrapper, never an individual vendor, so
-   changing a vendor is one config change.
+2. Search goes through one search wrapper ([enrichfold](https://github.com/Mihailorama/enrichfold),
+   `enrichfold search "q" --json`) and scraping through one scraping wrapper
+   ([scrapefold](https://github.com/Mihailorama/scrapefold), `scrapefold fetch <url>`). Skills call
+   the wrapper, never an individual vendor, so changing a vendor is one config change.
 3. Keep an MCP only when nothing else covers it, and prefer one shared server over HTTP (no
    process per session). A remote MCP that needs secret headers gets them from a headers helper,
    not from a local proxy process. A product that offers MCP exposes one unified server, as
