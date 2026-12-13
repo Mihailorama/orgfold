@@ -94,4 +94,29 @@ browser console networks. The containers can reach external model providers and 
 Treat repository contents and instructions as untrusted input. Push branches to the remote
 and [archive local volumes separately](backups.md) to preserve unpushed changes and sessions.
 
+## Give agents tools: CLI or API first, one MCP per product
+
+Every stdio MCP server runs as its own process in each agent session, and its tool list loads
+into every context. On one dev server with 18 sessions, search MCPs alone took about 100
+processes and 5.8 GB of RAM (measured 2026-12-13), and their secret-loading launchers queued on
+one shared vault lock. So the team's agents follow these rules:
+
+1. If a tool has a CLI or a plain API, skills call it directly instead of loading a global MCP.
+   Examples: the GitLab CLI (`glab`), the GitHub CLI (`gh`), the OpenSEO CLI.
+2. Search goes through one wrapper for all search engines and scraping through one wrapper for
+   all fetch and scraping providers. Skills call the wrapper, never an individual vendor, so
+   changing a vendor is one config change.
+3. Keep an MCP only when nothing else covers it, and prefer one shared server over HTTP (no
+   process per session). A remote MCP that needs secret headers gets them from a headers helper,
+   not from a local proxy process. A product that offers MCP exposes one unified server, as
+   Orgfold does at `/mcp` ([mcp.md](mcp.md)).
+4. Keys live in a mode-0600 env file outside git, mirrored in the [vault](secrets.md). Tools read
+   the vault only when that file is missing or a key is rejected, never per call.
+5. Headless agent runs that need no MCP start with MCP off (Claude Code: `--strict-mcp-config`
+   with no config).
+6. When the host feels slow, remember that load average counts the run queue, not busy cores.
+   Measure per cgroup: system services, user sessions and containers apart. Container
+   healthchecks every 2-3 s cost a `docker exec` each (containerd used about 1.3 cores for 15
+   containers); use `interval: 30s` with `start_interval: 2s`.
+
 [ORGFOLD-128 · Coding-agent consoles](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-128/)
