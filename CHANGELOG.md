@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0](https://github.com/Mihailorama/orgfold/compare/v0.4.0...v0.5.0) (2026-12-13)
+
+
+### Features
+
+* add Paperclip agent teams behind staff sign-in ([#156](https://github.com/Mihailorama/orgfold/issues/156)) ([cdff886](https://github.com/Mihailorama/orgfold/commit/cdff8861c5541b182894252405720cfca0258e1b))
+* add T3 Code, Paseo, bb and Orca to the Stack console ([#157](https://github.com/Mihailorama/orgfold/issues/157)) ([2a80aa9](https://github.com/Mihailorama/orgfold/commit/2a80aa935d37652d0ef554b51f55d205f3e8d8c0))
+* install Orgfold from a Mac, give staff isolated agent workspaces with scoped access, and connect more company tools from Stack ([#151](https://github.com/Mihailorama/orgfold/issues/151)) ([c3dd476](https://github.com/Mihailorama/orgfold/commit/c3dd476cbd013e6bc9a0a801fb069e6e2abad634))
+
 ## [0.4.0](https://github.com/Mihailorama/orgfold/compare/v0.3.0...v0.4.0) (2026-11-23)
 
 
