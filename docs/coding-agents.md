@@ -120,4 +120,8 @@ one shared vault lock. So the team's agents follow these rules:
    healthchecks every 2-3 s cost a `docker exec` each (containerd used about 1.3 cores for 15
    containers); use `interval: 30s` with `start_interval: 2s`.
 
+Wiki page for these rules (reading view, this file stays the source; see the knowledge-base
+practice in [wiki.md](wiki.md)):
+[Plane ORGFOLD, Инструменты агентов](https://tasks.aiagentlbs.com/sg/projects/897513de-3ffc-4ed6-87f1-577a0bad3b78/pages/b832ed5b-e662-404b-bbcf-1df01a4e809d/).
+
 [ORGFOLD-128 · Coding-agent consoles](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-128/)
