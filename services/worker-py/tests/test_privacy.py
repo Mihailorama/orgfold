@@ -250,7 +250,14 @@ async def person(pool: asyncpg.Pool, acts: PrivacyActivities) -> dict[str, str]:
     prefix = await ai_call(
         pool, acts.ai_content, org_id, uid, datetime.now(UTC) + timedelta(days=30)
     )
-    return {"uid": uid, "org": org_id, "file": file_key, "ai": prefix, "attachment": attachment}
+    return {
+        "uid": uid,
+        "org": org_id,
+        "file": file_key,
+        "ai": prefix,
+        "attachment": attachment,
+        "project": project,
+    }
 
 
 async def new_request(
@@ -276,6 +283,16 @@ async def test_user_export_zip(
     client, acts, fake = env
     monkeypatch.setattr(settings, "EMAIL_TASK_QUEUE", TASK_QUEUE)  # the fake mailer above
     p = await person(pool, acts)
+    draft = await in_org(
+        pool,
+        p["org"],
+        "insert into staff_project_drafts (org_id, project_id, author_id, grant_digest,"
+        " previous_description, description) values ($1, $2, $3, 'fixture-grant',"
+        " 'company-private', 'new proposal') returning id",
+        p["org"],
+        p["project"],
+        p["uid"],
+    )
     req = await new_request(pool, "export", "user", p["uid"], datetime.now(UTC))
     mail = SendEmail("data-export-ready", "a@example.com", "Ready", "<p>x</p>", "x")
     req = dataclasses.replace(req, email=mail)
@@ -304,6 +321,9 @@ async def test_user_export_zip(
     # Secrets never leave the database, not even towards their owner.
     assert "password" not in json.loads(z.read("db/account.json"))[0]
     assert "token" not in json.loads(z.read("db/session.json"))[0]
+    draft_rows = json.loads(z.read("db/staff_project_drafts.json"))
+    assert len(draft_rows) == 1 and draft_rows[0]["id"] == str(draft[0]["id"])
+    assert not {"description", "previous_description", "grant_digest"} & draft_rows[0].keys()
     assert json.loads(z.read("db/audit_log.json"))[0]["ip"] == "192.0.2.1"
     assert z.read(f"files/attachments/{p['attachment']}-_cv.txt") == b"hello"
     chatwoot = json.loads(z.read("tools/chatwoot.json"))

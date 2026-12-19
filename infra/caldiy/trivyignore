@@ -1,3 +1,6 @@
 # linux-libc-dev (kernel headers in the Debian base): ksmbd heap overflow in the kernel itself.
 # Found 2026-11-15; the container runs on the host's kernel. Drop once the base image has 6.1.192.
 CVE-2026-99083
+# linux-libc-dev: IPv6 fragment firewall bypass in the kernel itself. Found 2026-12-10; same reason,
+# the container runs on the host's kernel. Drop once the base image has 6.1.194.
+CVE-2026-139281

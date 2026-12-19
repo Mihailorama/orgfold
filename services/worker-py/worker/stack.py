@@ -8,10 +8,9 @@ through workflow arguments.
 """
 
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import asyncpg
 from temporalio import activity
@@ -19,6 +18,7 @@ from temporalio import activity
 from worker import prompts
 from worker.activities import ModelChoice
 from worker.ai import Gateway, Message, ModelNotAllowed
+from worker.stack_draft import parse_plan
 from worker.tracker import obj
 
 PURPOSE = "stack.plan"
@@ -49,7 +49,9 @@ def load_catalog(path: Path) -> list[dict[str, Any]]:
         }
         for c in json.loads(path.read_text())["components"]
         # The base (core, database, S3, mail) changes only through `pnpm run infra`.
-        if c.get("available") is not False and c.get("tier") != "core"
+        if c.get("available") is not False
+        and c.get("plan") is not False
+        and c.get("tier") != "core"
     ]
 
 
@@ -68,32 +70,6 @@ def plan_input(catalog: list[dict[str, Any]], modes: dict[str, str], request: st
         f"How each component runs now:\n{json.dumps(now)}\n\n"
         f"Request:\n{request}"
     )
-
-
-def parse_plan(
-    text: str, catalog: list[dict[str, Any]], modes: dict[str, str]
-) -> tuple[str, list[dict[str, str]]] | None:
-    """(reply, actions) from the model's JSON, or None when it is not usable. Actions outside the
-    catalog, with a mode it does not list, or that change nothing are dropped."""
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    try:
-        get = obj(json.loads(match.group(0)) if match else None)
-    except json.JSONDecodeError:
-        return None
-    reply = str(get.get("reply") or "").strip()[:2000]
-    if not reply:
-        return None
-    by_id = {c["id"]: c for c in catalog}
-    actions: list[dict[str, str]] = []
-    raw: object = get.get("actions")
-    for item in cast(list[Any], raw) if isinstance(raw, list) else []:
-        a = obj(item)
-        c, mode = by_id.get(str(a.get("component"))), str(a.get("mode"))
-        if c is None or mode not in c["modes"] or modes.get(c["id"], "skip") == mode:
-            continue
-        if all(x["component"] != c["id"] for x in actions):
-            actions.append({"component": c["id"], "mode": mode})
-    return reply, actions
 
 
 class StackActivities:
@@ -120,12 +96,12 @@ class StackActivities:
             return row["status"] if row else "missing"
         model = self.model or await self._console_model()
         if self.ai is None or model is None:
-            how = "connect a model on the console's first step (Connect a model)"
+            how = "connect a model in the Model section on the Stack page"
             await self._finish(p, "off", f"The planning agent is off: {how}.", [], None)
             return "off"
         if not self.ai_org_id:
             self.ai_org_id = await self._console_org()
-        modes = parse_modes(row["stack_version"])
+        modes = parse_modes(row["stack_version"].split("\n", 1)[-1])
         try:
             result = await self._call(row, modes, model)
         except ModelNotAllowed as e:  # configuration, not a passing failure: say what to fix

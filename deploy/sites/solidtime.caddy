@@ -1,0 +1,8 @@
+# ORGFOLD-99: operator perimeter. Solidtime owns its own accounts and sessions.
+{$SOLIDTIME_URL} {
+	tls {$CADDY_TLS}
+	route {
+		import gate_check
+		reverse_proxy solidtime:8000
+	}
+}

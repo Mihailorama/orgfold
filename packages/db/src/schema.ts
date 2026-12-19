@@ -58,6 +58,27 @@ export const projects = pgTable(
   ],
 );
 
+// ORGFOLD-142: only the owner can publish the exact staff proposal after review.
+export const staffProjectDrafts = pgTable(
+  'staff_project_drafts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: orgId(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    authorId: text('author_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    grantDigest: text('grant_digest').notNull(),
+    previousDescription: text('previous_description'),
+    description: text('description').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+  },
+  (t) => [index().on(t.orgId, t.projectId, t.createdAt), index().on(t.authorId), tenantIsolation()],
+);
+
 /**
  * One row per LLM call, written by the worker's `ai.call_llm` gateway. Append-only: the app
  * role gets no UPDATE/DELETE on it (packages/db/src/migrate.ts). Prompt and completion
@@ -491,7 +512,7 @@ export const telegramSupportLinks = pgTable('telegram_support_links', {
  * Stack console plans (docs/admin.md "Plan a change"): an operator's request, the agent's plan
  * made only of catalog actions (config/components.json), and its approval. Not tenant-scoped:
  * the stack is the operator's. A plan is bound to the stack it was made for (`stackVersion`,
- * a hash of STACK_MODES); `pnpm run infra -- apply <id>` reads it over SSH and marks it applied.
+ * the installed configuration fingerprint); `pnpm run infra -- apply <id>` reads it over SSH and marks it applied.
  */
 export const stackPlans = pgTable(
   'stack_plans',
@@ -517,11 +538,14 @@ export const stackPlans = pgTable(
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
     approvedBy: text('approved_by').references(() => user.id, { onDelete: 'set null' }),
     approvedAt: timestamp('approved_at', { withTimezone: true }),
+    /** ORGFOLD-98: an operator CLI has claimed the exact approved plan. */
+    applyRunId: uuid('apply_run_id'),
     appliedAt: timestamp('applied_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index().on(t.createdAt),
+    uniqueIndex('stack_plans_one_apply').on(sql`(1)`).where(sql`${t.applyRunId} is not null`),
     check(
       'stack_plans_status',
       sql`${t.status} in ('drafting','ready','failed','off','approved','applied')`,

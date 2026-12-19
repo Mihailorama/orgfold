@@ -15,3 +15,21 @@ reason = """picomatch ReDoS on crafted extglob patterns, no fixed version yet. I
 and test tools (Astro, Vite, Vitest, tinyglobby) on glob patterns from our own config, never on \
 input from users; the API reaches it only through better-auth's vitest peer, never loaded at runtime. \
 Drop when a fixed picomatch is released and the lockfile picks it up."""
+
+[[IgnoredVulns]]
+id = "GHSA-2xp8-p559-r942"
+ignoreUntil = 2027-02-01
+reason = """css-what 7.x arrives only through svgo in Astro's site build (fix is in the 8.x major), \
+where it parses selectors from our own SVG files, never user input."""
+
+[[IgnoredVulns]]
+id = "GHSA-4x64-245j-54h4"
+ignoreUntil = 2027-02-01
+reason = """css-what 7.x arrives only through svgo in Astro's site build (fix is in the 8.x major), \
+where it parses selectors from our own SVG files, never user input."""
+
+[[IgnoredVulns]]
+id = "GHSA-9j36-46c5-8qff"
+ignoreUntil = 2027-02-01
+reason = """css-what 7.x arrives only through svgo in Astro's site build (fix is in the 8.x major), \
+where it parses selectors from our own SVG files, never user input."""

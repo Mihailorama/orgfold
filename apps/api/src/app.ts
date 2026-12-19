@@ -16,6 +16,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { Redis } from 'ioredis';
 import { z } from 'zod';
+import { companyLogoUrl } from '../../../config/company-logo.ts';
 import { auth, ssoEnabled } from './auth.ts';
 import { db } from './db.ts';
 import { allowedOrigins, env } from './env.ts';
@@ -41,7 +42,27 @@ import { securityRoutes } from './routes/security.ts';
 import { supportHookRoutes, supportRoutes } from './routes/support.ts';
 import { webhookRoutes } from './routes/webhooks.ts';
 import { redactUrl } from './sentry.ts';
-import { bearerToken } from './tenant.ts';
+import { ssoClientIds } from './sso.ts';
+import {
+  findStaffSources,
+  proposeStaffProjectDraft,
+  readStaffProject,
+  readStaffTable,
+  STAFF_ACCESS_CONTRACT,
+  STAFF_AGENT_CLIENT,
+  STAFF_SEAT,
+  StaffDraftInput,
+  StaffDraftReceipt,
+  StaffProject,
+  StaffSourceQuery,
+  StaffSourceSearch,
+  StaffTable,
+  StaffTableFilename,
+  StaffWorkspace,
+  staffWorkspaceAssignments,
+  staffWorkspaceGroup,
+} from './staff-sso.ts';
+import { bearerToken, httpError, requireRole } from './tenant.ts';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -219,8 +240,18 @@ export async function buildApp() {
   // Public: tells the sign-in page whether to offer "Sign in with SSO".
   app.get(
     '/api/auth-config',
-    { schema: { response: { 200: z.object({ sso: z.boolean(), appName: z.string() }) } } },
-    async () => ({ sso: ssoEnabled, appName: env.APP_NAME }),
+    {
+      schema: {
+        response: {
+          200: z.object({ sso: z.boolean(), appName: z.string(), logoUrl: z.url().optional() }),
+        },
+      },
+    },
+    async () => ({
+      sso: ssoEnabled,
+      appName: env.APP_NAME,
+      logoUrl: companyLogoUrl(env.APP_LOGO_URL, env.S3_PUBLIC_ORIGIN, env.BETTER_AUTH_URL),
+    }),
   );
   authRoute('/api/auth/*', 300, ['GET', 'POST']);
   // OAuth clients (the tools, docs/sso.md) post forms to these; scoped so other routes keep theirs.
@@ -360,6 +391,178 @@ export async function buildApp() {
   await app.register(unsubscribeRoutes, { prefix: '/api/unsubscribe' });
   await app.register(mcpRoutes);
   await app.register(rewardRoutes, { prefix: '/internal/rewards' });
+  app.get(
+    '/internal/staff-agents/:seat/check',
+    {
+      schema: { hide: true, params: z.object({ seat: z.string().regex(STAFF_SEAT) }) },
+    },
+    async (req, reply) => {
+      reply.header('x-orgfold-staff-access', STAFF_ACCESS_CONTRACT);
+      if (!ssoClientIds.has(STAFF_AGENT_CLIENT)) return reply.code(404).send();
+      reply.header('cache-control', 'no-store');
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send();
+      const info = await auth.api.oauth2UserInfo({
+        headers: new Headers({ authorization: `Bearer ${token}` }),
+        asResponse: true,
+      });
+      if (!info.ok) return reply.code(403).send();
+      const result = z.object({ groups: z.array(z.string()) }).safeParse(await info.json());
+      return reply
+        .code(
+          result.success && result.data.groups.includes(staffWorkspaceGroup(req.params.seat))
+            ? 204
+            : 403,
+        )
+        .send();
+    },
+  );
+  app.get(
+    '/api/staff-agents/access',
+    { preHandler: requireRole('owner'), schema: { response: { 200: z.array(StaffWorkspace) } } },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      return staffWorkspaceAssignments(req.tenant.orgId);
+    },
+  );
+  app.post(
+    '/api/staff-agents/sources/search',
+    {
+      config: {
+        rateLimit: {
+          max: env.API_KEY_RATE_LIMIT_PER_MINUTE,
+          timeWindow: '1 minute',
+          keyGenerator: (req) => {
+            const token = bearerToken(req);
+            return token
+              ? `staff-sources:${createHash('sha256').update(token).digest('hex')}`
+              : req.ip;
+          },
+        },
+      },
+      schema: {
+        hide: true,
+        body: StaffSourceQuery,
+        response: {
+          200: StaffSourceSearch,
+          401: z.object({ error: z.string() }),
+          404: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send({ error: 'unauthorized' });
+      const sources = await findStaffSources(token, req.body.query).catch(() => {
+        // Drizzle query errors may contain search terms and the entire grant as parameters.
+        throw httpError(503, 'Could not search company sources');
+      });
+      return sources ? reply.send(sources) : reply.code(404).send({ error: 'not found' });
+    },
+  );
+  app.get(
+    '/api/staff-agents/projects/:projectId',
+    {
+      schema: {
+        hide: true,
+        params: z.object({ projectId: z.uuid() }),
+        response: {
+          200: StaffProject,
+          401: z.object({ error: z.string() }),
+          404: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send({ error: 'unauthorized' });
+      const project = await readStaffProject(token, req.params.projectId);
+      return project ? reply.send(project) : reply.code(404).send({ error: 'not found' });
+    },
+  );
+  app.get(
+    '/api/staff-agents/projects/:projectId/tables/:tableId?',
+    {
+      config: {
+        rateLimit: {
+          max: env.API_KEY_RATE_LIMIT_PER_MINUTE,
+          timeWindow: '1 minute',
+          keyGenerator: (req) => {
+            const token = bearerToken(req);
+            return token
+              ? `staff-table:${createHash('sha256').update(token).digest('hex')}`
+              : req.ip;
+          },
+        },
+      },
+      schema: {
+        hide: true,
+        params: z.object({ projectId: z.uuid(), tableId: z.uuid().optional() }),
+        querystring: z.object({ filename: StaffTableFilename.optional() }),
+        response: {
+          200: StaffTable,
+          400: z.object({ error: z.string() }),
+          401: z.object({ error: z.string() }),
+          404: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send({ error: 'unauthorized' });
+      const { projectId, tableId } = req.params;
+      const { filename } = req.query;
+      const selector =
+        tableId && !filename ? { tableId } : filename && !tableId ? { filename } : null;
+      if (!selector)
+        return reply.code(400).send({ error: 'Provide exactly one of tableId or filename' });
+      const table = await readStaffTable(token, projectId, selector).catch(() => {
+        throw httpError(503, 'Could not read company table');
+      });
+      return table ? reply.send(table) : reply.code(404).send({ error: 'not found' });
+    },
+  );
+  app.post(
+    '/api/staff-agents/projects/:projectId/drafts',
+    {
+      config: {
+        rateLimit: {
+          max: env.API_KEY_RATE_LIMIT_PER_MINUTE,
+          timeWindow: '1 minute',
+          keyGenerator: (req) => {
+            const token = bearerToken(req);
+            return token
+              ? `staff-draft:${createHash('sha256').update(token).digest('hex')}`
+              : req.ip;
+          },
+        },
+      },
+      schema: {
+        hide: true,
+        params: z.object({ projectId: z.uuid() }),
+        body: StaffDraftInput,
+        response: {
+          201: StaffDraftReceipt,
+          401: z.object({ error: z.string() }),
+          404: z.object({ error: z.string() }),
+          409: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      const token = bearerToken(req);
+      if (!token) return reply.code(401).send({ error: 'unauthorized' });
+      const draft = await proposeStaffProjectDraft(token, req.params.projectId, req.body);
+      if (!draft) return reply.code(404).send({ error: 'not found' });
+      if ('conflict' in draft) {
+        return reply.code(409).send({ error: 'Read the latest project before proposing a change' });
+      }
+      return reply.code(201).send(draft);
+    },
+  );
   await app.register(referralRoutes, { prefix: '/api/referrals' });
   app.get('/openapi.json', { schema: { hide: true } }, async () => app.swagger());
   // Same spec under /api, which the web origin proxies: what API customers can reach.

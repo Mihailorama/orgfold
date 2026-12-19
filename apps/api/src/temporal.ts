@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { Client, Connection, WorkflowExecutionAlreadyStartedError } from '@temporalio/client';
+import {
+  Client,
+  Connection,
+  WorkflowExecutionAlreadyStartedError,
+  WorkflowNotFoundError,
+} from '@temporalio/client';
 import { OpenTelemetryWorkflowClientInterceptor } from '@temporalio/interceptors-opentelemetry/lib/client';
 import type { BillingEvent } from './billing/provider.ts';
 import type { EmailKind } from './email.ts';
@@ -33,13 +38,18 @@ export type ProjectCreated = {
 };
 export const projectWorkflowId = (projectId: string) => `project-created-${projectId}`;
 
-/** Starts a workflow at most once per id. Returns false if that id already ran (or runs). */
-async function startOnce(type: string, workflowId: string, arg: object): Promise<boolean> {
+/** Starts one active workflow per id, optionally allowing reuse after an unsuccessful run. */
+async function startOnce(
+  type: string,
+  workflowId: string,
+  arg: object,
+  retryFailed = false,
+): Promise<boolean> {
   try {
     await (await temporal()).workflow.start(type, {
       taskQueue: env.TEMPORAL_TASK_QUEUE,
       workflowId,
-      workflowIdReusePolicy: 'REJECT_DUPLICATE',
+      workflowIdReusePolicy: retryFailed ? 'ALLOW_DUPLICATE_FAILED_ONLY' : 'REJECT_DUPLICATE',
       args: [arg],
     });
     return true;
@@ -110,7 +120,14 @@ export async function queueTelegramUpdate(u: TelegramUpdate) {
 }
 /** CRM sync (docs/crm.md). Contract with services/worker-py (worker/crm.py, CrmEvent). Ids only. */
 export type CrmEvent = {
-  kind: 'user.created' | 'org.created' | 'signal' | 'support.conversation' | 'booking';
+  kind:
+    | 'user.created'
+    | 'org.created'
+    | 'signal'
+    | 'support.conversation'
+    | 'booking'
+    | 'tawk.chat'
+    | 'solidtime.report';
   /** Source event id: the workflow id and the CRM note's appEventId, so it is applied once. */
   eventId: string;
   userId?: string;
@@ -120,11 +137,38 @@ export type CrmEvent = {
   conversationId?: number;
   /** Booking: the S3 key of the webhook's booking fields, written by the API (routes/crm.ts). */
   bookingKey?: string;
+  supportKey?: string;
+  solidtimeKey?: string;
+  solidtimeCompanyId?: string;
 };
 export const crmWorkflowId = (eventId: string) => `crm-${eventId}`;
+export async function crmExecutionStatus(eventId: string) {
+  try {
+    const { status } = await (await temporal()).workflow
+      .getHandle(crmWorkflowId(eventId))
+      .describe();
+    return status.name;
+  } catch (err) {
+    if (err instanceof WorkflowNotFoundError) return null;
+    throw err;
+  }
+}
+export async function crmDeliveryStatus(eventId: string) {
+  const status = await crmExecutionStatus(eventId);
+  if (status === null) return null;
+  if (status === 'COMPLETED') return 'delivered';
+  if (status === 'RUNNING' || status === 'CONTINUED_AS_NEW') return 'queued';
+  return 'failed';
+}
+export const crmEventSeen = async (eventId: string) => (await crmDeliveryStatus(eventId)) !== null;
 /** The worker writes to the CRM, or only logs without TWENTY_API_URL/KEY (dry run). */
 export const startCrmSync = (e: CrmEvent) =>
-  startOnce('CrmSyncWorkflow', crmWorkflowId(e.eventId), e);
+  startOnce(
+    'CrmSyncWorkflow',
+    crmWorkflowId(e.eventId),
+    e,
+    e.kind === 'solidtime.report' || e.kind === 'tawk.chat',
+  );
 
 /**
  * Contract with services/worker-py (worker/tracker.py): a redacted tracker item whose title and

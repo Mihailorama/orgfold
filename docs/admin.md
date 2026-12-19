@@ -57,28 +57,60 @@ the account's role to `user`.
 - **Stack**: every available component of `config/components.json` (its `title`), grouped as
   application, base, product tools and team tools, with how it runs here (on this server,
   connected, not added) and whether it answers now: the database and Redis by a query, S3 by
-  `HeadBucket`, an on-box tool by a request to its public address (`install.site`; below 500 is
-  running, a sign-in redirect included), checked on load, every minute and on "Check again".
+  `HeadBucket`, an on-box tool by a request to its public address (`install.site`).
+  A successful response or a redirect with a destination passes the address check.
+  Stack checks on load, every minute and on "Check again".
   Every probe gives up after 3 seconds. A connected database or S3 is checked the same way; mail
   and other connected services say "Not checked here" (`pnpm run infra -- verify` checks them).
   On-box tools are reached at their public address from the API container, so the server must
-  reach its own public IP (true on ordinary VPS hosts); "Open" is offered for those tools. The company block shows `APP_NAME`, the app's address and `MAIL_FROM`. How each component
+  reach its own public IP (true on ordinary VPS hosts); "Open" is offered for those tools. The
+  company block shows the installation name and mark, the app's address and `MAIL_FROM`. The
+  same mark appears on the sign-in page and the operator console.
+  **Organization integrations** links to the current organization's settings for tools such as
+  [n8n](public-api.md#connect-an-n8n-workflow) when the operator also administers that organization.
+  [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
+  How each component
   runs comes from `STACK_MODES`, which `pnpm run infra` writes (no secrets); a server set up
   before it was added shows a note to run setup (which also deploys the newest release). The page changes nothing on the servers:
   "Add" and "Change" offer each mode as a button ("Install on this server", "Connect the existing
   one", "Remove from the stack"), which makes a ready plan of that one action without the agent
   (like a marketplace's Install), and the `pnpm run infra -- add <id>` command as the other way
   (SAASSTARTER-98).
+- **Stack, Release** shows the API's running release, using the image digest for a digest-only
+  deployment. Enter the environment name to copy the plan, apply and verify commands for its
+  saved answers in the management checkout. A source installation builds the checked-out commit. A registry
+  installation uses the version selected in those answers. Use the release pipeline for
+  CI-managed deployments. During an unsuccessful
+  activation, the running release can differ from the last verified release. Use
+  `pnpm run deploy -- <environment> --status` and the [deployment runbook](deploy.md) to recover.
+- **Stack, Backups** lists SSH commands for installations that use the backup overlay.
+  Run `pnpm run infra -- backup [environment]` from the management checkout to back up Postgres
+  and copy application objects. Run `pnpm run infra -- verify-backup [environment]` to restore
+  Postgres to a temporary instance and compare it with the source. See [Backups and restore](backups.md).
+  [ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)
 - **Stack, Plan a change**: the operator writes what the company needs; the planning agent
   (purpose `stack.plan`, docs/ai/stack.plan.md, worker/stack.py) answers with a reply and a plan
   made only of catalog actions (a component and one of its modes) outside the base: the app, the
   database, S3 and mail change only through `pnpm run infra`. Nothing changes
   on the servers from the page: "Approve plan" needs a sign-in of the last 10 minutes (email code
-  and TOTP) and the stack the plan was made for (`STACK_MODES` unchanged since), and writes
+  and TOTP) and the same installed configuration the plan was made for, and writes
   `operator.stack_plan.approved`. Then `pnpm run infra -- apply <id>` on the admin's machine reads
   the plan over SSH (`apps/api/src/stack-plan.ts` in the API container: SSH is the authorization),
-  checks the same three things again (a re-run after a failed apply resumes the same plan), asks for any address or key a `connect` still needs, shows the
-  infrastructure plan, applies it once and marks it applied.
+  checks the approval and stack again and shows
+  the infrastructure plan. Before making changes it claims that exact approval. The deploy
+  checks the configuration and image manifest again after acquiring the installation lock.
+  A component plan keeps the installed application images. Only one
+  plan can be in Applying at a time, and its connection fields cannot be edited while
+  claimed. After component verification, the CLI promotes the release for future rollback
+  and marks the plan applied (ORGFOLD-98).
+  Configure the model separately through the agents' model settings or `pnpm run infra -- add llm`.
+  A failed component check keeps the previous verified release and leaves the local config
+  unchanged. Roll back to that release before reusing the approval. After an interruption
+  or uncertain deploy failure, the claim stays in Applying.
+  Inspect the server and confirm the previous deploy has stopped before you clear it.
+  In the deploy directory on the target, run
+  `docker compose exec -T api node apps/api/src/stack-plan.ts release <plan-id> <apply-attempt-id>`
+  using the attempt ID printed by the original run. Retry the approved plan from the CLI.
   Each action is a card; a `connect` card takes its address and keys on the page (the catalog's
   `connect` fields, except the model's own), the way Lovable and v0 ask for a secret in their
   chats: `PUT /api/admin/stack/plans/:id/connect/:component` (audited
@@ -86,19 +118,28 @@ the account's role to `user`.
   (WEBHOOK_ENCRYPTION_KEYS, bound to plan, component and field), and the page shows only a
   secret's last 4 characters; values changed after approval send the plan back to approval. They never reach the agent, and a request that looks like it carries
   a key (known key shapes, a URL with a password) is refused before it does. Apply takes them
-  (secrets join the run's secrets, never the answers file; `INFRA_<KEY>` still wins) and clears
+  (secrets join the run's secrets, never the answers file, and overrides require new approval) and clears
   them when it marks the plan applied.
   A connect card, and the Add dialog of a component that can be connected, list "No account yet?"
   services with a free or cheap tier (`offers` in config/components.json: name, pricing page, the
   tier in a few words, the day it was checked); `pnpm run infra` prints the same list when you
   choose to connect. Terms drift: `pnpm check:components` warns about an offer checked over 6
   months ago, and the check is redone against the vendor's pricing page. Plans are `stack_plans` rows (not
-  tenant data). It thinks with the model connected on the console's first step (below), or the one
-  `AI_STACK_PLAN_*` name; without one it answers "Agent off". Its AI calls are audited under
-  `STACK_AI_ORG_ID`, or an "Operator console" organization the worker makes on first use.
-- **Connect a model** (the console's first step, then "Model" on the Stack page): until a model is
-  connected, `/admin` opens on this step, as an agent's setup starts (`Skip for now` hides it for
-  the browser session). The operator picks a vendor (one card with its logo each: OpenAI,
+  tenant data). When both `AI_STACK_PLAN_PROVIDER` and `AI_STACK_PLAN_MODEL` are set, the planner
+  uses that pair. Otherwise it uses the model connected in **Stack → Model**. If the worker has
+  no model, the submitted request appears in the plan list as **Agent off**. AI calls are audited
+  under `STACK_AI_ORG_ID` or an "Operator console" organization the worker makes on first use.
+- **Zulip → Stack** ([ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/)).
+  In the team's Zulip, add an **Outgoing webhook** bot using the Zulip format and set its endpoint
+  to `https://<app-domain>/api/hooks/zulip`. Connect **Team chat (Zulip)** in Stack or run
+  `pnpm run infra -- add zulip`. Use the webhook token from the bot's `zuliprc`.
+  A mention or direct message returns a link to Stack. The webhook discards the chat text and
+  does not give the bot access to the planner or deploy tools. Stack still checks the operator's
+  account and approval. `pnpm run infra -- verify` checks the receiver locally. Mention the bot
+  from Zulip to confirm delivery. [Zulip outgoing webhooks](https://zulip.com/help/outgoing-webhooks)
+- **Connect a model**: Stack is available while model setup is deferred. Its **Model** section
+  opens the same form as the setup prompt on `/admin`. **Skip for now** hides that prompt for the
+  browser session. The operator picks a vendor (one card with its logo each: OpenAI,
   Anthropic, Google), then how: a **ChatGPT subscription** ("Sign in with ChatGPT" shows a sign-in
   link and a one-time code; llm-cli runs `codex login --device-auth` on the server and keeps the
   login, refreshed tokens included), a **Claude subscription** (they run `claude setup-token` on

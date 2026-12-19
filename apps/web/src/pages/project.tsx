@@ -1,9 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { Check, Download, FileText, Pencil, ThumbsDown, ThumbsUp, Upload } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileText,
+  Pencil,
+  ThumbsDown,
+  ThumbsUp,
+  Upload,
+} from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AiBadge } from '@/components/ai-badge';
+import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { PageContainer, PageHeader } from '@/components/patterns/page-header';
 import { ErrorState, QueryView } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
@@ -22,6 +32,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { aiFeedback, track } from '@/lib/analytics';
 import { type Attachment, client, formatBytes, formatDate, ok, type Project } from '@/lib/api';
+import { authClient } from '@/lib/auth';
+import { isStaffTable, MAX_STAFF_TABLE_BYTES } from '../../../../config/staff-table';
 
 async function upload(projectId: string, file: File) {
   const { uploadUrl } = await ok(
@@ -45,6 +57,95 @@ async function upload(projectId: string, file: File) {
 
 /** The AI summary with human oversight: confirm it, or correct it (both are audit-logged). */
 const PURPOSE = 'project.summary';
+
+function StaffDrafts({ project }: { project: Project }) {
+  const queryClient = useQueryClient();
+  const [selected, select] = useState<string>();
+  const key = ['projects', project.id, 'staff-drafts'];
+  const drafts = useQuery({
+    queryKey: key,
+    queryFn: () =>
+      ok(client.GET('/api/projects/{id}/staff-drafts', { params: { path: { id: project.id } } })),
+  });
+  const publish = useMutation({
+    mutationFn: (draftId: string) =>
+      ok(
+        client.POST('/api/projects/{id}/staff-drafts/{draftId}/publish', {
+          params: { path: { id: project.id, draftId } },
+        }),
+      ),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['projects', project.id], updated);
+      queryClient.invalidateQueries({ queryKey: key });
+      queryClient.invalidateQueries({ queryKey: ['projects'], exact: true });
+      toast.success('Project update published');
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  if (drafts.isError) {
+    return (
+      <ErrorState
+        title="Could not load agent drafts"
+        error={drafts.error}
+        onRetry={() => drafts.refetch()}
+      />
+    );
+  }
+  if (!drafts.data?.length) return null;
+  const draft = drafts.data.find(({ id }) => selected === id);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Agent drafts</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {drafts.data.map((item) => {
+          const stale = item.previousDescription !== project.description;
+          return (
+            <div key={item.id} className="space-y-2 rounded-lg border p-3">
+              <p className="ph-no-capture ph-no-record whitespace-pre-wrap break-words text-sm">
+                {item.description}
+              </p>
+              <p className="text-xs text-muted-foreground">{formatDate(item.createdAt)}</p>
+              {stale ? (
+                <p className="text-sm text-muted-foreground">
+                  The project has changed since this draft.
+                </p>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={publish.isPending}
+                  onClick={() => select(item.id)}
+                >
+                  Review and publish
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </CardContent>
+      <ConfirmDialog
+        open={Boolean(draft)}
+        onOpenChange={(open) => {
+          if (!open) select(undefined);
+        }}
+        title="Publish this draft?"
+        description={
+          <span className="ph-no-capture ph-no-record block max-h-60 overflow-auto whitespace-pre-wrap break-words">
+            {draft?.description}
+          </span>
+        }
+        confirmLabel="Publish update"
+        destructive={false}
+        onConfirm={() => {
+          if (draft) publish.mutate(draft.id);
+        }}
+      />
+    </Card>
+  );
+}
 
 function AiSummaryCard({ project }: { project: Project }) {
   const queryClient = useQueryClient();
@@ -179,6 +280,8 @@ function AiSummaryCard({ project }: { project: Project }) {
 }
 
 export function ProjectPage() {
+  const { data: member } = authClient.useActiveMember();
+  const isOwner = member?.role.split(',').some((role) => role.trim() === 'owner');
   const { projectId = '' } = useParams({ strict: false });
   const queryClient = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -257,6 +360,7 @@ export function ProjectPage() {
       )}
 
       {project.data && <AiSummaryCard project={project.data} />}
+      {project.data && isOwner && <StaffDrafts project={project.data} />}
 
       <Card>
         <CardHeader>
@@ -302,6 +406,27 @@ export function ProjectPage() {
                       {a.filename}
                     </span>
                     <span className="text-xs text-muted-foreground">{formatBytes(a.size)}</span>
+                    {isOwner &&
+                      isStaffTable(a.filename, a.contentType) &&
+                      (a.size > 0 && a.size <= MAX_STAFF_TABLE_BYTES ? (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Copy table ID for ${a.filename}`}
+                          onClick={() =>
+                            navigator.clipboard.writeText(a.id).then(
+                              () => toast.success('Table ID copied'),
+                              () => toast.error('Could not copy table ID'),
+                            )
+                          }
+                        >
+                          <Copy />
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          Agent tables must be 1 B to 8 KiB
+                        </span>
+                      ))}
                     <Button
                       variant="ghost"
                       size="icon"

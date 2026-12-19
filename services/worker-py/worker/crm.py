@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx2
@@ -31,6 +32,8 @@ log = logging.getLogger(__name__)
 
 # Booking payloads in S3_BUCKET, written by apps/api/src/routes/crm.ts (BOOKING_PREFIX there).
 BOOKING_PREFIX = "crm-bookings/"
+SUPPORT_PREFIX = "crm-support/"  # tawk.to, routes/crm.ts
+SOLIDTIME_PREFIX = "crm-solidtime/"  # approved snapshots, routes/admin-stack.ts
 
 
 @dataclass(frozen=True)
@@ -61,6 +64,9 @@ class CrmEvent:
     accountId: int = 0  # Chatwoot
     conversationId: int = 0
     bookingKey: str = ""  # S3 key of the Booking (deleted once the note is written)
+    supportKey: str = ""  # S3 key of the contact address (tawk.to)
+    solidtimeKey: str = ""  # S3 key of an approved company hours snapshot
+    solidtimeCompanyId: str = ""
 
 
 @dataclass(frozen=True)
@@ -106,6 +112,8 @@ class Crm(Protocol):
         ...
 
     async def company(self, app_org_id: str, name: str) -> str: ...
+    async def has_company(self, company_id: str) -> bool: ...
+    async def has_company_note(self, event_id: str, company_id: str) -> bool: ...
     async def join(self, person: Contact, company_id: str) -> None:
         """Puts the person in the company unless they already belong to one."""
         ...
@@ -149,12 +157,16 @@ class Twenty:
         self, method: str, path: str, body: object = None, filter: str = ""
     ) -> dict[str, Any]:
         params = {"filter": filter, "limit": "20"} if filter else None
-        res = await self.http.request(
-            method, f"{self.base}{path}", headers=self.headers, json=body, params=params
-        )
+        try:
+            res = await self.http.request(
+                method, f"{self.base}{path}", headers=self.headers, json=body, params=params
+            )
+        except httpx2.RequestError:
+            raise ApplicationError("CRM request failed", type="CrmUpstream") from None
         if res.status_code == 400 and "duplicate entry" in res.text:
             raise Duplicate(path)
-        res.raise_for_status()
+        if not res.is_success:
+            raise ApplicationError(f"CRM returned HTTP {res.status_code}", type="CrmUpstream")
         return obj(obj(res.json()).get("data"))
 
     async def _list(self, plural: str, filter: str) -> list[dict[str, Any]]:
@@ -164,6 +176,25 @@ class Twenty:
     async def _find(self, plural: str, filter: str) -> dict[str, Any] | None:
         rows = await self._list(plural, filter)
         return rows[0] if rows else None
+
+    async def check_people_access(self) -> None:
+        # Query an unused ID so the probe can authenticate without reading a real contact.
+        data = await self._call("GET", "/people", filter=f"id[eq]:{_q(str(uuid4()))}")
+        if data.get("people") != []:
+            raise ApplicationError("CRM did not return an empty people list", type="CrmUpstream")
+
+    async def has_company(self, company_id: str) -> bool:
+        return await self._find("companies", f"id[eq]:{_q(company_id)}") is not None
+
+    async def has_company_note(self, event_id: str, company_id: str) -> bool:
+        note = await self._find("notes", f"appEventId[eq]:{_q(event_id)}")
+        if note is None:
+            return False
+        targets = await self._list("noteTargets", f"noteId[eq]:{_q(note['id'])}")
+        return any(
+            str(target.get("targetCompanyId", "")).lower() == company_id.lower()
+            for target in targets
+        )
 
     async def _create(self, plural: str, singular: str, body: dict[str, Any], key: str) -> Any:
         """POST, or the row that won the race for the unique `key` filter."""
@@ -265,6 +296,16 @@ class Retry(ApplicationError):
         super().__init__(message, type="CrmRetry")
 
 
+def _solidtime_id(value: object) -> str:
+    if isinstance(value, str):
+        try:
+            if str(UUID(value)) == value.lower():
+                return value.lower()
+        except ValueError:
+            pass
+    raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
+
+
 class CrmActivities:
     def __init__(
         self,
@@ -284,6 +325,8 @@ class CrmActivities:
     async def sync(self, e: CrmEvent) -> str:
         """Applies one source event to the CRM; safe to retry (see the module docstring)."""
         if self.crm is None:
+            if e.kind in ("solidtime.report", "tawk.chat"):
+                raise ApplicationError("CRM is not configured", non_retryable=True)
             log.info("dry run: TWENTY_API_URL/TWENTY_API_KEY unset, %s %s", e.kind, e.eventId)
             return "dry-run"
         handlers = {
@@ -293,6 +336,8 @@ class CrmActivities:
             "signal": self._signal,
             "support.conversation": self._support,
             "booking": self._booking,
+            "tawk.chat": self._tawk_chat,
+            "solidtime.report": self._solidtime_report,
         }
         handler = handlers.get(e.kind)
         if handler is None:
@@ -430,3 +475,71 @@ class CrmActivities:
             await crm.note(e.eventId, title, "\n\n".join(lines), person.id, person.company_id)
         await self.files.delete(e.bookingKey)
         return "note" if person else "anonymous"
+
+    async def _tawk_chat(self, crm: Crm, e: CrmEvent) -> str:
+        try:
+            doc = json.loads(await self.files.get(e.supportKey))
+        except NotFound:
+            return "gone"
+        email = doc.get("email")
+        if not email:
+            return "gone"
+        person = await crm.person(app_user_id="", email=email, name="")
+        if person:
+            await crm.note(
+                e.eventId,
+                "Website support conversation",
+                "The visitor started a chat in tawk.to and provided this email address.",
+                person.id,
+                person.company_id,
+            )
+        await self.files.put(e.supportKey, b"{}")
+        return "note" if person else "anonymous"
+
+    async def _solidtime_report(self, crm: Crm, e: CrmEvent) -> str:
+        try:
+            payload = await self.files.get(e.solidtimeKey)
+        except NotFound:
+            if e.solidtimeCompanyId and await crm.has_company_note(
+                e.eventId, _solidtime_id(e.solidtimeCompanyId)
+            ):
+                return "note"
+            raise ApplicationError(
+                "The CRM snapshot expired before delivery", non_retryable=True
+            ) from None
+        try:
+            decoded = json.loads(payload.decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True) from None
+        doc = obj(decoded)
+        if not doc or ("delivered" in doc and doc["delivered"] is not True):
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
+        stored_company = _solidtime_id(doc.get("companyId"))
+        company_id = _solidtime_id(e.solidtimeCompanyId) if e.solidtimeCompanyId else stored_company
+        if stored_company != company_id:
+            raise ApplicationError("The CRM snapshot target changed", non_retryable=True)
+        delivered = doc.get("delivered") is True
+        client_id = None
+        if "clientId" in doc and not (delivered and doc["clientId"] is None):
+            client_id = _solidtime_id(doc["clientId"])
+        if delivered:
+            if await crm.has_company_note(e.eventId, company_id):
+                return "note"
+            raise ApplicationError("The delivered CRM note could not be found", non_retryable=True)
+        title, body = doc.get("title"), doc.get("body")
+        if not isinstance(title, str) or not isinstance(body, str):
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True)
+        try:
+            title.encode("utf-8")
+            body.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ApplicationError("The CRM snapshot is invalid", non_retryable=True) from None
+        if not await crm.has_company(company_id):
+            raise ApplicationError("The mapped CRM company does not exist", non_retryable=True)
+        await crm.note(e.eventId, title, body, None, company_id)
+        # Keep only a marker so a concurrent request cannot recreate the snapshot after delivery.
+        marker = {"companyId": company_id, "delivered": True}
+        if client_id is not None:
+            marker["clientId"] = client_id
+        await self.files.put(e.solidtimeKey, json.dumps(marker).encode())
+        return "note"

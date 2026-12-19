@@ -1,5 +1,28 @@
 # CRM and booking
 
+## Website chat with tawk.to
+
+ORGFOLD-99 adds a connect-only option for a company with a tawk.to property and a configured CRM.
+Choose **Website chat (tawk.to)** in Stack, or `pnpm run infra -- add tawk`. Enter the widget's
+direct chat URL (`https://tawk.to/chat/<property-id>/<widget-id>`) and the webhook secret in the
+secure field. On your separate website, link a support button to the direct chat URL or use the
+vendor's widget setup when you want the embedded widget.
+
+Configure **Chat starts** at `https://<app-domain>/api/hooks/tawk` under the same property's
+Webhooks settings. A visitor-started chat with an email produces one CRM note. Chat messages and
+transcripts stay with tawk.to. The email is supplied by the visitor, so the sync can match a lead
+by email without verifying an Orgfold account. `pnpm run infra -- verify` checks that the local hook
+accepts a signed probe, rejects an invalid signature, and that the direct chat URL answers.
+Confirm the full setup by starting a chat with a test email and
+checking for its note. [Webhook docs](https://developer.tawk.to/webhooks/) and
+[widget IDs](https://help.tawk.to/article/where-can-i-find-the-property-and-widget-id).
+
+If CRM delivery fails, a signed redelivery of the same chat can resume it while the original
+email is still staged. An explicitly stopped delivery stays deduplicated, as does a delivery
+whose payload Orgfold cleared or expired. A missing CRM configuration records a failed delivery,
+so a redelivery can resume after configuration is restored.
+[ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
+
 Every product gets customer records and a way to book a call from day one, in external tools with
 their own UI, webhooks and integrations. There are no CRM tables in our database (owner decision
 2026-11-07, [ADR 0026](adr/0026-crm-and-booking.md)):
@@ -61,7 +84,9 @@ either way; nothing in the code knows which one it talks to.
 2. **API key**: in Twenty, Settings -> APIs & Webhooks -> create a key with the Admin role (it
    creates custom fields). Set `TWENTY_API_KEY` for the worker and for `pnpm crm:sync`; both use
    only `TWENTY_API_URL` + `TWENTY_API_KEY`, so they work the same against an installed or a
-   connected Twenty.
+   connected Twenty. When Twenty is connected, `pnpm run infra -- verify` checks its
+   authenticated people API from the worker without writing CRM records.
+   [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 3. **Fields, stages, signals**: `pnpm crm:sync` (env as above on the machine you run it from;
    `--dry-run` prints the plan). It creates the custom fields below, adds the extra deal stages
    and creates one PostHog webhook destination per product signal (needs the `journeys:sync`
@@ -246,13 +271,15 @@ Not built here; when a product needs it (patients booking a clinic, customers bo
 
 ## Swapping the CRM
 
-The activity talks to the CRM only through the `Crm` protocol in `worker/crm.py`: `person`,
-`company`, `join`, `deal`, `add_signal`, `note`. For HubSpot, Pipedrive, Odoo or a CRM a client
-already runs, write one class with those six methods (store our ids in that CRM's custom
-properties, key notes by the source event id), construct it in `worker/__main__.py` instead of
+The activity talks to the CRM through the `Crm` protocol in `worker/crm.py`. Standard sync uses
+`person`, `company`, `join`, `deal`, `add_signal` and `note`. Solidtime reporting also uses
+`has_company` and `has_company_note` to verify the target and confirm delivery after a retry.
+For HubSpot, Pipedrive, Odoo or a CRM a client already runs, implement the protocol. Store our IDs
+in CRM custom properties and key notes by source event ID. Construct it in `worker/__main__.py` instead of
 `Twenty`, and adapt `scripts/crm.mjs` (or create the fields by hand). The API, the workflows, the
 webhooks and the tests' scenarios stay; the fake in `tests/test_crm.py` shows the HTTP contract the
 Twenty class expects.
+[ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 
 ## Resources
 

@@ -133,6 +133,8 @@ async function posthogSink(): Promise<Sink> {
     capture_dead_clicks: true,
     capture_performance: { web_vitals: true },
     capture_exceptions: true,
+    // Auth and application requests can contain credentials and private data.
+    session_recording: { recordBody: false, recordHeaders: false },
     person_profiles: 'identified_only',
   });
   ph.register({ release: config.release });

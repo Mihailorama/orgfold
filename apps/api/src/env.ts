@@ -33,6 +33,7 @@ const schema = z
     S3_ENDPOINT: z.url().optional(),
     /** Endpoint browsers use for presigned URLs; defaults to S3_ENDPOINT. */
     S3_PUBLIC_ENDPOINT: z.url().optional(),
+    S3_PUBLIC_ORIGIN: z.string().optional(),
     S3_REGION: z.string().default('us-east-1'),
     S3_BUCKET: z.string().default('attachments'),
     /** Bucket the worker stores LLM request/response content in (worker AI_CONTENT_BUCKET). */
@@ -81,10 +82,15 @@ const schema = z
     PRIVACY_EXPORT_INTERVAL_HOURS: z.coerce.number().min(0).default(24),
     /** Shown in authenticator apps (TOTP issuer) and passkey prompts (WebAuthn RP name). */
     APP_NAME: z.string().min(1).default('Workspace'),
+    APP_LOGO_URL: z.string().optional(),
     /** Sender of transactional mail (the worker sends it); shown in the company profile. */
     MAIL_FROM: z.string().min(1).optional(),
     /** How each component runs, written by `pnpm run infra` (stack page, docs/admin.md). */
     STACK_MODES: z.string().optional(),
+    STACK_CONFIG_REVISION: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     /** WebAuthn relying party: registrable domain, defaults to the BETTER_AUTH_URL host. */
     PASSKEY_RP_ID: z.string().min(1).optional(),
     /** Origin(s) passkey ceremonies run on, comma-separated; defaults to BETTER_AUTH_URL's. */
@@ -133,6 +139,15 @@ const schema = z
     // Service desk (docs/support.md). Every secret empty = that endpoint is off (401/404).
     /** Secret of the Chatwoot account webhook (Settings -> Integrations -> Webhooks). */
     CHATWOOT_WEBHOOK_SECRET: z.string().optional(),
+    TAWK_CHAT_URL: z
+      .string()
+      .regex(/^https:\/\/tawk\.to\/chat\/[a-zA-Z0-9]+\/[a-zA-Z0-9]+\/?$/)
+      .optional(),
+    TAWK_WEBHOOK_SECRET: z.string().min(16).optional(),
+    ZULIP_WEBHOOK_TOKEN: z
+      .string()
+      .regex(/^[a-zA-Z0-9]{16,128}$/)
+      .optional(),
     /** HMAC token of the Chatwoot website inbox (identity validation of logged-in users). */
     CHATWOOT_HMAC_TOKEN: z.string().optional(),
     /** Secret of the GitHub `issues` webhook (return path: closed issue -> conversation note). */
@@ -205,3 +220,7 @@ if (!parsed.success) {
 
 export const env = parsed.data;
 export const allowedOrigins = [new URL(env.BETTER_AUTH_URL).origin, ...env.CORS_ORIGINS];
+export const stackVersion = () =>
+  env.STACK_CONFIG_REVISION
+    ? `${env.STACK_CONFIG_REVISION}\n${env.STACK_MODES ?? ''}`
+    : (env.STACK_MODES ?? '');

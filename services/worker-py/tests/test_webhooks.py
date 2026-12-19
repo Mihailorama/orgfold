@@ -142,7 +142,12 @@ async def new_endpoint(
 
 
 async def add_event(
-    pool: asyncpg.Pool, org_id: str, endpoint_id: str, payload: str = BODY
+    pool: asyncpg.Pool,
+    org_id: str,
+    endpoint_id: str,
+    payload: str = BODY,
+    *,
+    event_type: str = "project.created",
 ) -> tuple[str, str]:
     """An event and its pending delivery, as publishEvent() writes them."""
     event_id = str(uuid.uuid4())
@@ -152,7 +157,7 @@ async def add_event(
             "insert into webhook_events (id, org_id, type, payload) values ($1, $2, $3, $4)",
             event_id,
             org_id,
-            "project.created",
+            event_type,
             payload,
         )
         delivery_id: str = await conn.fetchval(
@@ -394,6 +399,21 @@ async def test_410_disables_the_endpoint_at_once(
     event_id, delivery_id = await add_event(pool, org_id, endpoint_id)
     assert await run(client, org_id, event_id, delivery_id) == ["failed"]
     assert len(receiver.received) == 1
+
+
+async def test_probe_does_not_retry_or_disable_the_endpoint(
+    client: Client, pool: asyncpg.Pool, receiver: Receiver
+) -> None:
+    org_id = await new_org(pool)
+    endpoint_id = await new_endpoint(pool, org_id, receiver.url)
+    receiver.script = [503]
+    event_id, delivery_id = await add_event(
+        pool, org_id, endpoint_id, '{"type":"webhook.test","data":{}}', event_type="webhook.test"
+    )
+    assert await run(client, org_id, event_id, delivery_id) == ["failed"]
+    assert len(receiver.received) == 1
+    state = await endpoint_state(pool, org_id, endpoint_id)
+    assert (state["enabled"], state["consecutive_failures"]) == (True, 0)
 
 
 async def test_consecutive_failures_disable_the_endpoint(

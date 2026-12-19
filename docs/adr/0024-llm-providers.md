@@ -49,8 +49,9 @@ users and Ollama only for dev.
   bound to org and row, audit-logged, used only for the owning org, plan feature `byoLlm`. Custom
   base URLs pass the webhook SSRF guard and the connection is pinned to the checked IP (an
   `httpx2` transport that rewrites the host to the IP and keeps Host and SNI).
-- **On-prem**: compose profile `local-llm` with vLLM (GPU, NVIDIA runtime), a vLLM embeddings
-  server (`--runner pooling`) and Ollama; `local-llm-cpu` with vLLM's CPU image for smoke tests.
+- **On-prem**: production connects to an inference endpoint on a separate GPU server. The
+  development Compose profile `local-llm` runs vLLM, a vLLM embeddings server and Ollama.
+  `local-llm-cpu` provides vLLM's CPU image for development smoke tests.
 - **Evals**: `pnpm eval:real` runs the product prompt on the configured `<provider>:<model>` (CLI
   adapter on the host, or LiteLLM via `python -m worker.complete`); the judge is
   `claude_cli:claude-opus-5-5` through the Claude subscription. CI stays key-free.

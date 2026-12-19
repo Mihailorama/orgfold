@@ -4,5 +4,5 @@
 {$S3_PUBLIC_ENDPOINT} {
 	tls {$CADDY_TLS}
 	import strip_gate_cookie
-	reverse_proxy s3:8333
+	import s3_api
 }

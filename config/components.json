@@ -21,7 +21,17 @@
         },
         "rotate": ["BETTER_AUTH_SECRET"]
       },
-      "keys": ["COMPOSE_PROFILES", "STACK_MODES"],
+      "keys": [
+        "APP_LOGO_URL",
+        "COMPOSE_PROFILES",
+        "STACK_MODES",
+        "STAFF_AGENT_SEATS",
+        "STAFF_AGENT_DOMAIN",
+        "STAFF_AGENT_MODEL_URL",
+        "STAFF_AGENT_MODEL",
+        "SSO_STAFF_AGENT_GATE_SECRET",
+        "SSO_STAFF_AGENT_GATE_REDIRECT_URIS"
+      ],
       "verify": "docker compose exec -T api wget -qO- http://127.0.0.1:3000/readyz"
     },
     {
@@ -127,9 +137,10 @@
         },
         {
           "key": "S3_PUBLIC_ORIGIN",
-          "prompt": "Origin of that endpoint (CSP)",
+          "prompt": "Override the browser origin (normally derived from the endpoint)",
           "secret": false,
-          "default": "{S3_PUBLIC_ENDPOINT}"
+          "default": "",
+          "validate": "^(https://.+)?$"
         },
         {
           "key": "S3_REGION",
@@ -175,8 +186,13 @@
       "id": "smtp",
       "title": "Mail (SMTP)",
       "tier": "core",
-      "description": "Transactional mail (sign-in codes, invitations); required",
-      "modes": ["connect"],
+      "description": "Send invitations and sign-in codes by email",
+      "modes": ["skip", "connect"],
+      "ask": "Connect team email now?",
+      "labels": {
+        "skip": "Do it later (use the owner setup link)",
+        "connect": "Connect my email provider"
+      },
       "connect": [
         {
           "key": "SMTP_URL",
@@ -268,6 +284,7 @@
       "id": "llm",
       "title": "AI models",
       "tier": "optional",
+      "plan": false,
       "description": "AI provider for the AI features (project summary)",
       "modes": ["connect", "skip"],
       "connect": [
@@ -278,7 +295,7 @@
         },
         {
           "key": "AI_PROJECT_SUMMARY_PROVIDER",
-          "prompt": "Provider",
+          "prompt": "Provider (API, CLI subscription, or separate GPU server)",
           "secret": false
         },
         {
@@ -414,7 +431,30 @@
         "profile": "llm-cli",
         "ramMiB": 2048
       },
-      "keys": ["IMAGE_LLM_CLI", "LLM_CLI_TOKEN", "LLM_CLI_SECRETS_DIR"]
+      "keys": ["IMAGE_LLM_CLI", "LLM_CLI_TOKEN", "LLM_CLI_HERMES_TOKEN", "LLM_CLI_SECRETS_DIR"]
+    },
+    {
+      "id": "linear",
+      "title": "Linear",
+      "tier": "optional",
+      "group": "product",
+      "description": "File new support requests and product alerts in a Linear team",
+      "modes": ["connect", "skip"],
+      "keys": ["LINEAR_PREVIOUS_TRACKER"],
+      "connect": [
+        {
+          "key": "LINEAR_TEAM_ID",
+          "prompt": "Linear team UUID",
+          "secret": false,
+          "validate": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        {
+          "key": "LINEAR_API_KEY",
+          "prompt": "Team-scoped Linear personal API key",
+          "secret": true
+        }
+      ],
+      "verify": "docker compose exec -T worker python -m worker.selfcheck linear"
     },
     {
       "id": "booking",
@@ -445,6 +485,106 @@
           "OBSERVABILITY_OTLP_ENDPOINT": "http://otel-collector:4318"
         },
         "rotate": ["SSO_GRAFANA_SECRET"]
+      }
+    },
+    {
+      "id": "solidtime",
+      "title": "Time tracking (Solidtime)",
+      "tier": "optional",
+      "description": "Time tracking and hours by client and project (docs/setup.md)",
+      "modes": ["install", "connect", "skip"],
+      "keys": ["SOLIDTIME_REPORT_ORG_ID", "SOLIDTIME_API_TOKEN", "SOLIDTIME_CRM_COMPANIES"],
+      "connectSite": "SOLIDTIME_URL",
+      "install": {
+        "profile": "solidtime",
+        "site": "SOLIDTIME_URL",
+        "ramMiB": 1152,
+        "env": { "SOLIDTIME_URL": "https://time.{domain}", "SOLIDTIME_DB_PASSWORD": "{hex:24}" },
+        "rotate": ["SOLIDTIME_DB_PASSWORD"]
+      },
+      "requires": { "install": ["postgres:install", "gate:install"] },
+      "connect": [
+        {
+          "key": "SOLIDTIME_URL",
+          "prompt": "Solidtime HTTPS origin",
+          "secret": false,
+          "validate": "^https://[^/?#@]+/?$"
+        },
+        {
+          "key": "SOLIDTIME_API_TOKEN",
+          "prompt": "Solidtime personal API token",
+          "secret": true,
+          "validate": "^[a-zA-Z0-9._-]+$"
+        }
+      ],
+      "verify": {
+        "install": "docker compose exec -T solidtime curl -fsS -o /dev/null http://localhost:8000/health-check/up",
+        "connect": "docker compose exec -T api node apps/api/src/solidtime.ts"
+      }
+    },
+    {
+      "id": "glpi",
+      "title": "Internal IT service desk (GLPI)",
+      "tier": "optional",
+      "description": "Connect the company's existing GLPI portal for internal IT requests (docs/setup.md)",
+      "processor": false,
+      "modes": ["connect", "skip"],
+      "connectSite": "GLPI_PUBLIC_URL",
+      "connect": [
+        {
+          "key": "GLPI_PUBLIC_URL",
+          "prompt": "GLPI HTTPS portal URL",
+          "secret": false,
+          "validate": "^https://[^/?#@]+(?:/[^?#]*)?$"
+        }
+      ],
+      "verify": {
+        "connect": "docker compose exec -T api sh -ec 'wget -q -T 10 --spider \"$GLPI_PUBLIC_URL\"'"
+      }
+    },
+    {
+      "id": "tawk",
+      "title": "Website chat (tawk.to)",
+      "tier": "optional",
+      "group": "product",
+      "description": "Connect your tawk.to widget and send new visitor chats to the CRM (docs/crm.md)",
+      "modes": ["connect", "skip"],
+      "connectSite": "TAWK_CHAT_URL",
+      "connect": [
+        {
+          "key": "TAWK_CHAT_URL",
+          "prompt": "tawk.to direct chat URL",
+          "secret": false,
+          "validate": "^https://tawk\\.to/chat/[a-zA-Z0-9]+/[a-zA-Z0-9]+/?$"
+        },
+        {
+          "key": "TAWK_WEBHOOK_SECRET",
+          "prompt": "tawk.to webhook secret",
+          "secret": true,
+          "validate": "^.{16,}$"
+        }
+      ],
+      "verify": {
+        "connect": "docker compose exec -T -w /app/apps/api api sh -ec 'node --input-type=module-typescript; wget -q -T 10 --spider \"$TAWK_CHAT_URL\"'"
+      }
+    },
+    {
+      "id": "zulip",
+      "title": "Team chat (Zulip)",
+      "tier": "optional",
+      "description": "Send a link to Stack when staff mention the outgoing webhook bot (docs/admin.md)",
+      "processor": false,
+      "modes": ["connect", "skip"],
+      "connect": [
+        {
+          "key": "ZULIP_WEBHOOK_TOKEN",
+          "prompt": "Zulip outgoing webhook token from zuliprc",
+          "secret": true,
+          "validate": "^[a-zA-Z0-9]{16,128}$"
+        }
+      ],
+      "verify": {
+        "connect": "docker compose exec -T api node --input-type=module -e 'const r = await fetch(\"http://127.0.0.1:3000/api/hooks/zulip\", {method:\"POST\", headers:{\"content-type\":\"application/json\"}, body:JSON.stringify({token:process.env.ZULIP_WEBHOOK_TOKEN, trigger:\"mention\"}), signal:AbortSignal.timeout(3000)}); if (!r.ok || !(await r.json()).content?.includes(\"/admin/stack\")) process.exit(1)'"
       }
     },
     {
@@ -540,7 +680,7 @@
       },
       "install": {
         "profile": "hermes",
-        "ramMiB": 1024,
+        "ramMiB": 2048,
         "site": "HERMES_PUBLIC_URL",
         "env": {
           "HERMES_PUBLIC_URL": "https://hermes.{domain}",
@@ -551,6 +691,147 @@
       "keys": ["HERMES_LLM_BASE_URL", "HERMES_LLM_MODEL", "HERMES_LLM_API_KEY"],
       "verify": {
         "install": "docker compose exec -T hermes curl -fsS -o /dev/null http://127.0.0.1:9119/api/status"
+      }
+    },
+    {
+      "id": "paperclip",
+      "title": "Agent teams (Paperclip)",
+      "tier": "optional",
+      "group": "product",
+      "processor": true,
+      "description": "Assign work to agent teams and track their runs in Paperclip, behind staff sign-in (docs/app-builders.md)",
+      "modes": ["install", "connect", "skip"],
+      "requires": {
+        "install": ["postgres:install", "gate:install"],
+        "connect": ["gate:install"]
+      },
+      "install": {
+        "profile": "paperclip",
+        "ramMiB": 1088,
+        "site": "PAPERCLIP_PUBLIC_URL",
+        "env": {
+          "PAPERCLIP_PUBLIC_URL": "https://paperclip.{domain}",
+          "PAPERCLIP_DB_PASSWORD": "{hex:24}",
+          "PAPERCLIP_AUTH_SECRET": "{hex:32}",
+          "PAPERCLIP_TOOL_ACTION_SIGNING_SECRET": "{hex:32}",
+          "PAPERCLIP_SECRETS_MASTER_KEY": "{hex:32}",
+          "PAPERCLIP_S3_ACCESS_KEY_ID": "{hex:16}",
+          "PAPERCLIP_S3_SECRET_ACCESS_KEY": "{hex:24}"
+        },
+        "rotate": ["PAPERCLIP_DB_PASSWORD"],
+        "retain": [
+          "PAPERCLIP_AUTH_SECRET",
+          "PAPERCLIP_TOOL_ACTION_SIGNING_SECRET",
+          "PAPERCLIP_SECRETS_MASTER_KEY",
+          "PAPERCLIP_S3_ACCESS_KEY_ID",
+          "PAPERCLIP_S3_SECRET_ACCESS_KEY",
+          "PAPERCLIP_S3_BUCKET"
+        ]
+      },
+      "connectProxy": true,
+      "connect": [
+        {
+          "key": "PAPERCLIP_PROXY_UPSTREAM",
+          "prompt": "HTTPS origin of your Paperclip server, reachable only by the Orgfold proxy",
+          "secret": false,
+          "validate": "^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]{1,5})?$"
+        }
+      ],
+      "keys": [
+        "PAPERCLIP_AUTH_DISABLE_SIGN_UP",
+        "PAPERCLIP_OTLP_ENDPOINT",
+        "PAPERCLIP_SENTRY_DSN",
+        "PAPERCLIP_S3_BUCKET"
+      ],
+      "verify": {
+        "install": "docker compose exec -T paperclip node -e 'fetch(\"http://127.0.0.1:3100/api/health\").then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)'"
+      }
+    },
+    {
+      "id": "t3code",
+      "title": "T3 Code",
+      "tier": "optional",
+      "group": "coding",
+      "processor": false,
+      "description": "Review Claude Code and Codex threads in a paired browser. New threads require approval. Unofficial Orgfold integration. (docs/coding-agents.md)",
+      "modes": ["install", "skip"],
+      "requires": {
+        "install": ["gate:install"]
+      },
+      "install": {
+        "profile": "t3code",
+        "ramMiB": 4096,
+        "site": "T3CODE_PUBLIC_URL",
+        "env": {
+          "T3CODE_PUBLIC_URL": "https://code.{domain}"
+        }
+      },
+      "verify": {
+        "install": "docker compose exec -T t3code curl -fsS -o /dev/null http://127.0.0.1:3773/"
+      }
+    },
+    {
+      "id": "paseo",
+      "title": "Paseo",
+      "tier": "optional",
+      "group": "coding",
+      "processor": false,
+      "description": "Run coding agents in parallel worktrees from your browser. Sign in with staff access and a shared Paseo password. (docs/coding-agents.md)",
+      "modes": ["install", "skip"],
+      "requires": {
+        "install": ["gate:install"]
+      },
+      "install": {
+        "profile": "paseo",
+        "ramMiB": 4096,
+        "site": "PASEO_PUBLIC_URL",
+        "env": {
+          "PASEO_PUBLIC_URL": "https://paseo.{domain}",
+          "PASEO_PASSWORD": "{hex:16}"
+        },
+        "rotate": ["PASEO_PASSWORD"]
+      },
+      "verify": {
+        "install": "docker compose exec -T paseo curl -fsS -o /dev/null http://127.0.0.1:6767/api/health"
+      }
+    },
+    {
+      "id": "bb",
+      "title": "bb (alpha)",
+      "tier": "optional",
+      "group": "coding",
+      "processor": false,
+      "description": "Review changes and steer coding agents from a browser. Everyone admitted by the staff gate shares the same workspace. (docs/coding-agents.md)",
+      "modes": ["install", "skip"],
+      "requires": {
+        "install": ["gate:install"]
+      },
+      "install": {
+        "profile": "bb",
+        "ramMiB": 4096,
+        "site": "BB_PUBLIC_URL",
+        "env": {
+          "BB_PUBLIC_URL": "https://bb.{domain}"
+        }
+      },
+      "verify": {
+        "install": "docker compose exec -T bb curl -fsS -o /dev/null http://127.0.0.1:38886/api/health"
+      }
+    },
+    {
+      "id": "orca",
+      "title": "Orca server",
+      "tier": "optional",
+      "group": "coding",
+      "processor": false,
+      "description": "Pair the Orca desktop app over an SSH tunnel to run agents on this server. (docs/coding-agents.md)",
+      "modes": ["install", "skip"],
+      "install": {
+        "profile": "orca",
+        "ramMiB": 4096
+      },
+      "verify": {
+        "install": "docker compose exec -T orca sh -c 'orca-ide status --json | grep -q reachable.:.true'"
       }
     },
     {
@@ -667,7 +948,8 @@
       ],
       "keys": ["TWENTY_API_KEY", "CRM_FILE"],
       "verify": {
-        "install": "docker compose exec -T twenty curl -fsS -o /dev/null http://localhost:3000/healthz"
+        "install": "docker compose exec -T twenty curl -fsS -o /dev/null http://localhost:3000/healthz",
+        "connect": "docker compose exec -T worker python -m worker.selfcheck twenty"
       },
       "offers": [
         {
@@ -718,6 +1000,7 @@
         "DOCMOST_S3_BUCKET",
         "DOCMOST_SMTP_HOST",
         "DOCMOST_SMTP_PORT",
+        "DOCMOST_SMTP_SECURE",
         "DOCMOST_SMTP_USERNAME",
         "DOCMOST_SMTP_PASSWORD",
         "DOCMOST_MAIL_FROM"
@@ -744,6 +1027,14 @@
       "install": {
         "ramMiB": 4096
       }
+    }
+  ],
+  "organizationIntegrations": [
+    {
+      "id": "n8n",
+      "title": "Workflow automation (n8n)",
+      "description": "Send organization events to a workflow you already run.",
+      "setup": "/settings/webhooks"
     }
   ]
 }

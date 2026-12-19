@@ -31,7 +31,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from worker import settings
-from worker.crm import BOOKING_PREFIX
+from worker.crm import BOOKING_PREFIX, SOLIDTIME_PREFIX, SUPPORT_PREFIX
 from worker.mail import SendEmail
 from worker.s3 import S3, NotFound
 from worker.tracker import INBOX
@@ -57,6 +57,7 @@ SECRET_COLUMNS = {
     "apikey": {"key"},
     "webhook_endpoints": {"secret", "previous_secret"},
     "mcp_servers": {"auth_secret"},
+    "staff_project_drafts": {"grant_digest"},
 }
 
 
@@ -660,6 +661,10 @@ class PrivacyActivities:
             "audit_log": "select * from audit_log where actor_id = $1",
             "ai_calls": "select * from ai_calls where actor_id = $1",
             "projects": "select * from projects where reviewed_by = $1",
+            "staff_project_drafts": (
+                "select id, org_id, project_id, author_id, created_at, published_at"
+                " from staff_project_drafts where author_id = $1"
+            ),
             "attachments": "select * from attachments where created_by = $1",
             "reward_grants": "select * from reward_grants where subject = $1",
         }
@@ -691,6 +696,7 @@ class PrivacyActivities:
             out[table] = rows(table, await self.pool.fetch(sql, oid))
         tenant = (
             "projects",
+            "staff_project_drafts",
             "attachments",
             "ai_calls",
             "audit_log",
@@ -1058,11 +1064,16 @@ class PrivacyActivities:
 
     @activity.defn(name="privacy_purge_booking_payloads")
     async def purge_booking_payloads(self) -> int:
-        """Deletes booking webhook payloads (attendee name and email, apps/api/src/routes/crm.ts)
+        """Deletes booking, site support and approved Solidtime payloads
         older than BOOKING_PAYLOAD_DAYS. The CRM sync deletes each one after use; this catches
         the ones whose sync failed for good. The key's day segment is the day it was written."""
         cutoff = (datetime.now(UTC) - timedelta(days=self.booking_days)).date().isoformat()
-        old = [k for k in await self.files.list_keys(BOOKING_PREFIX) if k.split("/")[1] < cutoff]
+        old = [
+            k
+            for prefix in (BOOKING_PREFIX, SOLIDTIME_PREFIX, SUPPORT_PREFIX)
+            for k in await self.files.list_keys(prefix)
+            if k.split("/")[1] < cutoff
+        ]
         for key in old:
             await self.files.delete(key)
         return len(old)

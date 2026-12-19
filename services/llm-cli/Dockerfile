@@ -16,6 +16,8 @@ RUN npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE
 WORKDIR /app
 COPY services/llm-cli/src src
 COPY infra/llm-cli/config.json /etc/llm-cli/config.json
+# The installer can build from a private checkout whose files are readable only by root in the image.
+RUN chmod -R a+rX src && chmod a+r /etc/llm-cli/config.json
 ENV NODE_ENV=production PORT=8080 DISABLE_AUTOUPDATER=1
 USER node
 EXPOSE 8080

@@ -73,7 +73,7 @@ export const operatorGuard = () =>
           }),
         },
         {
-          matcher: (ctx) => ctx.request?.method === 'POST',
+          matcher: (ctx) => ctx.request?.method === 'POST' || ctx.path === '/oauth2/authorize',
           handler: createAuthMiddleware(async (ctx) => {
             const session = await getSessionFromCtx(ctx);
             const viewing = (session?.session as { impersonatedBy?: string | null } | undefined)

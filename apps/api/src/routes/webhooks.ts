@@ -9,7 +9,7 @@ import {
 import { and, asc, count, desc, eq, type SQL, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { eventCatalog, eventTypes } from '../events.ts';
+import { eventCatalog, eventTypes, queueWebhookEvent } from '../events.ts';
 import { startWebhookEvent } from '../temporal.ts';
 import { access, httpError, withTenant } from '../tenant.ts';
 import { encryptSecret, newSecret } from '../webhook-secret.ts';
@@ -181,6 +181,32 @@ export const webhookRoutes: FastifyPluginAsyncZod = async (app) => {
         (e) => e.id,
       );
       return reply.code(201).send({ endpoint: endpointDto(row), secret });
+    },
+  );
+
+  app.post(
+    '/endpoints/:id/test',
+    {
+      ...write,
+      schema: {
+        tags,
+        params: Id,
+        response: { 202: Id, 404: ErrorBody, 409: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const delivery = await withTenant(req, async (tx) => {
+        const [endpoint] = await tx
+          .select({ id: webhookEndpoints.id, enabled: webhookEndpoints.enabled })
+          .from(webhookEndpoints)
+          .where(eq(webhookEndpoints.id, req.params.id))
+          .for('update');
+        if (!endpoint) throw httpError(404, 'not found');
+        if (!endpoint.enabled) throw httpError(409, 'enable the endpoint before testing it');
+        const [delivery] = await queueWebhookEvent(req, tx, 'webhook.test', {}, [endpoint.id]);
+        return delivery!;
+      });
+      return reply.code(202).send(delivery);
     },
   );
 

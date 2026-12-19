@@ -47,7 +47,14 @@ restore check within a minute, then the schedule below. Watch it with
 | Any database a future profile creates on this server                                                                                                                                    | same, automatically                               | same                     |
 | Buckets `attachments`, `ai-calls`, `langfuse`, `chatwoot`, `docmost` (`BACKUP_APP_BUCKETS`; missing = skipped)                                                                          | rclone, hourly encrypted copy + dated versions    | hourly                   |
 
+When Paperclip is installed, the backup overlay includes its configured
+`PAPERCLIP_S3_BUCKET` in backup and restore, including when you set a custom
+`BACKUP_APP_BUCKETS` list. pgBackRest covers the `paperclip` database.
+
 **Not backed up:**
+
+- Monitoring history and Grafana changes in `grafana_data`. The release restores provisioned
+  dashboards and data sources. Export any custom dashboards separately before a rebuild.
 
 - **Redis / Valkey**: rate-limit counters only, they rebuild themselves. GlitchTip's queue in
   Redis db 1 is lost too (events in flight).
@@ -68,6 +75,21 @@ restore check within a minute, then the schedule below. Watch it with
   memories, skills, schedules, the agent's files). If the agent's memory matters,
   `docker compose exec hermes hermes backup -o /opt/data/hermes-backup.zip` zips it (keys included:
   keep it private); copy that file off the server. `hermes import <zip>` restores it.
+- **[Coding-agent consoles](coding-agents.md)**. The `t3code_home`, `paseo_home`, `paseo_workspace`,
+  `bb_home` and `orca_home` volumes contain working files, threads, pairing state and agent logins.
+  Push branches to the repository. Archive these volumes separately with encryption if you need
+  unpushed changes or session history. A fresh home requires pairing and signing in again.
+- **Paperclip** ([ORGFOLD-158](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-158/)):
+  the `paperclip_data` volume contains local worktrees and runtime state. Archive it
+  separately if you need to recover those files. The database and object bucket are
+  covered by the overlay.
+- **Managed staff workspaces** ([ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/)):
+  back up each generated `staff-<seat>-agent` separately with the same Hermes command.
+  Restore a workspace only to its original organization, user, and membership. Before running
+  `hermes import` on a fresh volume, make `/opt/data` writable by the image's `hermes` user.
+  Keep the encrypted staff configuration and the deployment directory's private
+  `staff-credential-bindings` file with the recovery material. The file preserves credential
+  ownership when moving to a new server.
 - **Test reports** (docs/test-reports.md): Allure's `allure_projects` volume and ReportPortal's
   own Postgres, OpenSearch and file volumes (`rp_postgres`, `rp_opensearch`, `rp_storage`,
   `rp_analyzer`). Test history can be rebuilt by the next CI runs; ReportPortal's dashboards,
@@ -87,6 +109,11 @@ restore check within a minute, then the schedule below. Watch it with
   `BACKUP_APP_BUCKETS` if attachments matter. Bookings: Cal.diy from the `booking` profile keeps
   them in its `caldiy` database on this Postgres server (covered, above); a connected Cal.diy only
   if its database is here too, Cal.com Cloud under its own backups (docs/crm.md).
+- **Solidtime files and keys** ([ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)):
+  pgBackRest covers the `solidtime` database on the shared server. Back up `solidtime_storage`
+  separately in encrypted storage. Restore that volume alongside the database before starting
+  Solidtime. It holds local files, the application key and the Passport signing keys. The
+  installer refuses to generate replacement keys when it finds an existing schema.
 - **Vaultwarden's `/data` volume** (`vault` profile): its JWT signing key (`rsa_key.pem`; a new
   one only logs every client out once) and the icon cache. Every vault item, organization and
   user is in its `vaultwarden` database on this Postgres server (covered, above); attachments and
@@ -135,6 +162,26 @@ Measured with this repository's scripts (e2e numbers in the CI log of the `backu
 Alert thresholds in `infra/otel/alerts.yml` assume these schedules; change both together.
 
 ## Commands
+
+From the checkout used to manage a remote installation, run `pnpm run infra -- backup` for a
+full Postgres backup and an app bucket copy. Run `pnpm run infra -- verify-backup` to compare a
+scratch Postgres restore with the source. Append the environment name when it differs from
+`production`. The commands use the installation's encrypted environment. Stack displays
+both commands when the server uses the overlay.
+
+After updating an existing installation to a release with these commands, refresh the backup
+sidecar from its deploy directory. This uses the project's installed `.env` and holds the
+deployment lock through the refresh:
+
+```sh
+(
+  unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+  flock .deploy.lock docker compose --env-file .env up -d --build --no-deps --wait backup
+)
+```
+
+The updated sidecar serializes manual and scheduled runs that use the same scratch directory
+or object repository.
 
 ```sh
 pnpm run backup:now                       # full backup now (-- --type diff|incr for smaller ones)

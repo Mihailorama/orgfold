@@ -413,7 +413,7 @@ export function Shell() {
 
   if (mustEnrol && !onSecurity) return <Navigate to="/settings/security" />;
 
-  if (!orgs?.length && !onPrivacy) {
+  if (!orgs?.length && !onPrivacy && !onSecurity) {
     return (
       <>
         {banner}
