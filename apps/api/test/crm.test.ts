@@ -1,12 +1,16 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { promisify } from 'node:util';
 import { WorkflowNotFoundError } from '@temporalio/client';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { auth } from '../src/auth.ts';
-import { pool } from '../src/db.ts';
+import { db, pool } from '../src/db.ts';
 import { allowedOrigins, env } from '../src/env.ts';
-import { ensureBucket, getJson } from '../src/s3.ts';
-import { closeTemporal, crmWorkflowId, temporal } from '../src/temporal.ts';
+import { ensureBucket, getJson, putJson } from '../src/s3.ts';
+import { closeTemporal, crmWorkflowId, startCrmSync, temporal } from '../src/temporal.ts';
 import { historyText } from './history.ts';
 import { signUp } from './sign-in.ts';
 
@@ -17,6 +21,8 @@ const secrets = {
   BOOKING_WEBHOOK_SECRET: 'test-calcom-secret',
   POSTHOG_WEBHOOK_SECRET: 'test-posthog-secret',
   CHATWOOT_WEBHOOK_SECRET: 'test-chatwoot-secret',
+  TAWK_CHAT_URL: 'https://tawk.to/chat/fixtureProperty/default',
+  TAWK_WEBHOOK_SECRET: 'test-tawk-secret-for-fixtures',
 };
 beforeAll(async () => {
   Object.assign(env, secrets);
@@ -121,6 +127,140 @@ describe('booking webhook (Cal.diy / Cal.com) -> CRM', () => {
         rescheduleUid: '',
       }); // only what the note needs: no free-text answers
     }
+  });
+});
+
+describe('tawk.to visitor chat -> CRM', () => {
+  it('verifies the live hook without sending a visitor-started chat', async () => {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const source = readFileSync(new URL('../src/tawk-selfcheck.ts', import.meta.url), 'utf8');
+    const run = (secret: string) => {
+      const result = promisify(execFile)(process.execPath, ['--input-type=module-typescript'], {
+        env: { ...process.env, PORT: new URL(address).port, TAWK_WEBHOOK_SECRET: secret },
+      });
+      result.child.stdin!.end(source);
+      return result;
+    };
+    await expect(run(secrets.TAWK_WEBHOOK_SECRET)).resolves.toMatchObject({
+      stdout: 'tawk.to webhook accepts signed probes and rejects invalid signatures\n',
+    });
+    await expect(run('stale-test-secret')).rejects.toMatchObject({
+      code: 1,
+      stderr: 'tawk.to webhook signature check failed\n',
+    });
+  });
+
+  it('checks signature and property, queues only new visitor chats and keeps text out of storage', async () => {
+    const now = new Date();
+    const beforeMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 1;
+    const event = {
+      event: 'chat:start',
+      chatId: randomUUID(),
+      time: new Date(beforeMidnight).toISOString(),
+      property: { id: 'fixtureProperty' },
+      visitor: { email: 'visitor@example.com', name: 'Private Visitor' },
+      message: { sender: { type: 'visitor' }, text: 'Private chat message' },
+    };
+    const send = (value: object, id = 'first', key = secrets.TAWK_WEBHOOK_SECRET) => {
+      const body = JSON.stringify(value);
+      const signature = createHmac('sha1', key).update(body).digest('hex');
+      return post('/api/hooks/tawk', body, {
+        'x-tawk-signature': signature,
+        'x-hook-event-id': id,
+      });
+    };
+    expect((await send(event, 'first', 'wrong')).statusCode).toBe(401);
+    for (const value of [
+      { ...event, property: { id: 'otherProperty' } },
+      { ...event, event: 'chat:transcript' },
+      { ...event, message: { sender: { type: 'agent' } } },
+      { ...event, time: '2020-01-01T00:00:00.000Z' },
+    ])
+      expect((await send(value)).json()).toEqual({ action: 'ignored' });
+    const otherProperty = createHash('sha256')
+      .update(`otherProperty:${event.chatId}`)
+      .digest('hex');
+    await notStarted(`tawk:${otherProperty}`);
+    expect(
+      await getJson(env.S3_BUCKET, `crm-support/${event.time.slice(0, 10)}/${otherProperty}.json`),
+    ).toBeNull();
+    const deliveries = await Promise.all([send(event), send(event, 'concurrent-unsigned-id')]);
+    expect(deliveries.map((res) => res.json().action).sort()).toEqual(['duplicate', 'started']);
+    const hash = createHash('sha256').update(`fixtureProperty:${event.chatId}`).digest('hex');
+    const run = await started(`tawk:${hash}`);
+    expect(run.type).toBe('CrmSyncWorkflow');
+    for (const text of ['visitor@example.com', 'Private Visitor', 'Private chat message']) {
+      expect(run.history).not.toContain(text);
+    }
+    const input = JSON.parse(run.input);
+    expect(input.kind).toBe('tawk.chat');
+    expect(input.supportKey).toBe(`crm-support/${event.time.slice(0, 10)}/${hash}.json`);
+    expect(await getJson(env.S3_BUCKET, input.supportKey)).toEqual({
+      email: 'visitor@example.com',
+    });
+    await putJson(input.supportKey, {}); // the worker's marker after the CRM note is durable
+    expect((await send(event, 'different-unsigned-id')).json()).toEqual({ action: 'duplicate' });
+    await putJson(input.supportKey, { email: 'visitor@example.com' }, { once: true });
+    expect(await getJson(env.S3_BUCKET, input.supportKey)).toEqual({});
+
+    const legacy = { ...event, chatId: randomUUID() };
+    const legacyHash = createHash('sha256')
+      .update(`fixtureProperty:${legacy.chatId}`)
+      .digest('hex');
+    const legacyId = `tawk:${legacyHash}`;
+    const legacyKey = `crm-support/${legacy.time.slice(0, 10)}/${legacyHash}.json`;
+    let replay: ReturnType<typeof send> | undefined;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${legacyId}, 0))`);
+      replay = send(legacy);
+      await expect
+        .poll(async () => {
+          const { rows } = await tx.execute<{ blocked: boolean }>(sql`
+          select exists (
+            select 1 from pg_locks held
+            join pg_locks waiting using (locktype, database, classid, objid, objsubid)
+            where held.locktype = 'advisory' and held.pid = pg_backend_pid() and not waiting.granted
+          ) as blocked
+        `);
+          return rows[0]?.blocked;
+        })
+        .toBe(true);
+      await startCrmSync({ eventId: legacyId, kind: 'tawk.chat', supportKey: legacyKey });
+      await started(legacyId); // old deliveries could close without a receipt in S3
+    });
+    expect((await replay!).json()).toEqual({ action: 'duplicate' });
+    expect(await getJson(env.S3_BUCKET, legacyKey)).toBeNull();
+  });
+
+  it('does not restart an explicitly terminated tawk delivery', async () => {
+    const event = {
+      event: 'chat:start',
+      chatId: randomUUID(),
+      time: new Date().toISOString(),
+      property: { id: 'fixtureProperty' },
+      visitor: { email: 'original@example.com' },
+      message: { sender: { type: 'visitor' } },
+    };
+    const send = (value: typeof event) => {
+      const body = JSON.stringify(value);
+      return post('/api/hooks/tawk', body, {
+        'x-tawk-signature': createHmac('sha1', secrets.TAWK_WEBHOOK_SECRET)
+          .update(body)
+          .digest('hex'),
+      });
+    };
+    const hash = createHash('sha256').update(`fixtureProperty:${event.chatId}`).digest('hex');
+    const eventId = `tawk:${hash}`;
+    const key = `crm-support/${event.time.slice(0, 10)}/${hash}.json`;
+    const workflow = (await temporal()).workflow.getHandle(crmWorkflowId(eventId));
+
+    expect((await send(event)).json()).toEqual({ action: 'started' });
+    await workflow.terminate('fixture intentional stop');
+    const replay = { ...event, visitor: { email: 'redelivery@example.com' } };
+    const results = await Promise.all([send(replay), send(replay)]);
+    expect(results.map((result) => result.json().action)).toEqual(['duplicate', 'duplicate']);
+    expect((await workflow.describe()).status.name).toBe('TERMINATED');
+    expect(await getJson(env.S3_BUCKET, key)).toEqual({ email: 'original@example.com' });
   });
 });
 

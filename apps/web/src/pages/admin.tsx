@@ -241,7 +241,7 @@ export function AdminShell() {
           <Link to="/admin/stack">Stack</Link>
         </header>
         <main className="flex-1 p-4 md:p-8">
-          {!onStack && ai.data && !ai.data.connected && !skipped ? (
+          {ai.data && !ai.data.connected && !skipped && !onStack ? (
             <ConnectModelStep
               ai={ai.data}
               onSkip={() => {

@@ -3,8 +3,8 @@
 PostHog alerts and survey feedback (TrackerItemWorkflow, started by apps/api/src/routes/hooks.ts),
 the support triage (worker/support.py) and the release comments (worker/released.py) all go
 through `connect()`: Plane by default, through Plane's official SDK (`plane-sdk`), new items in the
-project's Intake unless config/tracker.json names a state for the producer; GitHub Issues as an
-optional alternative (TRACKER=github). Nothing here closes an item or moves it to a completed or
+project's Intake unless config/tracker.json names a state for the producer. GitHub Issues and
+Linear are optional alternatives. Nothing here closes an item or moves it to a completed or
 cancelled state: a producer configured with such a state stops the worker at start.
 
 Errors carry only a status or an error class: request URLs hold search terms, which must not reach
@@ -368,6 +368,213 @@ class GitHub:
         return [obj(p) for p in prs if obj(p).get("merged_at")]
 
 
+class Linear:
+    """One Linear team, with a personal API key scoped to that team."""
+
+    name = "linear"
+    FINISHED = ("completed", "canceled", "cancelled", "duplicate")
+
+    def __init__(self, team: str, token: str, http: httpx2.AsyncClient) -> None:
+        self.team, self.http = team, http
+        self.headers = {"authorization": token}
+        self._identity: tuple[str, str] | None = None
+
+    async def _call(self, query: str, **variables: object) -> dict[str, Any]:
+        try:
+            res = await self.http.post(
+                "https://api.linear.app/graphql",
+                headers=self.headers,
+                json={"query": query, "variables": variables},
+                follow_redirects=False,
+            )
+        except httpx2.HTTPError as e:
+            raise TrackerError(f"Linear API: {type(e).__name__}") from None
+        if not res.is_success:
+            raise TrackerError(f"Linear API: HTTP {res.status_code}", res.status_code)
+        try:
+            result = obj(res.json())
+        except ValueError:
+            raise TrackerError("Linear API: invalid response") from None
+        if result.get("errors") or not isinstance(result.get("data"), dict):
+            raise TrackerError("Linear API: GraphQL request failed")
+        return obj(result["data"])
+
+    async def identity(self) -> tuple[str, str]:
+        if self._identity is None:
+            data = await self._call(
+                "query TrackerIdentity($id: String!) { viewer { id } team(id: $id) { id key } }",
+                id=self.team,
+            )
+            viewer, team = obj(data.get("viewer")), obj(data.get("team"))
+            viewer_id, team_key = viewer.get("id"), team.get("key")
+            if not (
+                team.get("id") == self.team
+                and isinstance(viewer_id, str)
+                and viewer_id.strip()
+                and isinstance(team_key, str)
+                and team_key.strip()
+            ):
+                raise TrackerError("Linear API: configured team is unavailable")
+            self._identity = (viewer_id, team_key)
+        return self._identity
+
+    def _scope(self, **fields: object) -> dict[str, object]:
+        return {**fields, "team": {"id": {"eq": self.team}}}
+
+    async def _pages(
+        self, query: str, connection: str, filters: dict[str, object]
+    ) -> list[dict[str, Any]]:
+        cursor: str | None = None
+        nodes: list[dict[str, Any]] = []
+        cursors: set[str] = set()
+        while True:
+            data = await self._call(query, filters=filters, after=cursor)
+            page = obj(data.get(connection))
+            info = obj(page.get("pageInfo"))
+            items = page.get("nodes")
+            more = info.get("hasNextPage")
+            if not isinstance(items, list) or not isinstance(more, bool):
+                raise TrackerError("Linear API: invalid connection")
+            nodes.extend(obj(node) for node in cast(list[object], items))
+            if not more:
+                return nodes
+            next_cursor = info.get("endCursor")
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor in cursors:
+                raise TrackerError("Linear API: invalid page cursor")
+            cursors.add(next_cursor)
+            cursor = next_cursor
+
+    async def _issues(
+        self, filters: dict[str, object], *, archived: bool = False
+    ) -> list[dict[str, Any]]:
+        # Only a boolean constant enters the query. Filters are passed independently as variables.
+        include = "true" if archived else "false"
+        nodes = await self._pages(
+            "query TrackerIssues($filters: IssueFilter, $after: String) {"
+            f" issues(first: 50, after: $after, filter: $filters, includeArchived: {include}) {{"
+            " nodes { id url title description team { id } state { type } }"
+            " pageInfo { hasNextPage endCursor } } }",
+            "issues",
+            filters,
+        )
+        return [node for node in nodes if obj(node.get("team")).get("id") == self.team]
+
+    @classmethod
+    def _group(cls, issue: dict[str, Any]) -> Group:
+        state = obj(issue.get("state")).get("type")
+        return (
+            "completed"
+            if state == "completed"
+            else "cancelled"
+            if state in cls.FINISHED
+            else "open"
+        )
+
+    async def search(self, query: str) -> list[Item]:
+        nodes = await self._issues(
+            self._scope(title={"containsIgnoreCase": query}, state={"type": {"nin": self.FINISHED}})
+        )
+        return [
+            Item(str(i["id"]), str(i["url"]), str(i["title"]))
+            for i in nodes
+            if self._group(i) == "open"
+        ]
+
+    async def create(self, producer: str, title: str, body: str) -> Item:
+        names = list(producer_config(producer).get("labels", []))
+        labels = (
+            await self._pages(
+                "query TrackerLabels($filters: IssueLabelFilter, $after: String) {"
+                " issueLabels(first: 50, after: $after, filter: $filters) {"
+                " nodes { id name isGroup parent { id groupType } }"
+                " pageInfo { hasNextPage endCursor } } }",
+                "issueLabels",
+                {
+                    "name": {"in": names},
+                    "isGroup": {"eq": False},
+                    "or": [{"team": {"null": True}}, self._scope()],
+                },
+            )
+            if names
+            else []
+        )
+        label_ids: list[str] = []
+        used_groups: set[str] = set()
+        assignable = [
+            label for label in labels if not label.get("isGroup") and label.get("name") in names
+        ]
+        for label in sorted(assignable, key=lambda label: names.index(label["name"])):
+            parent = obj(label.get("parent"))
+            group = str(parent["id"]) if parent and parent.get("groupType") != "multiSelect" else ""
+            if group in used_groups:
+                continue
+            if group:
+                used_groups.add(group)
+            label_ids.append(str(label["id"]))
+        data = await self._call(
+            "mutation TrackerCreate($input: IssueCreateInput!) {"
+            " issueCreate(input: $input) { success issue { id url } } }",
+            input={
+                "teamId": self.team,
+                "title": title,
+                "description": body,
+                "labelIds": label_ids,
+            },
+        )
+        payload = obj(data.get("issueCreate"))
+        issue = obj(payload.get("issue"))
+        if not payload.get("success") or not issue.get("id") or not issue.get("url"):
+            raise TrackerError("Linear API: issue was not created")
+        return Item(str(issue["id"]), str(issue["url"]), title)
+
+    async def _read(self, ref: str) -> dict[str, Any]:
+        items = await self._issues(self._scope(id={"eq": ref}), archived=True)
+        return items[0] if items else {}
+
+    async def comment(self, ref: str, body: str) -> None:
+        issue = await self._read(ref)
+        if not issue:
+            raise TrackerError("Linear API: issue is outside the configured team", 404)
+        data = await self._call(
+            "mutation TrackerComment($input: CommentCreateInput!) {"
+            " commentCreate(input: $input) { success } }",
+            input={"issueId": issue["id"], "body": body},
+        )
+        if not obj(data.get("commentCreate")).get("success"):
+            raise TrackerError("Linear API: comment was not created")
+
+    async def read(self, ref: str) -> Status | None:
+        issue = await self._read(ref)
+        if not issue:
+            return None
+        comments = await self._pages(
+            "query TrackerComments($filters: CommentFilter, $after: String) {"
+            " comments(first: 50, after: $after, filter: $filters) {"
+            " nodes { body } pageInfo { hasNextPage endCursor } } }",
+            "comments",
+            {"issue": self._scope(id={"eq": issue["id"]})},
+        )
+        return Status(
+            str(issue["url"]),
+            self._group(issue),
+            [str(issue.get("description") or ""), *(str(c["body"]) for c in comments)],
+        )
+
+    async def closed_by(self, text: str) -> list[str]:
+        _, key = await self.identity()
+        names = dict.fromkeys(re.findall(rf"{CLOSES}{re.escape(key)}-(\d+)\b", text, re.IGNORECASE))
+        refs: list[str] = []
+        for number in names:
+            issue = await self._read(f"{key}-{number}")
+            if issue:
+                refs.append(str(issue["id"]))
+        return refs
+
+    async def is_own(self, author: str) -> bool:
+        viewer, _ = await self.identity()
+        return author == viewer
+
+
 class DryRunTracker:
     """No tracker credentials: nothing is created, the logs say what would have happened."""
 
@@ -408,8 +615,12 @@ async def connect(http: httpx2.AsyncClient) -> Tracker:
     elif s.TRACKER == "github":
         if s.GITHUB_TOKEN and s.GITHUB_REPO:
             return GitHub(s.GITHUB_REPO, s.GITHUB_TOKEN, http, s.GITHUB_API_URL)
+    elif s.TRACKER == "linear":
+        if s.LINEAR_TEAM_ID and s.LINEAR_API_KEY:
+            return Linear(s.LINEAR_TEAM_ID, s.LINEAR_API_KEY, http)
+        raise ValueError("TRACKER=linear requires LINEAR_TEAM_ID and LINEAR_API_KEY")
     else:
-        raise ValueError(f"TRACKER must be plane or github, not {s.TRACKER!r}")
+        raise ValueError("TRACKER must be plane, github, or linear")
     return DryRunTracker()
 
 

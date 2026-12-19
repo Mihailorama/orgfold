@@ -1,4 +1,5 @@
 import './index.css';
+import '@/lib/owner-setup';
 import '@/lib/sentry';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -196,6 +197,8 @@ const mcpServersRoute = createRoute({
 const securityRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/settings/security',
+  validateSearch: (s: Record<string, unknown>): { finishSetup?: true } =>
+    s.finishSetup === true ? { finishSetup: true } : {},
   staticData: { crumbs: [{ label: 'Settings' }, { label: 'Security' }] },
   component: SecurityPage, // eager: the shell imports its 2FA policy query anyway
 });

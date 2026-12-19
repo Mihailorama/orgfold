@@ -1,9 +1,12 @@
-import { useMutation } from '@tanstack/react-query';
-import { MailPlus, X } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Copy, MailPlus, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { InviteDialog } from '@/components/invite-dialog';
 import { PageContainer, PageHeader } from '@/components/patterns/page-header';
+import { SettingsSection } from '@/components/patterns/settings-section';
+import { ErrorState } from '@/components/patterns/states';
+import { StaffWorkspaceList } from '@/components/staff-workspace-list';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -16,7 +19,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { track } from '@/lib/analytics';
-import { formatDate } from '@/lib/api';
+import { client, formatDate, ok } from '@/lib/api';
 import { authClient } from '@/lib/auth';
 
 /** Better Auth answers `{ data, error }`; turn an error into a rejected promise for useMutation. */
@@ -36,7 +39,22 @@ export function MembersPage() {
   const [inviting, setInviting] = useState(false);
   // UI hint only; Better Auth refuses invites and revokes from plain members.
   const { data: me } = authClient.useActiveMember();
+  const { data: session, error: sessionError } = authClient.useSession();
   const canManage = me?.role.split(',').some((r) => r === 'admin' || r === 'owner') ?? false;
+  const isOwner = Boolean(
+    org &&
+      session &&
+      !sessionError &&
+      session.session.activeOrganizationId === org.id &&
+      me?.userId === session.user.id &&
+      me.organizationId === org.id &&
+      me.role.split(',').includes('owner'),
+  );
+  const workspaces = useQuery({
+    queryKey: ['staff-workspaces', org?.id, me?.userId],
+    queryFn: () => ok(client.GET('/api/staff-agents/access')),
+    enabled: Boolean(org && isOwner),
+  });
   const revoke = useMutation({
     mutationFn: (invitationId: string) =>
       must(authClient.organization.cancelInvitation({ invitationId })),
@@ -93,7 +111,31 @@ export function MembersPage() {
                   <TableCell className="text-muted-foreground">
                     {formatDate(new Date(m.createdAt).toISOString())}
                   </TableCell>
-                  <TableCell />
+                  <TableCell className="text-right">
+                    {isOwner && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Copy staff seat IDs for ${m.user.name}`}
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(
+                              JSON.stringify({
+                                orgId: org.id,
+                                userId: m.userId,
+                                membershipId: m.id,
+                              }),
+                            );
+                            toast('Staff seat IDs copied');
+                          } catch {
+                            toast.error('Could not copy staff seat IDs');
+                          }
+                        }}
+                      >
+                        <Copy /> Staff seat IDs
+                      </Button>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
               {pending.map((i) => (
@@ -124,6 +166,22 @@ export function MembersPage() {
           </Table>
         </div>
       )}
+      {isOwner && (workspaces.isError || workspaces.data?.length) ? (
+        <SettingsSection
+          title="Staff workspace access"
+          description="Project and table permissions configured for each seat."
+        >
+          {workspaces.isError ? (
+            <ErrorState
+              title="Could not load staff workspace access"
+              error={workspaces.error}
+              onRetry={() => workspaces.refetch()}
+            />
+          ) : workspaces.data ? (
+            <StaffWorkspaceList workspaces={workspaces.data} />
+          ) : null}
+        </SettingsSection>
+      ) : null}
     </PageContainer>
   );
 }

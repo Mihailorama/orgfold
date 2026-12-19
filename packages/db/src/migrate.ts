@@ -3,6 +3,7 @@
 // so Row-Level Security is enforced for every query the API makes.
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { createDb, OPERATOR_READ_ROLE, PLATFORM_AUDIT_ROLE } from './index.ts';
+import { appRoleCommand } from './migrate-app-role.ts';
 
 const ownerUrl = process.env.MIGRATION_DATABASE_URL;
 const appUrl = process.env.DATABASE_URL;
@@ -28,11 +29,11 @@ const run = async (template: string, ...args: string[]) => {
 const roleExists = async (name: string) =>
   Boolean((await pool.query('select 1 from pg_roles where rolname = $1', [name])).rowCount);
 // NOINHERIT: the app role gets the operator role's rights only after an explicit SET ROLE.
-await run(
-  `${(await roleExists(role)) ? 'ALTER' : 'CREATE'} ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT PASSWORD %L`,
-  role,
-  password,
+const { rows: appRoles } = await pool.query<{ elevated: boolean }>(
+  'select rolsuper or rolbypassrls as elevated from pg_roles where rolname = $1',
+  [role],
 );
+await run(appRoleCommand(appRoles[0]), role, password);
 // Operator console (docs/admin.md): a read-only role that sees every tenant's rows through the
 // `operator_read` policy below. NOLOGIN; only withOperatorRead (index.ts) switches to it.
 if (!(await roleExists(OPERATOR_READ_ROLE))) {

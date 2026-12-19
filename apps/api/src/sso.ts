@@ -6,6 +6,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { db } from './db.ts';
 import { env } from './env.ts';
 import { isListedOperator } from './operator-guard.ts';
+import { STAFF_AGENT_CLIENT } from './staff-sso.ts';
 
 /** Client ids, also the env prefix: `temporal-ui` -> SSO_TEMPORAL_UI_SECRET. */
 export const SSO_TOOLS = [
@@ -16,6 +17,7 @@ export const SSO_TOOLS = [
   'glitchtip',
   'postiz',
   'oauth2-proxy',
+  STAFF_AGENT_CLIENT,
 ] as const;
 
 export const STAFF_TOOL_ROLES = ['member', 'admin'] as const;
@@ -99,7 +101,8 @@ export async function syncSsoClients() {
       skipConsent: true,
       requirePKCE: false,
       disabled: false,
-      metadata: { staffSso: true, toolId: c.id },
+      metadata:
+        c.id === STAFF_AGENT_CLIENT ? { staffAgentSso: true } : { staffSso: true, toolId: c.id },
       updatedAt: now,
     };
     await db

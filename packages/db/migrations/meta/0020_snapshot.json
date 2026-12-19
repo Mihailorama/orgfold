@@ -1,5 +1,5 @@
 {
-  "id": "39a36a2c-34f9-47b4-a260-a97274ef5ff0",
+  "id": "d3774a32-9979-471e-9bc4-0befc92e8e2c",
   "prevId": "7e4af546-d1da-4690-842c-a92a6fc4a3c7",
   "version": "7",
   "dialect": "postgresql",
@@ -1300,6 +1300,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "apply_run_id": {
+          "name": "apply_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "applied_at": {
           "name": "applied_at",
           "type": "timestamp with time zone",
@@ -1326,6 +1332,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stack_plans_one_apply": {
+          "name": "stack_plans_one_apply",
+          "columns": [
+            {
+              "expression": "(1)",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"stack_plans\".\"apply_run_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1379,64 +1401,6 @@
         "stack_plans_status": {
           "name": "stack_plans_status",
           "value": "\"stack_plans\".\"status\" in ('drafting','ready','failed','off','approved','applied')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.staff_tool_grants": {
-      "name": "staff_tool_grants",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "tool_id": {
-          "name": "tool_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "staff_tool_grants_user_id_user_id_fk": {
-          "name": "staff_tool_grants_user_id_user_id_fk",
-          "tableFrom": "staff_tool_grants",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "staff_tool_grants_user_id_tool_id_pk": {
-          "name": "staff_tool_grants_user_id_tool_id_pk",
-          "columns": [
-            "user_id",
-            "tool_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "staff_tool_role": {
-          "name": "staff_tool_role",
-          "value": "\"staff_tool_grants\".\"role\" in ('member', 'admin')"
         }
       },
       "isRLSEnabled": false
@@ -4203,13 +4167,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "mfa_verified": {
-          "name": "mfa_verified",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "impersonated_by": {
           "name": "impersonated_by",

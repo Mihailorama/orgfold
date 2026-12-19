@@ -105,7 +105,7 @@ services/worker-py  Python, Temporal workflows + activities (AI/data work goes h
   worker/mcp.py       the org's MCP servers as tools for the gateway's tool loop (docs/mcp.md)
   worker/prompts.py   versioned prompt loader (prompts/<purpose>/<name>.v<N>.md)
   worker/posthog.py   each LLM call as a PostHog `$ai_generation` (when POSTHOG_* is set)
-  worker/s3.py        S3 via the MinIO SDK (AI request/response content)
+  worker/s3.py        S3 via the AWS SDK for Python (AI request/response content)
   worker/webhooks.py  webhook delivery: Standard Webhooks signing, SSRF guard, attempt log,
                       secret decryption, auto-disable, retention (daily Temporal Schedule)
   worker/support.py   service desk triage, return path
@@ -177,7 +177,8 @@ docs/legal.md       legal pages, acceptance, age, marketing consent/unsubscribe;
 docs/quality.md     quality budgets: gate config hashes, suppression cap, AGENTS.md size (`pnpm check:budgets`)
 docs/updates.md     taking starter updates into a product: merge a release tag, conflicts, migration order
 docs/sso.md         staff single sign-on into the tools (Grafana, Vaultwarden, ...): who, how, per tool
-docs/app-builders.md agents behind the sign-in gate: app builders (OpenHands, bolt.diy), Hermes personal agent
+docs/app-builders.md app builders, Hermes personal agents and Paperclip teams behind the staff gate
+docs/coding-agents.md coding-agent consoles: T3 Code, Paseo, bb and private Orca server
 docs/wiki.md        team wiki: Docmost installed (stack's Postgres and S3, own login) or AppFlowy connected
 docs/test-reports.md  CI test results in Allure or ReportPortal (scripts/test-report.mjs), alerts
 ```
@@ -197,7 +198,7 @@ activity -> Rust `simhash` -> writes back to Postgres under the same RLS scoping
   heavier alternative when enterprises need a separate IdP. 2FA/passkeys via its plugins (ADR 0017).
 - Temporal: durable workflows with retries/timeouts, typed SDKs for TS and Python, Web UI.
 - Redis (official image, via ioredis): shared rate-limit store across API replicas.
-- S3 API via the AWS SDK (API) and the MinIO SDK (worker): works with AWS, R2, MinIO, SeaweedFS
+- S3 API via the AWS SDK (API) and Boto3 (worker): works with AWS, R2, MinIO, SeaweedFS
   (local dev uses SeaweedFS).
 - OpenTelemetry: one vendor-neutral standard for traces/metrics in TS, Python and Temporal;
   Collector -> Jaeger/Prometheus/Loki, Grafana as the single pane (ADR 0010).

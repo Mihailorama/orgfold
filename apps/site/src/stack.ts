@@ -86,6 +86,14 @@ export const stack: { group: string; tools: Tool[] }[] = [
         href: 'https://github.com/NousResearch/hermes-agent',
       },
       {
+        name: 'Paperclip',
+        role: 'assign work to AI agent teams and review their runs behind staff sign-in',
+        license: 'MIT (Paperclip core; bundled CLIs have separate terms)',
+        images: ['ghcr.io/paperclipai/paperclip'],
+        href: 'https://github.com/paperclipai/paperclip',
+        connect: 'a Paperclip server you already run',
+      },
+      {
         name: 'Temporal',
         role: 'durable background jobs',
         license: 'MIT',
@@ -139,6 +147,39 @@ export const stack: { group: string; tools: Tool[] }[] = [
         href: 'https://github.com/Mihailorama/saas-agent-starter/blob/main/docs/llm-providers.md',
         connect:
           'Anthropic, OpenAI, Google Gemini, xAI, Moonshot, OpenRouter, your Claude Code, Codex or Gemini CLI subscription, or any OpenAI-compatible endpoint, such as your vLLM on Modal or RunPod',
+      },
+    ],
+  },
+  {
+    group: 'Coding-agent consoles',
+    tools: [
+      {
+        name: 'T3 Code',
+        role: 'review agent threads in a paired browser (unofficial integration, independent of T3 Tools)',
+        license: 'MIT (+ CLI terms)',
+        images: ['orgfold-t3code'],
+        href: 'https://github.com/pingdotgg/t3code',
+      },
+      {
+        name: 'Paseo',
+        role: 'run parallel worktrees behind staff sign-in and a password',
+        license: 'Apache-2.0 (+ CLI terms)',
+        images: ['orgfold-paseo'],
+        href: 'https://github.com/getpaseo/paseo',
+      },
+      {
+        name: 'bb',
+        role: 'an agent IDE in the browser (alpha)',
+        license: 'MIT (+ CLI terms)',
+        images: ['orgfold-bb'],
+        href: 'https://github.com/get-bb/bb',
+      },
+      {
+        name: 'Orca',
+        role: 'pair a desktop client over an SSH tunnel',
+        license: 'MIT (+ CLI terms)',
+        images: ['orgfold-orca'],
+        href: 'https://github.com/stablyai/orca',
       },
     ],
   },
@@ -365,4 +406,6 @@ export const notShown = [
   // OpenSEO's own state store and proxy, shown as part of OpenSEO.
   'rustfs/rustfs',
   'nginx',
+  // Optional installer profile. The production landing catalog is maintained separately.
+  'solidtime/solidtime',
 ];

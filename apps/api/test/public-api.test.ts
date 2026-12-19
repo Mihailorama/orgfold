@@ -395,5 +395,37 @@ describe('webhooks', () => {
       (await withKey(key, 'POST', `/api/webhooks/endpoints/${endpoint.id}/rotate-secret`))
         .statusCode,
     ).toBe(403);
+    const testUrl = `/api/webhooks/endpoints/${endpoint.id}/test`;
+    expect((await call(b.owner, 'POST', testUrl)).statusCode).toBe(404);
+    expect((await withKey(key, 'POST', testUrl)).statusCode).toBe(403);
+    await call(a.owner, 'POST', '/api/webhooks/endpoints', endpointBody(['project.updated']));
+    const checked = await call(a.owner, 'POST', testUrl);
+    expect(checked.statusCode).toBe(202);
+    const list = (await call(a.owner, 'GET', '/api/webhooks/deliveries')).json();
+    expect(list).toMatchObject({
+      total: 1,
+      items: [{ id: checked.json().id, eventType: 'webhook.test', endpointId: endpoint.id }],
+    });
+    const detail = (
+      await call(a.owner, 'GET', `/api/webhooks/deliveries/${checked.json().id}`)
+    ).json();
+    expect(detail.payload).toEqual({
+      type: 'webhook.test',
+      timestamp: expect.any(String),
+      data: {},
+    });
+    await (await temporal()).workflow
+      .getHandle(`webhook-event-${detail.eventId}`)
+      .terminate('test');
+    await call(a.owner, 'PATCH', `/api/webhooks/endpoints/${endpoint.id}`, { enabled: false });
+    expect((await call(a.owner, 'POST', testUrl)).statusCode).toBe(409);
+    await withOrg(db, a.org, async (tx) => {
+      await tx.delete(webhookDeliveries).where(eq(webhookDeliveries.id, checked.json().id));
+      const rows = await tx
+        .select({ target: auditLog.target })
+        .from(auditLog)
+        .where(eq(auditLog.action, 'POST /api/webhooks/endpoints/:id/test'));
+      expect(rows).toEqual([{ target: endpoint.id }]);
+    });
   });
 });

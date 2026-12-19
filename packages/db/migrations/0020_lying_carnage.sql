@@ -1,0 +1,2 @@
+ALTER TABLE "stack_plans" ADD COLUMN "apply_run_id" uuid;--> statement-breakpoint
+CREATE UNIQUE INDEX "stack_plans_one_apply" ON "stack_plans" USING btree ((1)) WHERE "stack_plans"."apply_run_id" is not null;

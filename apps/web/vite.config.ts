@@ -12,6 +12,7 @@ for (const file of ['../../.env', '../../.env.example']) {
 const api = `http://localhost:${process.env.PORT ?? 3000}`;
 
 export default defineConfig({
+  cacheDir: process.env.ORGFOLD_VITE_CACHE_DIR,
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   // Same-origin /api in dev, like nginx does in the container: cookies just work.

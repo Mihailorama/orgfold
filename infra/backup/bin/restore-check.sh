@@ -4,6 +4,9 @@
 # row counts of RESTORE_CHECK_TABLES (db.schema.table) within RESTORE_CHECK_TOLERANCE.
 . /backup/bin/lib.sh
 base=/var/lib/restore-check dir=/var/lib/restore-check/data port=55432
+# The scheduler and operator share one scratch Postgres.
+exec 9>"$base/.restore-check.lock"
+flock 9
 group=job/restore_check/stanza/$PGBACKREST_STANZA
 start=$(now)
 r_psql() { psql -X -h "$base" -p "$port" -U postgres -v ON_ERROR_STOP=1 -tA "$@"; }

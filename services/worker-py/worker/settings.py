@@ -103,6 +103,8 @@ PLANE_APP_URL = os.environ.get("PLANE_APP_URL", "") or PLANE_API_URL  # links fo
 PLANE_WORKSPACE = os.environ.get("PLANE_WORKSPACE", "")
 PLANE_PROJECT_ID = os.environ.get("PLANE_PROJECT_ID", "")
 PLANE_API_TOKEN = os.environ.get("PLANE_API_TOKEN", "")  # also the author of release comments
+LINEAR_TEAM_ID = os.environ.get("LINEAR_TEAM_ID", "")
+LINEAR_API_KEY = os.environ.get("LINEAR_API_KEY", "")
 # Model for triage. No default on purpose: unset = triage off. Its AI calls are audited under
 # SUPPORT_AI_ORG_ID, the operator's own organization (support data is not a tenant's data).
 AI_SUPPORT_TRIAGE_PROVIDER = os.environ.get("AI_SUPPORT_TRIAGE_PROVIDER", "")

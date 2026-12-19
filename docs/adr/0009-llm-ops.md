@@ -31,7 +31,8 @@ or scripts: real-model work runs on the owner's Claude subscription.
     Promptfoo container cannot use the host's Claude login, so the CLI calls run on the host and
     Promptfoo receives their results. Caveat: Claude Code may add the user's own memory
     (CLAUDE.md) to the context, and `--bare` would disable subscription auth; run it from an
-    account whose memory does not steer answers, and read the outputs in `.out/real.jsonl`.
+    account whose memory does not steer answers, and read `real.jsonl` in that run's
+    `.out/run-*` directory.
   - Promptfoo runs as a container (`ghcr.io/promptfoo/promptfoo`, compose profile `eval`): its npm
     tree contains LGPL-3.0, Artistic-2.0 and unlicensed packages, which the code-dependency gate
     (ADR 0005) rejects. Listed in docs/LICENSES.md.

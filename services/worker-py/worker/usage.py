@@ -86,8 +86,7 @@ class UsageActivities:
 
     @activity.defn(name="usage_orgs")
     async def usage_orgs(self) -> list[str]:
-        # ponytail: every org, one activity each per run; past ~10k orgs batch them into child
-        # workflows (workflow history limit).
+        # shortcut: one history for all orgs; page and rotate it before high volume (ORGFOLD-143).
         return [r["id"] for r in await self.pool.fetch("select id from organization")]
 
     @activity.defn(name="report_org_usage")

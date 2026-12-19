@@ -34,9 +34,24 @@ import {
 } from '@/components/ui/table';
 import { track } from '@/lib/analytics';
 import { type Body, client, type Ok, ok } from '@/lib/api';
+import { authClient } from '@/lib/auth';
 
 type Endpoint = Ok<'/api/webhooks/endpoints', 'get'>[number];
 type NewEndpoint = Body<'/api/webhooks/endpoints', 'post'>;
+
+async function webhookWrite<T>(
+  call: Parameters<typeof ok<T>>[0],
+  onAccessDenied: (reason: string) => void,
+) {
+  const result = await call;
+  if (result.response.status === 401 || result.response.status === 403) {
+    const error = result.error as { error?: string; message?: string } | undefined;
+    onAccessDenied(
+      error?.error ?? error?.message ?? 'Could not confirm access to this organization.',
+    );
+  }
+  return ok(Promise.resolve(result));
+}
 
 const PAGE = 25;
 const dateTime = (iso: string) =>
@@ -53,13 +68,19 @@ const STATUS_VARIANT = {
 } as const;
 
 function NewEndpointDialog({
+  organizationId,
   open,
+  n8n,
   onOpenChange,
   onCreated,
+  onAccessDenied,
 }: {
+  organizationId: string;
   open: boolean;
+  n8n: boolean;
   onOpenChange: (o: boolean) => void;
   onCreated: (secret: string) => void;
+  onAccessDenied: (reason: string) => void;
 }) {
   const queryClient = useQueryClient();
   const types = useQuery({
@@ -67,14 +88,15 @@ function NewEndpointDialog({
     queryFn: () => ok(client.GET('/api/webhooks/event-types')),
   });
   const create = useMutation({
-    mutationFn: (json: NewEndpoint) => ok(client.POST('/api/webhooks/endpoints', { body: json })),
+    mutationFn: (json: NewEndpoint) =>
+      webhookWrite(client.POST('/api/webhooks/endpoints', { body: json }), onAccessDenied),
     onSuccess: ({ secret }, input) => {
       track('webhook_endpoint_created', { event_types: input.eventTypes.length });
-      queryClient.invalidateQueries({ queryKey: ['webhook-endpoints'] });
+      queryClient.invalidateQueries({ queryKey: ['webhook-endpoints', organizationId] });
       onOpenChange(false);
       onCreated(secret);
     },
-    onError: (err) => toast.error(err.message),
+    onError: (error) => toast.error(error.message),
   });
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -95,10 +117,11 @@ function NewEndpointDialog({
       <DialogContent>
         <form onSubmit={onSubmit} className="space-y-4" aria-label="New webhook endpoint">
           <DialogHeader>
-            <DialogTitle>Add endpoint</DialogTitle>
+            <DialogTitle>{n8n ? 'Connect n8n' : 'Add endpoint'}</DialogTitle>
             <DialogDescription>
-              We POST each selected event as JSON, signed per Standard Webhooks, and retry with
-              backoff until your endpoint answers 2xx.
+              {n8n
+                ? 'Use the production URL of your published POST Webhook node and choose the events it should receive.'
+                : 'We POST selected events as JSON signed per Standard Webhooks.'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
@@ -109,7 +132,9 @@ function NewEndpointDialog({
               type="url"
               required
               autoFocus
-              placeholder="https://example.com/webhooks"
+              placeholder={
+                n8n ? 'https://n8n.example.com/webhook/orgfold' : 'https://example.com/webhooks'
+              }
             />
           </div>
           <div className="space-y-2">
@@ -147,11 +172,19 @@ function NewEndpointDialog({
   );
 }
 
-function DeliveryDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
+function DeliveryDialog({
+  organizationId,
+  id,
+  onClose,
+}: {
+  organizationId: string;
+  id: string | null;
+  onClose: () => void;
+}) {
   const detail = useQuery({
-    queryKey: ['webhook-delivery', id],
-    queryFn: () =>
-      ok(client.GET('/api/webhooks/deliveries/{id}', { params: { path: { id: id! } } })),
+    queryKey: ['webhook-delivery', organizationId, id],
+    queryFn: ({ signal }) =>
+      ok(client.GET('/api/webhooks/deliveries/{id}', { params: { path: { id: id! } }, signal })),
     enabled: id !== null,
   });
   return (
@@ -211,64 +244,182 @@ function DeliveryDialog({ id, onClose }: { id: string | null; onClose: () => voi
 
 /** Organization settings: outbound webhook endpoints and their deliveries. Admins only. */
 export function WebhooksPage() {
-  const queryClient = useQueryClient();
+  const session = authClient.useSession();
+  const organization = authClient.useActiveOrganization();
+  const membership = authClient.useActiveMember();
+  const id = session.data?.session.activeOrganizationId;
+  if (
+    session.isPending ||
+    (id &&
+      ((!organization.data && organization.isPending) ||
+        (!membership.data && membership.isPending)))
+  ) {
+    return <Skeleton className="h-32 w-full" />;
+  }
+  if (session.error || !id || organization.error || organization.data?.id !== id) {
+    return (
+      <Alert>
+        <AlertTitle>Organization access could not be confirmed</AlertTitle>
+        <AlertDescription>
+          Select an organization you administer to manage its webhooks.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  const member = membership.data;
+  if (
+    membership.error ||
+    member?.organizationId !== id ||
+    member.userId !== session.data?.user.id ||
+    !member.role.split(',').some((role) => ['admin', 'owner'].includes(role.trim()))
+  ) {
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Could not load webhooks</AlertTitle>
+        <AlertDescription>Only organization admins can manage webhooks.</AlertDescription>
+      </Alert>
+    );
+  }
+  return <OrganizationWebhooks key={`${session.data?.user.id}:${id}`} organizationId={id} />;
+}
+
+function OrganizationWebhooks({ organizationId }: { organizationId: string }) {
+  const [accessDenied, setAccessDenied] = useState<string | null>(null);
   const endpoints = useQuery({
-    queryKey: ['webhook-endpoints'],
-    queryFn: () => ok(client.GET('/api/webhooks/endpoints')),
+    queryKey: ['webhook-endpoints', organizationId],
+    queryFn: ({ signal }) => ok(client.GET('/api/webhooks/endpoints', { signal })),
+    refetchOnMount: 'always',
   });
+  if (accessDenied || endpoints.isError) {
+    const reason = accessDenied ?? endpoints.error?.message;
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Could not load webhooks</AlertTitle>
+        <AlertDescription>
+          {reason === 'forbidden' ? 'Only organization admins can manage webhooks.' : reason}
+        </AlertDescription>
+        {accessDenied && (
+          <Button
+            className="mt-2"
+            variant="outline"
+            size="sm"
+            disabled={endpoints.isFetching}
+            onClick={async () => {
+              if ((await endpoints.refetch()).isSuccess) setAccessDenied(null);
+            }}
+          >
+            Check access again
+          </Button>
+        )}
+      </Alert>
+    );
+  }
+  if (!endpoints.isSuccess || !endpoints.isFetchedAfterMount) {
+    return <Skeleton className="h-32 w-full" />;
+  }
+  return (
+    <WebhookSettings
+      organizationId={organizationId}
+      endpoints={endpoints.data}
+      onAccessDenied={setAccessDenied}
+    />
+  );
+}
+
+function WebhookSettings({
+  organizationId,
+  endpoints,
+  onAccessDenied,
+}: {
+  organizationId: string;
+  endpoints: Endpoint[];
+  onAccessDenied: (reason: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const deliveriesKey = ['webhook-deliveries', organizationId];
   const [offset, setOffset] = useState(0);
   const deliveries = useQuery({
-    queryKey: ['webhook-deliveries', offset],
-    queryFn: () =>
-      ok(client.GET('/api/webhooks/deliveries', { params: { query: { limit: PAGE, offset } } })),
+    queryKey: [...deliveriesKey, offset],
+    queryFn: ({ signal }) =>
+      ok(
+        client.GET('/api/webhooks/deliveries', {
+          params: { query: { limit: PAGE, offset } },
+          signal,
+        }),
+      ),
     placeholderData: keepPreviousData,
     // Attempts are made in the background: refresh while any delivery is still pending.
     refetchInterval: (q) =>
       q.state.data?.items.some((d) => d.status === 'pending') ? 5000 : false,
   });
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<'endpoint' | 'n8n' | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['webhook-endpoints'] });
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ['webhook-endpoints', organizationId] });
+  const onWriteError = (error: Error) => toast.error(error.message);
 
   const update = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      ok(
+      webhookWrite(
         client.PATCH('/api/webhooks/endpoints/{id}', {
           params: { path: { id } },
           body: { enabled },
         }),
+        onAccessDenied,
       ),
     onSuccess: refresh,
-    onError: (err) => toast.error(err.message),
+    onError: onWriteError,
   });
   const remove = useMutation({
     mutationFn: (id: string) =>
-      ok(client.DELETE('/api/webhooks/endpoints/{id}', { params: { path: { id } } })),
+      webhookWrite(
+        client.DELETE('/api/webhooks/endpoints/{id}', { params: { path: { id } } }),
+        onAccessDenied,
+      ),
     onSuccess: () => {
       refresh();
-      queryClient.invalidateQueries({ queryKey: ['webhook-deliveries'] });
+      queryClient.invalidateQueries({ queryKey: deliveriesKey });
       toast.success('Endpoint deleted');
     },
-    onError: (err) => toast.error(err.message),
+    onError: onWriteError,
   });
   const rotate = useMutation({
     mutationFn: (id: string) =>
-      ok(client.POST('/api/webhooks/endpoints/{id}/rotate-secret', { params: { path: { id } } })),
+      webhookWrite(
+        client.POST('/api/webhooks/endpoints/{id}/rotate-secret', { params: { path: { id } } }),
+        onAccessDenied,
+      ),
     onSuccess: ({ secret }) => setSecret(secret),
-    onError: (err) => toast.error(err.message),
+    onError: onWriteError,
   });
   const replay = useMutation({
     mutationFn: (id: string) =>
-      ok(client.POST('/api/webhooks/deliveries/{id}/replay', { params: { path: { id } } })),
+      webhookWrite(
+        client.POST('/api/webhooks/deliveries/{id}/replay', { params: { path: { id } } }),
+        onAccessDenied,
+      ),
     onSuccess: () => {
       toast.success('Replay queued');
-      setTimeout(() => queryClient.invalidateQueries({ queryKey: ['webhook-deliveries'] }), 1500);
+      setTimeout(() => queryClient.invalidateQueries({ queryKey: deliveriesKey }), 1500);
     },
-    onError: (err) => toast.error(err.message),
+    onError: onWriteError,
   });
-  const urlOf = (id: string) => endpoints.data?.find((e) => e.id === id)?.url ?? id;
-  const autoDisabled = endpoints.data?.filter(
+  const test = useMutation({
+    mutationFn: (id: string) =>
+      webhookWrite(
+        client.POST('/api/webhooks/endpoints/{id}/test', { params: { path: { id } } }),
+        onAccessDenied,
+      ),
+    onSuccess: () => {
+      setOffset(0);
+      queryClient.invalidateQueries({ queryKey: deliveriesKey });
+      toast.success('Test queued. Check Deliveries for the result.');
+    },
+    onError: onWriteError,
+  });
+  const urlOf = (id: string) => endpoints.find((e) => e.id === id)?.url ?? id;
+  const autoDisabled = endpoints.filter(
     (e): e is Endpoint & { disabledReason: keyof typeof AUTO_DISABLED } =>
       !e.enabled && (e.disabledReason === 'gone' || e.disabledReason === 'failures'),
   );
@@ -287,12 +438,17 @@ export function WebhooksPage() {
             library and the endpoint secret.
           </p>
         </div>
-        <Button onClick={() => setCreating(true)}>
-          <Plus className="size-4" /> Add endpoint
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setCreating('n8n')}>
+            Connect n8n
+          </Button>
+          <Button onClick={() => setCreating('endpoint')}>
+            <Plus className="size-4" /> Add endpoint
+          </Button>
+        </div>
       </div>
 
-      {autoDisabled?.map((e) => (
+      {autoDisabled.map((e) => (
         <Alert key={e.id} variant="destructive" role="status" aria-label="Endpoint disabled">
           <AlertTitle>Endpoint disabled: {e.url}</AlertTitle>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-4">
@@ -312,18 +468,7 @@ export function WebhooksPage() {
         </Alert>
       ))}
 
-      {endpoints.isError ? (
-        <Alert variant="destructive">
-          <AlertTitle>Could not load webhooks</AlertTitle>
-          <AlertDescription>
-            {endpoints.error.message === 'forbidden'
-              ? 'Only organization admins can manage webhooks.'
-              : endpoints.error.message}
-          </AlertDescription>
-        </Alert>
-      ) : endpoints.isPending ? (
-        <Skeleton className="h-32 w-full" />
-      ) : endpoints.data.length === 0 ? (
+      {endpoints.length === 0 ? (
         <div className="flex flex-col items-center rounded-lg border border-dashed px-6 py-16 text-center">
           <span className="flex size-12 items-center justify-center rounded-lg bg-muted">
             <Webhook className="size-6 text-muted-foreground" />
@@ -345,7 +490,7 @@ export function WebhooksPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {endpoints.data.map((e) => (
+              {endpoints.map((e) => (
                 <TableRow key={e.id}>
                   <TableCell>
                     <span className="block max-w-xs truncate font-mono text-xs">{e.url}</span>
@@ -380,6 +525,12 @@ export function WebhooksPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          disabled={!e.enabled || test.isPending}
+                          onSelect={() => test.mutate(e.id)}
+                        >
+                          Send test
+                        </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => rotate.mutate(e.id)}>
                           Rotate secret
                         </DropdownMenuItem>
@@ -496,14 +647,27 @@ export function WebhooksPage() {
         </p>
       </section>
 
-      <NewEndpointDialog open={creating} onOpenChange={setCreating} onCreated={setSecret} />
+      <NewEndpointDialog
+        organizationId={organizationId}
+        open={creating !== null}
+        n8n={creating === 'n8n'}
+        onOpenChange={(open) => {
+          if (!open) setCreating(null);
+        }}
+        onCreated={setSecret}
+        onAccessDenied={onAccessDenied}
+      />
       <SecretDialog
         title="Signing secret"
         description="Copy it now: it is stored encrypted and not shown again (rotate for a new one). After a rotation the previous secret also signs for 24 hours."
         value={secret}
         onClose={() => setSecret(null)}
       />
-      <DeliveryDialog id={inspecting} onClose={() => setInspecting(null)} />
+      <DeliveryDialog
+        organizationId={organizationId}
+        id={inspecting}
+        onClose={() => setInspecting(null)}
+      />
     </div>
   );
 }

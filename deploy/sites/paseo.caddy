@@ -1,0 +1,3 @@
+{$PASEO_PUBLIC_URL} {
+	import coding_console paseo:6767
+}

@@ -73,6 +73,10 @@ step "backup sidecar: stanza, first full backup, first restore check"
 dc up -d --wait backup
 in_backup sh -c '. /backup/bin/lib.sh && rclone_env && echo "hello from e2e" | rclone rcat app:attachments/e2e/hello.txt'
 in_backup /backup/bin/objects.sh backup
+if in_backup env BACKUP_APP_BUCKETS=attachments BACKUP_APP_S3_ACCESS_KEY_ID=invalid-e2e-key \
+  /backup/bin/objects.sh backup; then
+  fail "object backup accepted invalid app storage credentials"
+fi
 
 step "more writes, differential backup (pnpm run backup:now -- --type diff)"
 live "insert into projects (org_id, name) select 'org-e2e', 'q' || g from generate_series(1, 500) g"

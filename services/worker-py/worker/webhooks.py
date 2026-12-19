@@ -159,8 +159,8 @@ class WebhookActivities:
         async with self.pool.acquire() as conn, conn.transaction():
             await conn.execute("select set_config('app.org_id', $1, true)", d.orgId)
             row = await conn.fetchrow(
-                "select d.status, e.id::text as event_id, e.payload, ep.id::text as endpoint_id,"
-                " ep.url, ep.enabled,"
+                "select d.status, e.id::text as event_id, e.type, e.payload,"
+                " ep.id::text as endpoint_id, ep.url, ep.enabled,"
                 " ep.secret, ep.previous_secret, ep.previous_secret_expires_at,"
                 " (select o.suspended_at is not null from organization o where o.id = ep.org_id)"
                 " as org_suspended"
@@ -179,16 +179,18 @@ class WebhookActivities:
         status_code, error = await self._send(row)
         duration_ms = round((time.monotonic() - started) * 1000)
         ok = status_code is not None and 200 <= status_code < 300
+        test = row["type"] == "webhook.test"
         # 410 Gone: the receiver says the endpoint is gone for good (Standard Webhooks).
         final = (
             ok
+            or test
             or error in PERMANENT
             or status_code == 410
             or activity.info().attempt >= d.maxAttempts
         )
         status = "succeeded" if ok else "failed" if final else "pending"
         if not await self._record(
-            d, row["endpoint_id"], status_code, error, duration_ms, status, final
+            d, row["endpoint_id"], status_code, error, duration_ms, status, final and not test
         ):
             return "gone"
         activity.logger.info(

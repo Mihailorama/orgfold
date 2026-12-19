@@ -9,8 +9,15 @@ for (const file of ['../../.env', '../../.env.example']) {
 // The operator console spec (e2e/admin.spec.ts) signs up this operator; the API it starts below
 // inherits the list. Set here once, so the test workers see the same address.
 process.env.E2E_OPERATOR_EMAIL ??= `operator-${Date.now()}@example.com`;
+process.env.E2E_STACK_OPERATOR_EMAIL ??= `stack-operator-${Date.now()}@example.com`;
 process.env.E2E_SSO_OPERATOR_EMAIL ??= `sso-operator-${Date.now()}@example.com`;
-process.env.OPERATOR_EMAILS ??= `${process.env.E2E_OPERATOR_EMAIL},${process.env.E2E_SSO_OPERATOR_EMAIL}`;
+process.env.E2E_SETUP_OPERATOR_EMAIL ??= `setup-operator-${Date.now()}@example.com`;
+process.env.OPERATOR_EMAILS ??= [
+  process.env.E2E_OPERATOR_EMAIL,
+  process.env.E2E_STACK_OPERATOR_EMAIL,
+  process.env.E2E_SSO_OPERATOR_EMAIL,
+  process.env.E2E_SETUP_OPERATOR_EMAIL,
+].join(',');
 // Staff SSO (e2e/sso.spec.ts, docs/sso.md): the API registers Grafana as a client; the spec runs
 // only when E2E_GRAFANA_URL points at a Grafana started with the same secret (CI does).
 process.env.SSO_GRAFANA_SECRET ??= 'local-dev-grafana-sso-secret';
@@ -21,6 +28,8 @@ const webPort = process.env.PLAYWRIGHT_PORT ?? '5173';
 const consentPort = process.env.PLAYWRIGHT_CONSENT_PORT ?? '5174';
 const bookingPort = process.env.PLAYWRIGHT_BOOKING_PORT ?? '5175';
 const onboardingPort = process.env.PLAYWRIGHT_ONBOARDING_PORT ?? '5176';
+// The simultaneous builds must not invalidate each other's optimized dependency bundles.
+const viteCache = (port: string) => ({ ORGFOLD_VITE_CACHE_DIR: `node_modules/.vite-e2e-${port}` });
 // Booking configured everywhere (docs/crm.md); only the build on bookingPort turns its flag on.
 const booking = { VITE_BOOKING_ORIGIN: 'https://cal.example.com', VITE_BOOKING_LINK: 'acme/demo' };
 
@@ -61,28 +70,28 @@ export default defineConfig({
     },
     {
       command: `pnpm dev --port ${webPort} --strictPort`,
-      env: booking,
+      env: { ...viteCache(webPort), ...booking },
       url: `http://localhost:${webPort}`,
       reuseExistingServer: !process.env.CI,
     },
     // The same app with GA4 configured, for e2e/consent.spec.ts (it aborts requests to Google).
     {
       command: `pnpm dev --port ${consentPort} --strictPort`,
-      env: { VITE_GA4_ID: 'G-E2ETEST' },
+      env: { ...viteCache(consentPort), VITE_GA4_ID: 'G-E2ETEST' },
       url: `http://localhost:${consentPort}`,
       reuseExistingServer: !process.env.CI,
     },
     // The same app with the `booking` flag on, for e2e/booking.spec.ts.
     {
       command: `pnpm dev --port ${bookingPort} --strictPort`,
-      env: { ...booking, VITE_FLAGS_ON: 'booking' },
+      env: { ...viteCache(bookingPort), ...booking, VITE_FLAGS_ON: 'booking' },
       url: `http://localhost:${bookingPort}`,
       reuseExistingServer: !process.env.CI,
     },
     // The same app with the `onboarding` flag on, for e2e/onboarding.spec.ts.
     {
       command: `pnpm dev --port ${onboardingPort} --strictPort`,
-      env: { VITE_FLAGS_ON: 'onboarding' },
+      env: { ...viteCache(onboardingPort), VITE_FLAGS_ON: 'onboarding' },
       url: `http://localhost:${onboardingPort}`,
       reuseExistingServer: !process.env.CI,
     },

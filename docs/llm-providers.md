@@ -213,6 +213,14 @@ URL (+ optional key), and the model id per purpose. Then:
 
 ## On-prem and self-hosted models
 
+Run self-hosted model inference on a separate GPU server. The Orgfold application server connects
+to its private HTTPS endpoint. The GPU server can be on your own network or at a GPU hosting
+provider. For the application model, use `pnpm run infra -- add llm` and give it the provider,
+model and remote endpoint. This configures project summaries. The Stack planner uses this
+model when its registry entry also includes `stack.plan`. The shipped vLLM and Ollama entries
+cover project summaries. For managed Hermes workspaces, set `STAFF_AGENT_MODEL_URL` to an
+OpenAI-compatible endpoint that supports tool calls.
+
 | Server                                                    | Use                    | Why                                                                                                                    |
 | --------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | [vLLM](https://github.com/vllm-project/vllm) (Apache-2.0) | production, many users | "Continuous batching of incoming requests" and PagedAttention for the KV cache: many concurrent requests share one GPU |
@@ -226,11 +234,11 @@ vLLM schedules up to `--max-num-seqs` sequences per step (v0.33.0 server default
 under 70 GiB, 1024 on larger ones) and keeps adding requests to the running batch, which is what
 multi-user serving needs.
 
-Compose: `docker compose --profile local-llm up -d` starts `vllm` (OpenAI-compatible server,
+Development Compose: `docker compose --profile local-llm up -d` starts `vllm` (OpenAI-compatible server,
 `vllm/vllm-openai:v0.33.0`, all NVIDIA GPUs through the NVIDIA container runtime, default model
 `Qwen/Qwen3-0.6B`, `--api-key $VLLM_API_KEY`), `vllm-embed` (`BAAI/bge-small-en-v1.5` with
-`--runner pooling`, `/v1/embeddings`) and `ollama`. All publish on 127.0.0.1 only; in production
-put them on the internal network without ports. Then `VLLM_BASE_URL=http://vllm:8000/v1` (or
+`--runner pooling`, `/v1/embeddings`) and `ollama`. All publish on 127.0.0.1 only. In this development
+stack, use `VLLM_BASE_URL=http://vllm:8000/v1` (or
 `http://localhost:8000/v1` for a worker on the host) and pick `vllm` / `Qwen/Qwen3-0.6B`.
 Without a GPU, `--profile local-llm-cpu` runs `vllm/vllm-openai-cpu:v0.33.0-x86_64`
 ("`avx512f` (Recommended), `avx2` (Limited features)",
