@@ -53,6 +53,9 @@ When Paperclip is installed, the backup overlay includes its configured
 
 **Not backed up:**
 
+- Monitoring history and Grafana changes in `grafana_data`. The release restores provisioned
+  dashboards and data sources. Export any custom dashboards separately before a rebuild.
+
 - **Redis / Valkey**: rate-limit counters only, they rebuild themselves. GlitchTip's queue in
   Redis db 1 is lost too (events in flight).
 - **Prometheus, Loki, Jaeger** (observability profile): telemetry, not customer data.

@@ -5,6 +5,7 @@
 	tls {$CADDY_TLS}
 	@mcp path /mcp /mcp/*
 	handle @mcp {
+		import strip_gate_cookie
 		reverse_proxy openseo-web:80
 	}
 	route {

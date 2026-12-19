@@ -5,6 +5,7 @@
 # change the password first, then `touch sites/umami.ready` in DEPLOY_PATH.
 {$UMAMI_PUBLIC_URL} {
 	tls {$CADDY_TLS}
+	import strip_gate_cookie
 	@setup {
 		not file {
 			root /etc/caddy/sites

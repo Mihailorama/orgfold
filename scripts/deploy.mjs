@@ -185,7 +185,7 @@ const snapshots = `save_config() (
   umask 077
   archive=$1
   set -- compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh sites
-  for f in compose.backup.yaml infra/backup ${paperclipFiles.join(' ')}; do
+  for f in compose.backup.yaml infra/backup infra/otel infra/grafana ${paperclipFiles.join(' ')}; do
     if [ -e "$f" ]; then set -- "$@" "$f"; fi
   done
   tar -cf "$archive.next" secrets.env release.env "$@"
@@ -219,6 +219,12 @@ restore_config() (
     rm -f compose.backup.yaml
     find infra/backup -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   fi
+  for dir in infra/otel infra/grafana; do
+    if [ -d "$from/$dir" ]; then
+      mkdir -p "$dir"
+      cp -R "$from/$dir/." "$dir/"
+    fi
+  done
   cp -R "$from/sites/." sites/
   cat secrets.env release.env > .env
 )
@@ -713,14 +719,31 @@ if (profiles.includes('booking')) {
       : await digest('caldiy');
 }
 // Caddy sites of the enabled on-box profiles (deploy/sites/<profile>.caddy).
+// Read monitoring config from the pinned release, including its dashboard set.
+const monitoringDirs = [
+  'infra/otel',
+  'infra/grafana/dashboards',
+  'infra/grafana/provisioning/dashboards',
+];
+if (profiles.includes('observability')) {
+  for (const dir of monitoringDirs) {
+    for (const name of releaseFiles(dir)) {
+      const file = `${dir}/${name}`;
+      FILES[file] = file;
+    }
+  }
+  FILES['infra/grafana/datasources.prod.yaml'] = 'infra/grafana/datasources.prod.yaml';
+}
 const availableSites = releaseFiles('deploy/sites');
 const deployComponents = JSON.parse(releaseFile('config/components.json')).components;
 const modes = new Set((env.STACK_MODES ?? '').split(','));
 const proxyProfiles = deployComponents
   .filter((c) => c.connectProxy && modes.has(`${c.id}:connect`))
   .map((c) => c.install.profile);
-const sites = [...new Set([...profiles, ...proxyProfiles])].filter((p) =>
-  availableSites.includes(`${p}.caddy`),
+const sites = [...new Set([...profiles, ...proxyProfiles])].filter(
+  (p) =>
+    (p !== 'ops' || Boolean(env.OPS_PUBLIC_URL && profiles.includes('gate'))) &&
+    availableSites.includes(`${p}.caddy`),
 );
 const componentSetup = args.includes('--component-setup')
   ? deployComponents
@@ -750,7 +773,7 @@ ${
 }
 trap 'exit 2' EXIT
 umask 022
-mkdir -p infra/backup/bin
+mkdir -p infra/backup/bin ${profiles.includes('observability') ? monitoringDirs.map(q).join(' ') : ''}
 ${Object.entries(FILES)
   .map(([to, from]) =>
     put(`${to}.next`, to === 'compose.yaml' && staff ? staff.compose : releaseFile(from)),
