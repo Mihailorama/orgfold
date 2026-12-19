@@ -11,7 +11,7 @@ import { bearerToken, httpError } from '../tenant.ts';
 
 /** Shared by the operator console routes (admin.ts, admin-orgs.ts, admin-users.ts). */
 
-export type Operator = { id: string; email: string; signedInAt: number };
+export type Operator = { id: string; email: string; signedInAt: number; mfaVerified: boolean };
 declare module 'fastify' {
   interface FastifyRequest {
     operator: Operator;
@@ -42,6 +42,7 @@ export async function requireOperator(req: FastifyRequest, reply: FastifyReply) 
     id: s.user.id,
     email: s.user.email,
     signedInAt: new Date(s.session.createdAt).getTime(),
+    mfaVerified: s.session.mfaVerified === true,
   };
 }
 

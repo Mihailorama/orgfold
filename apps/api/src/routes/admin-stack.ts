@@ -1,4 +1,4 @@
-import { schema, stackPlans } from '@app/db';
+import { oauthRefreshToken, schema, stackPlans, staffToolGrants, user } from '@app/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { db, pool } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
+import { isListedOperator } from '../operator-guard.ts';
 import { getJson, putJson, s3Reachable } from '../s3.ts';
 import {
   hasSolidtimeReport,
@@ -18,6 +19,7 @@ import {
   solidtimeReady,
   solidtimeReport,
 } from '../solidtime.ts';
+import { STAFF_TOOL_ROLES, staffTools } from '../sso.ts';
 import { catalog, connectFields, organizationIntegrations } from '../stack-catalog.ts';
 import { StaffWorkspace, staffWorkspaceAssignments } from '../staff-sso.ts';
 import { crmDeliveryStatus, startCrmSync, startStackPlan } from '../temporal.ts';
@@ -231,6 +233,106 @@ function check(redis: Redis, id: string, mode: string | null, url: string | null
 
 export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (app, { redis }) => {
   app.setErrorHandler(errorHandler);
+  const access = { preHandler: requireOperator, schema: { tags: ['admin'], hide: true } };
+  const ToolRole = z.enum(STAFF_TOOL_ROLES);
+  app.get(
+    '/stack/access/:id',
+    {
+      ...access,
+      schema: {
+        ...access.schema,
+        params: Id,
+        response: {
+          200: z.object({
+            operator: z.boolean(),
+            tools: z.array(
+              z.object({
+                id: z.string(),
+                name: z.string(),
+                connected: z.boolean(),
+                roles: z.array(ToolRole),
+                role: ToolRole.nullable(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const [person] = await db.select().from(user).where(eq(user.id, req.params.id));
+      if (!person) throw httpError(404, 'no such user');
+      const grants = await db
+        .select()
+        .from(staffToolGrants)
+        .where(eq(staffToolGrants.userId, person.id));
+      const operator = isListedOperator(person);
+      return {
+        operator,
+        tools: staffTools
+          .map((tool) => ({
+            ...tool,
+            roles: [...tool.roles],
+            role: grants.find((grant) => grant.toolId === tool.id)?.role ?? null,
+          }))
+          .filter((tool) => tool.role || (!operator && tool.connected)),
+      };
+    },
+  );
+  app.put(
+    '/stack/access/:id/:tool',
+    {
+      ...access,
+      schema: {
+        ...access.schema,
+        params: Id.extend({ tool: z.string().min(1).max(100) }),
+        body: z.object({ role: ToolRole.nullable() }),
+        response: { 200: z.object({ role: ToolRole.nullable() }) },
+      },
+    },
+    async (req) => {
+      if (!req.operator.mfaVerified) {
+        throw httpError(403, 'sign in with a two-factor code to change tool access');
+      }
+      const { id, tool: toolId } = req.params;
+      const { role } = req.body;
+      const tool = staffTools.find((t) => t.id === toolId);
+      if (!tool || (role && !tool.connected)) {
+        throw httpError(404, 'team access is unavailable for this tool');
+      }
+      if (role && !tool.roles.includes(role))
+        throw httpError(400, 'role is unavailable for this tool');
+      await db.transaction(async (tx) => {
+        const [person] = await tx.select().from(user).where(eq(user.id, id)).for('key share');
+        if (!person) throw httpError(404, 'no such user');
+        if (role && isListedOperator(person))
+          throw httpError(409, 'operators already have access to all tools');
+        if (role) {
+          await tx
+            .insert(staffToolGrants)
+            .values({ userId: id, toolId, role })
+            .onConflictDoUpdate({
+              target: [staffToolGrants.userId, staffToolGrants.toolId],
+              set: { role },
+            });
+        } else {
+          await tx
+            .delete(staffToolGrants)
+            .where(and(eq(staffToolGrants.userId, id), eq(staffToolGrants.toolId, toolId)));
+          await tx
+            .update(oauthRefreshToken)
+            .set({ revoked: new Date() })
+            .where(and(eq(oauthRefreshToken.userId, id), eq(oauthRefreshToken.clientId, toolId)));
+        }
+        await auditPlatform(
+          tx,
+          req,
+          role ? 'staff_tool.grant' : 'staff_tool.revoke',
+          [id, toolId, ...(role ? [role] : [])].join(':'),
+        );
+      });
+      return { role };
+    },
+  );
   app.get(
     '/stack',
     {

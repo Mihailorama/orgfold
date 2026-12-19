@@ -22,8 +22,6 @@ import { authClient } from '@/lib/auth';
 import { ACCEPT_TERMS_PATH, legalQuery, PRIVACY_PATH } from '@/lib/legal';
 import { AcceptInvitationPage } from '@/pages/accept-invitation';
 import { AiTransparencyPage } from '@/pages/ai-transparency';
-import { SecurityPage } from '@/pages/security';
-import { Shell } from '@/pages/shell';
 import { oauthResume, SignInPage, safeRedirect } from '@/pages/sign-in';
 import { TwoFactorPage } from '@/pages/two-factor';
 
@@ -120,7 +118,7 @@ const aiTransparencyRoute = createRoute({
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'app',
-  component: Shell,
+  component: lazyRouteComponent(() => import('@/pages/shell'), 'Shell'),
   beforeLoad: requireSession,
 });
 
@@ -200,7 +198,7 @@ const securityRoute = createRoute({
   validateSearch: (s: Record<string, unknown>): { finishSetup?: true } =>
     s.finishSetup === true ? { finishSetup: true } : {},
   staticData: { crumbs: [{ label: 'Settings' }, { label: 'Security' }] },
-  component: SecurityPage, // eager: the shell imports its 2FA policy query anyway
+  component: lazyRouteComponent(() => import('@/pages/security'), 'SecurityPage'),
 });
 
 // Operator console (docs/admin.md): its own layout, outside the customer shell. The API decides

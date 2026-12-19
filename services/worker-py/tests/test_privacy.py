@@ -283,6 +283,10 @@ async def test_user_export_zip(
     client, acts, fake = env
     monkeypatch.setattr(settings, "EMAIL_TASK_QUEUE", TASK_QUEUE)  # the fake mailer above
     p = await person(pool, acts)
+    await pool.execute(
+        "insert into staff_tool_grants (user_id, tool_id, role) values ($1, 'grafana', 'member')",
+        p["uid"],
+    )
     draft = await in_org(
         pool,
         p["org"],
@@ -315,6 +319,9 @@ async def test_user_export_zip(
     assert twenty == {"people": [{"id": "tp-1"}], "notes": [TWENTY_NOTES["tn-1"]]}
     user = json.loads(z.read("db/user.json"))
     assert user[0]["email"] == f"{p['uid']}@example.com"
+    assert json.loads(z.read("db/staff_tool_grants.json")) == [
+        {"tool_id": "grafana", "role": "member"}
+    ]
     # Legal acceptance and marketing consent are part of the export (docs/legal.md).
     assert user[0]["marketing_opt_in"] is False
     assert {"terms_version", "legal_accepted_at", "marketing_opt_in_at"} <= user[0].keys()
