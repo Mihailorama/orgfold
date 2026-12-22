@@ -40,6 +40,7 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
       if grep -q '^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.' secrets.env; then echo 401; else echo 404; fi;;
   esac;;
   'compose up')
+    printf '%s\\n' "$*" >> compose-up.log
     test -z "\${DOCMOST_COMPANY_MAIL+x}"
     test "$DEPLOY_TEST_MIGRATE" != fail-start
     cp release.env running.env
@@ -553,6 +554,9 @@ esac`,
 
   // ORGFOLD-97: stage the monitoring files from the release. A legacy ops profile stays private.
   staffConfig = 'GRAFANA_PUBLIC_URL=https://grafana.monitor.example.test\n';
+  run('monitor.example.test', 'a', ['--version', 'v10', '--skip-backup', '--pending', id]);
+  run('monitor.example.test', 'a', ['--rollback']);
+  assert.throws(() => read('infra/grafana/dashboards/api.json'), { code: 'ENOENT' });
   run('monitor.example.test', 'a', ['--version', 'v10', '--skip-backup']);
   for (const file of [
     'infra/otel/collector.yaml',
@@ -563,4 +567,23 @@ esac`,
     assert.equal(read(file), readFileSync(file, 'utf8'));
   assert.match(read('sites/observability.caddy'), /grafana:3000/);
   assert.throws(() => read('sites/ops.caddy'), { code: 'ENOENT' });
+  writeFileSync(join(target, 'infra/grafana/dashboards/removed.json'), '{}');
+  run('monitor.example.test', 'b', ['--version', 'v11', '--skip-backup', '--pending', id]);
+  assert.throws(() => read('infra/grafana/dashboards/removed.json'), { code: 'ENOENT' });
+  writeFileSync(join(target, 'infra/grafana/dashboards/candidate.json'), '{}');
+  rmSync(join(target, 'infra/grafana/dashboards/api.json'));
+  run('monitor.example.test', 'b', ['--rollback']);
+  assert.throws(() => read('infra/grafana/dashboards/candidate.json'), { code: 'ENOENT' });
+  assert.equal(
+    read('infra/grafana/dashboards/api.json'),
+    readFileSync('infra/grafana/dashboards/api.json', 'utf8'),
+  );
+  assert.equal(
+    statSync(join(target, 'infra/grafana/dashboards/api.json')).mode & 0o777,
+    statSync('infra/grafana/dashboards/api.json').mode & 0o777,
+  );
+  assert.match(
+    read('compose-up.log'),
+    /--force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana/,
+  );
 });

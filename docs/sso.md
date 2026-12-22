@@ -57,7 +57,10 @@ What each tool's free edition offers was checked against its source or docs on 2
 | Paperclip                                         | Orgfold operator sign-in followed by Paperclip account and company roles | client `oauth2-proxy`                                                                                                                                                                                                     |
 
 The installer generates Grafana's OAuth secret and callback, and configures the OpenTelemetry collector
-for the Orgfold API and worker. If you already set `OTEL_EXPORTER_OTLP_ENDPOINT`, it takes precedence.
+for the Orgfold API and worker. Deploy and rollback restart the monitoring configuration consumers
+so their running configuration matches the selected release. The monitoring directories are managed
+by that release. Keep custom dashboard source in the checkout before deployment.
+If you already set `OTEL_EXPORTER_OTLP_ENDPOINT`, it takes precedence.
 Temporal UI reuses the gate's OAuth client. Choose **Staff sign-in gate** and **Workflow console** in
 setup to publish it. Existing loopback-only Temporal deployments keep working without a public URL.
 The Temporal UI gate needs public HTTPS trusted by the gate container. Grafana exchanges tokens and

@@ -188,14 +188,14 @@ const snapshots = `save_config() (
   for f in compose.backup.yaml infra/backup infra/otel infra/grafana ${paperclipFiles.join(' ')}; do
     if [ -e "$f" ]; then set -- "$@" "$f"; fi
   done
-  tar -cf "$archive.next" secrets.env release.env "$@"
+  tar --exclude='*.next' -cf "$archive.next" secrets.env release.env "$@"
   mv "$archive.next" "$archive"
 )
 restore_config() (
   umask 077
   from=$(mktemp -d .restore.XXXXXXXX)
   trap 'rm -rf "$from"' EXIT
-  tar -xf "$1" -C "$from"
+  tar -xpf "$1" -C "$from"
   for f in secrets.env release.env compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh; do
     cat "$from/$f" > "$f"
   done
@@ -222,7 +222,12 @@ restore_config() (
   for dir in infra/otel infra/grafana; do
     if [ -d "$from/$dir" ]; then
       mkdir -p "$dir"
-      cp -R "$from/$dir/." "$dir/"
+      find "$dir" -depth -mindepth 1 -print | while IFS= read -r f; do
+        if [ ! -e "$from/$f" ]; then rm -rf -- "$f"; fi
+      done
+      cp -pR "$from/$dir/." "$dir/"
+    elif [ -d "$dir" ]; then
+      find "$dir" -depth -mindepth 1 -exec rm -rf -- {} +
     fi
   done
   cp -R "$from/sites/." sites/
@@ -325,6 +330,9 @@ case "$ip" in ''|0.0.0.0) ip=127.0.0.1;; esac
 url="https://$domain:$port/api/auth/ok"
 if [ "$(configured CADDY_TLS)" = internal ]; then set -- --cacert .caddy-root.crt; else set --; fi
 docker compose up -d --wait --wait-timeout 600 --remove-orphans </dev/null
+case ",$(configured COMPOSE_PROFILES)," in
+  *,observability,*) docker compose up -d --no-deps --force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana </dev/null;;
+esac
 check_staff_api
 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null >/dev/null 2>&1 ||
   { echo "caddy reload failed: check the Caddyfile (docker compose logs caddy)" >&2; exit 1; }
@@ -830,6 +838,16 @@ if [ -f release.before-login.env ]; then preserve_login_baseline=1; else preserv
 save_login_baseline
 trap 'if [ "$?" -ne 0 ]; then exit 1; fi' EXIT
 printf 'starting\\n' > release.pending
+${
+  profiles.includes('observability')
+    ? `find infra/otel infra/grafana -type f ! -name '*.next' -print | while IFS= read -r f; do
+  case "$f" in ${Object.keys(FILES)
+    .filter((file) => file.startsWith('infra/otel/') || file.startsWith('infra/grafana/'))
+    .map(q)
+    .join('|')}) ;; *) rm -f -- "$f";; esac
+done`
+    : ''
+}
 for f in ${Object.keys(FILES).join(' ')} release.env; do cat "$f.next" > "$f"; rm "$f.next"; done
 rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" sites/; done; rmdir sites.next
 umask 077
