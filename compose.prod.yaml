@@ -104,7 +104,7 @@ services:
       DBHUB_READER_PASSWORD: ${DBHUB_COPY_READER_PASSWORD:-}
     command: [postgres, -c, shared_buffers=128MB, -c, max_connections=20]
     volumes: [dbhub_copy:/var/lib/postgresql/data]
-    configs: [{source: dbhub_copy_init, target: /docker-entrypoint-initdb.d/10-reader.sh}]
+    configs: [{ source: dbhub_copy_init, target: /docker-entrypoint-initdb.d/10-reader.sh }]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -U postgres -d analytics"]
       interval: 10s
@@ -119,16 +119,32 @@ services:
     logging: *logging
     mem_limit: 512m
     user: node
-    entrypoint: [/bin/sh, -ec, 'case "$$DBHUB_AUTH_TOKEN" in *[!0-9a-f]*) exit 1;; esac; test "$${#DBHUB_AUTH_TOKEN}" -eq 64 || { echo "Generated DBHub bearer token required" >&2; exit 1; }; exec node dist/index.js "$$@"', --]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        case "$$DBHUB_AUTH_TOKEN" in *[!0-9a-f]*) exit 1;; esac
+        test "$${#DBHUB_AUTH_TOKEN}" -eq 64 || { echo "Generated DBHub bearer token required" >&2; exit 1; }
+        DBHUB_ALLOWED_HOSTS=$$(node -p "new URL(process.env.DBHUB_PUBLIC_URL).hostname")
+        export DBHUB_ALLOWED_HOSTS
+        exec node dist/index.js "$$@"
+      - --
     command: [--transport, http, --host, "0.0.0.0", --port, "8080", --config, /etc/dbhub.toml]
     environment:
       DBHUB_AUTH_TOKEN: ${DBHUB_AUTH_TOKEN:-}
       DBHUB_READER_PASSWORD: ${DBHUB_COPY_READER_PASSWORD:-}
-    configs: [{source: dbhub_config, target: /etc/dbhub.toml}]
+      DBHUB_PUBLIC_URL: ${DBHUB_PUBLIC_URL:-}
+    configs: [{ source: dbhub_config, target: /etc/dbhub.toml }]
     depends_on:
-      dbhub-copy: {condition: service_healthy}
+      dbhub-copy: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, 'fetch("http://127.0.0.1:8080/healthz").then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)']
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          'fetch("http://127.0.0.1:8080/healthz").then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)',
+        ]
       interval: 10s
       retries: 12
       start_period: 30s
@@ -214,7 +230,7 @@ services:
       # the image sets for it):
       - LOG_LEVEL
       - DBHUB_URL
-      - DBHUB_AUTH_TOKEN
+      - DBHUB_CONNECT_TOKEN
       - DATABASE_URL
       - BETTER_AUTH_SECRET
       - CORS_ORIGINS
@@ -1774,7 +1790,7 @@ volumes:
 
 networks:
   dbhub:
-  analytics-copy: {internal: true}
+  analytics-copy: { internal: true }
   t3code:
   paseo:
   bb:

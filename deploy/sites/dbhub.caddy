@@ -3,7 +3,7 @@
 	tls {$CADDY_TLS}
 	@machine {
 		path /mcp /mcp/* /api/*
-		not header Cookie *_oauth2_proxy*
+		expression header({'Authorization': '*'}) || !header({'Cookie': '*_oauth2_proxy*'})
 	}
 	handle @machine {
 		reverse_proxy dbhub:8080 {

@@ -164,15 +164,38 @@ test('ORGFOLD-162: DBHub owns a separate reader, copy and bearer token across in
   const repeated = render(a, first, { secrets }).env;
   assert.equal(repeated.DBHUB_COPY_READER_PASSWORD, first.DBHUB_COPY_READER_PASSWORD);
   assert.equal(repeated.DBHUB_AUTH_TOKEN, first.DBHUB_AUTH_TOKEN);
+  const rotated = render(a, first, { secrets, rotate: ['DBHUB_AUTH_TOKEN'] }).env;
+  assert.notEqual(rotated.DBHUB_AUTH_TOKEN, first.DBHUB_AUTH_TOKEN);
+  assert.equal(rotated.DBHUB_COPY_READER_PASSWORD, first.DBHUB_COPY_READER_PASSWORD);
   a.components.dbhub = {
     mode: 'connect',
     DBHUB_URL: 'https://copy.example.com',
-    DBHUB_AUTH_TOKEN: 'a'.repeat(64),
   };
-  const connected = render(a, first, { secrets }).env;
+  assert.ok(render(a, first, { secrets }).missing.includes('DBHUB_CONNECT_TOKEN'));
+  const connected = render(a, first, {
+    secrets: { ...secrets, DBHUB_CONNECT_TOKEN: 'external-token-'.repeat(4) },
+  }).env;
   assert.equal(connected.DBHUB_URL, 'https://copy.example.com');
-  assert.equal(connected.DBHUB_COPY_ADMIN_PASSWORD, undefined);
-  assert.equal(connected.DBHUB_COPY_READER_PASSWORD, undefined);
+  assert.equal(connected.DBHUB_COPY_ADMIN_PASSWORD, first.DBHUB_COPY_ADMIN_PASSWORD);
+  assert.equal(connected.DBHUB_COPY_READER_PASSWORD, first.DBHUB_COPY_READER_PASSWORD);
+  assert.equal(connected.DBHUB_AUTH_TOKEN, undefined);
+  assert.equal(
+    render(a, connected, { secrets }).env.DBHUB_CONNECT_TOKEN,
+    connected.DBHUB_CONNECT_TOKEN,
+  );
+  a.components.dbhub.DBHUB_URL = 'https://other.example.com';
+  assert.ok(render(a, connected, { secrets }).missing.includes('DBHUB_CONNECT_TOKEN'));
+  a.components.dbhub = { mode: 'install' };
+  const installedAgain = render(a, connected, { secrets }).env;
+  assert.match(installedAgain.DBHUB_AUTH_TOKEN, /^[a-f0-9]{64}$/);
+  assert.equal(installedAgain.DBHUB_COPY_READER_PASSWORD, first.DBHUB_COPY_READER_PASSWORD);
+  a.components.dbhub = { mode: 'skip' };
+  const skipped = render(a, first, { secrets }).env;
+  a.components.dbhub = { mode: 'install' };
+  assert.equal(
+    render(a, skipped, { secrets }).env.DBHUB_COPY_ADMIN_PASSWORD,
+    first.DBHUB_COPY_ADMIN_PASSWORD,
+  );
   assert.ok(!connected.COMPOSE_PROFILES.split(',').includes('dbhub'));
   const configured = JSON.parse(
     execFileSync(
@@ -194,6 +217,7 @@ test('ORGFOLD-162: DBHub owns a separate reader, copy and bearer token across in
   );
   assert.deepEqual(Object.keys(configured.services.dbhub.environment).sort(), [
     'DBHUB_AUTH_TOKEN',
+    'DBHUB_PUBLIC_URL',
     'DBHUB_READER_PASSWORD',
   ]);
   assert.deepEqual(Object.keys(configured.services['dbhub-copy'].networks), ['analytics-copy']);
@@ -203,6 +227,25 @@ test('ORGFOLD-162: DBHub owns a separate reader, copy and bearer token across in
   assert.ok(!Object.hasOwn(configured.services.caddy.networks, 'analytics-copy'));
   for (const service of ['dbhub', 'dbhub-copy'])
     assert.match(configured.services[service].image, /@sha256:[a-f0-9]{64}$/);
+});
+
+test('ORGFOLD-162: generated database and bearer secrets never belong in answers', () => {
+  const a = answers();
+  a.components.gate = { mode: 'install' };
+  for (const mode of ['install', 'connect', 'skip']) {
+    for (const key of [
+      'DBHUB_AUTH_TOKEN',
+      'DBHUB_COPY_ADMIN_PASSWORD',
+      'DBHUB_COPY_READER_PASSWORD',
+    ]) {
+      a.components.dbhub = {
+        mode,
+        DBHUB_URL: 'https://copy.example.com',
+        [key]: 'local-dev-secret',
+      };
+      assert.ok(validateAnswers(a).some((error) => error.includes(`${key}: a secret`)));
+    }
+  }
 });
 
 test('preview addresses require a single public IPv4 server', () => {

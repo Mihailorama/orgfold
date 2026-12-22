@@ -42,6 +42,8 @@ session, so staff do not need to paste the shared token into the workbench. DBHu
 database content and is not exposed as a machine route. Rotating `DBHUB_AUTH_TOKEN` and
 restarting DBHub invalidates the previous token. Agent queries may send results to that agent's
 model provider. Use the same approved-data and provider policy as the rest of the team.
+An explicit Authorization header on a machine route always takes precedence over a staff
+cookie, so a revoked token cannot inherit browser credentials.
 
 ## Connect an existing DBHub
 
@@ -50,6 +52,9 @@ approved analytics copy, with a read-only database role and a server-side statem
 The connection check verifies that anonymous API requests are refused and authenticated API
 requests work. It cannot certify the connected server's export allowlist or database grants.
 Review those on the database host before connecting. Do not use a production database endpoint.
+The external credential is kept separately as `DBHUB_CONNECT_TOKEN`. Changing the server origin
+requires entering a new token. Switching modes retains the installed copy's database passwords
+for its existing volume, but never sends the installed server's bearer token to another server.
 
 The `dbhub_copy` volume is disposable and is [not in application backups](backups.md).
 To rebuild it, create a fresh copy, load the approved export and check its snapshot timestamp
