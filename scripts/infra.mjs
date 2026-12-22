@@ -216,7 +216,7 @@ export function validateAnswers(a) {
     const at = `components.${c.id}`;
     for (const [key, template] of Object.entries(c.install?.env ?? {})) {
       if (/\{hex:\d+\}/.test(template))
-        need(ca[key] === undefined, `${at}.${key}: a secret, never in answers (use INFRA_${key})`);
+        need(ca[key] === undefined, `${at}.${key}: a secret, never in answers`);
     }
     if (!c.modes.includes(ca.mode)) {
       errors.push(
