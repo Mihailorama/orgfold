@@ -22,11 +22,24 @@ ssh_ports() {
   } | grep -E '^[0-9]+$' | sort -un | tr '\n' ' '
 }
 if [ "$STEP" = ports ]; then ssh_ports; exit 0; fi
+provider_agents() {
+  { dpkg-query -W -f='${db:Status-Status} ${binary:Package}\n' qemu-guest-agent walinuxagent google-guest-agent google-guest-agent-manager open-vm-tools xe-guest-utilities 2>/dev/null || :; } |
+    awk '$1 == "installed" { sub(/:.*/, "", $2); print $2 }' | sort -u
+}
+if [ "$STEP" = provider-agents ]; then provider_agents; exit 0; fi
 [ "$(id -u)" = 0 ] || { echo "bootstrap: needs root (log in as root, or a user with passwordless sudo)" >&2; exit 1; }
 . /etc/os-release
 case "$ID" in debian | ubuntu) ;; *) echo "bootstrap: $ID is not supported (Debian or Ubuntu)" >&2; exit 1 ;; esac
 export DEBIAN_FRONTEND=noninteractive PATH="/usr/sbin:/sbin:$PATH"
 say() { printf '  %s\n' "$*"; }
+
+if [ "$STEP" = remove-provider-agents ]; then
+  agents=$(provider_agents)
+  [ -n "$agents" ] && [ "$agents" = "${PROVIDER_AGENTS_APPROVED:-}" ] || {
+    echo "Provider agent removal needs explicit approval for the current package list" >&2; exit 1;
+  }
+  apt-get remove -y --no-auto-remove $agents
+fi
 
 if [ "$STEP" = base ]; then
   # Docker's apt repository (https://docs.docker.com/engine/install/), never the convenience script.
@@ -76,15 +89,25 @@ if [ "$STEP" = base ]; then
   fi
   install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$DEPLOY_PATH"
 
-  # Firewall: only SSH (the port(s) sshd listens on), 80 and 443. Docker's published ports bypass
-  # ufw; compose.prod.yaml publishes only Caddy's 80/443 (and loopback-only ports).
+  # Host ports: SSH, HTTP and HTTPS. Docker's separate forwarding guard follows below.
   command -v ufw >/dev/null || apt-get install -yqq ufw >/dev/null
+  command -v ip >/dev/null || apt-get install -yqq iproute2 >/dev/null
+  sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
   ports=$(ssh_ports)
   [ -n "$ports" ] || { echo "bootstrap: cannot tell the SSH port: firewall left off (no lockout)" >&2; exit 1; }
   for p in $ports; do ufw allow "$p/tcp" >/dev/null; done
   for r in 80/tcp 443/tcp 443/udp; do ufw allow "$r" >/dev/null; done
   ufw default deny incoming >/dev/null
   ufw status | grep -q '^Status: active' || ufw --force enable >/dev/null
+  ufw reload >/dev/null
+  [ -d /run/systemd/system ] || { echo "Persistent Docker port protection requires systemd" >&2; exit 1; }
+  install -d -m 755 /usr/local/sbin /etc/systemd/system
+  printf '%s' "$DOCKER_PUBLIC_GUARD" >/usr/local/sbin/orgfold-docker-public-guard
+  chmod 755 /usr/local/sbin/orgfold-docker-public-guard
+  printf '%s' "$DOCKER_PUBLIC_GUARD_UNIT" >/etc/systemd/system/orgfold-docker-public-guard.service
+  systemctl daemon-reload
+  systemctl enable orgfold-docker-public-guard.service >/dev/null
+  systemctl restart orgfold-docker-public-guard.service
   say "firewall: $(ufw status | grep -c ALLOW) allow rules, everything else incoming denied"
 fi
 

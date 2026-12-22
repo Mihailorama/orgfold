@@ -1,0 +1,14 @@
+[Unit]
+Description=Orgfold published container port guard (ORGFOLD-163)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/orgfold-docker-public-guard
+
+[Install]
+WantedBy=docker.service

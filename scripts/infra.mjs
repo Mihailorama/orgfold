@@ -740,13 +740,13 @@ async function checkDns(a, env) {
   die(`${msg}. Add A/AAAA records, wait for them to resolve, run again.`);
 }
 
-function bootstrap(a, env, interactive) {
+async function bootstrap(a, env, interactive) {
   const admin = `${a.server.admin}@${a.server.host}`;
   const deploy = env.DEPLOY_HOST;
   const port = /^port (\d+)$/m.exec(sshG(a.server.host))?.[1] ?? '';
-  const step = (name) => {
+  const step = (name, approved = '') => {
     const sh = a.server.admin === 'root' ? 'sh -s' : 'sudo -n sh -s';
-    const vars = `STEP=${name}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nCLIENT_SSH_PORT=${q(port)}\n`;
+    const vars = `STEP=${name}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nCLIENT_SSH_PORT=${q(port)}\nPROVIDER_AGENTS_APPROVED=${q(approved)}\nDOCKER_PUBLIC_GUARD=${q(read('deploy/setup/docker-public-guard.sh'))}\nDOCKER_PUBLIC_GUARD_UNIT=${q(read('deploy/setup/docker-public-guard.service'))}\n`;
     const r = ssh(admin, sh, { input: vars + read('deploy/setup/bootstrap.sh') });
     if (r.status !== 0) die(`bootstrap (${name}) failed on ${admin}; fix it and run again`);
   };
@@ -770,6 +770,26 @@ Orgfold will add your public key for future connections.`);
     die(`no key login as ${deploy} with Docker access; password login left on`);
   }
   step('harden'); // checks the effective sshd config itself (sshd -T)
+  const agents = ssh(admin, a.server.admin === 'root' ? 'sh -s' : 'sudo -n sh -s', {
+    input: `STEP=provider-agents\n${read('deploy/setup/bootstrap.sh')}`,
+    capture: true,
+  });
+  if (agents.status !== 0) die('Could not inspect provider guest agents');
+  const packages = agents.stdout.trim();
+  if (packages) {
+    console.warn(`Provider management packages found: ${packages.split('\n').join(', ')}.`);
+    if (
+      interactive &&
+      ok(
+        await p.confirm({
+          message:
+            'Remove these provider agents? Hosting recovery, monitoring or network management may stop working.',
+          initialValue: false,
+        }),
+      )
+    )
+      step('remove-provider-agents', packages);
+  }
 }
 
 function serverCapacity(a, env) {
@@ -1475,7 +1495,7 @@ async function main() {
       deployEnv = join(staging, 'candidate.enc.env');
       encrypt(deployEnv, out.env, envFile);
     }
-    if (!planId) bootstrap(a, out.env, interactive);
+    if (!planId) await bootstrap(a, out.env, interactive);
     if (!releaseToKeep && out.env.COMPOSE_PROFILES.split(',').includes('llm-cli'))
       llmCli(out.env, source);
     const backups = (out.env.COMPOSE_FILE ?? '').includes('compose.backup.yaml');
