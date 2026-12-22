@@ -38,7 +38,9 @@ if [ "$STEP" = remove-provider-agents ]; then
   [ -n "$agents" ] && [ "$agents" = "${PROVIDER_AGENTS_APPROVED:-}" ] || {
     echo "Provider agent removal needs explicit approval for the current package list" >&2; exit 1;
   }
-  apt-get remove -y --no-auto-remove $agents
+  # dpkg refuses reverse dependencies instead of removing additional, unapproved packages.
+  dpkg --no-act --remove $agents
+  dpkg --remove $agents
 fi
 
 if [ "$STEP" = base ]; then
@@ -101,10 +103,11 @@ if [ "$STEP" = base ]; then
   ufw status | grep -q '^Status: active' || ufw --force enable >/dev/null
   ufw reload >/dev/null
   [ -d /run/systemd/system ] || { echo "Persistent Docker port protection requires systemd" >&2; exit 1; }
-  install -d -m 755 /usr/local/sbin /etc/systemd/system
+  install -d -m 755 /usr/local/sbin /etc/systemd/system/docker.service.d
   printf '%s' "$DOCKER_PUBLIC_GUARD" >/usr/local/sbin/orgfold-docker-public-guard
   chmod 755 /usr/local/sbin/orgfold-docker-public-guard
   printf '%s' "$DOCKER_PUBLIC_GUARD_UNIT" >/etc/systemd/system/orgfold-docker-public-guard.service
+  printf '%s' "$DOCKER_PUBLIC_GUARD_DOCKER" >/etc/systemd/system/docker.service.d/10-orgfold-public-guard.conf
   systemctl daemon-reload
   systemctl enable orgfold-docker-public-guard.service >/dev/null
   systemctl restart orgfold-docker-public-guard.service

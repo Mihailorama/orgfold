@@ -746,7 +746,7 @@ async function bootstrap(a, env, interactive) {
   const port = /^port (\d+)$/m.exec(sshG(a.server.host))?.[1] ?? '';
   const step = (name, approved = '') => {
     const sh = a.server.admin === 'root' ? 'sh -s' : 'sudo -n sh -s';
-    const vars = `STEP=${name}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nCLIENT_SSH_PORT=${q(port)}\nPROVIDER_AGENTS_APPROVED=${q(approved)}\nDOCKER_PUBLIC_GUARD=${q(read('deploy/setup/docker-public-guard.sh'))}\nDOCKER_PUBLIC_GUARD_UNIT=${q(read('deploy/setup/docker-public-guard.service'))}\n`;
+    const vars = `STEP=${name}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nCLIENT_SSH_PORT=${q(port)}\nPROVIDER_AGENTS_APPROVED=${q(approved)}\nDOCKER_PUBLIC_GUARD=${q(read('deploy/setup/docker-public-guard.sh'))}\nDOCKER_PUBLIC_GUARD_UNIT=${q(read('deploy/setup/docker-public-guard.service'))}\nDOCKER_PUBLIC_GUARD_DOCKER=${q(read('deploy/setup/docker-public-guard.conf'))}\n`;
     const r = ssh(admin, sh, { input: vars + read('deploy/setup/bootstrap.sh') });
     if (r.status !== 0) die(`bootstrap (${name}) failed on ${admin}; fix it and run again`);
   };

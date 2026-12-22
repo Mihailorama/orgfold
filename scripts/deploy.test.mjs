@@ -169,6 +169,8 @@ esac`,
   assert.match(read('release.env'), /RELEASE_VERSION=v2/);
   assert.equal(read('release.env'), read('running.env'));
   assert.equal(read('release.pending').trim(), id);
+  assert.equal(statSync(join(target, 'sites/crm.caddy')).mode & 0o777, 0o644);
+  assert.equal(statSync(join(target, 'secrets.env')).mode & 0o077, 0);
   assert.equal(
     deploy('new.example.test', 'b', ['--accept', '99ad32e6-6754-4224-bce8-be21cefb3688']).status,
     1,

@@ -140,6 +140,7 @@ expect_eq "$(diffs)" 1 "pre-migration diff backups"
 step "rollback to v1 (old code on the expanded schema)"
 node scripts/deploy.mjs rehearsal --rollback
 expect_api v1
+in_server docker compose exec -T caddy sh -ec 'test -r /etc/caddy/sites/s3.caddy'
 expect_eq "$(sql 'select count(*) from drizzle.__drizzle_migrations')" $((base + 1)) "applied migrations"
 
 step "deploy v3 without a running backup sidecar: stopped before anything changes"

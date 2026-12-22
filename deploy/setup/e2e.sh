@@ -143,6 +143,8 @@ jq -e '
 dc exec -T server sh -ec 'cd /opt/saas-infra; docker compose exec -T api node -e '\''const s=require("fs").readFileSync("/proc/self/status","utf8");if(!/^NoNewPrivs:\s+1$/m.test(s)||!/^CapBnd:\s+0+$/m.test(s))process.exit(1)'\'''
 
 step "published non-web port: IPv4 and IPv6 probes outside the server"
+dc cp deploy/setup/e2e/web-dual-stack.yaml server:/tmp/web-dual-stack.yaml
+dc exec -T server sh -ec 'cd /opt/saas-infra; docker compose -f compose.yaml -f /tmp/web-dual-stack.yaml up -d --wait caddy'
 dc exec -T server docker run -d --name guard-probe --restart unless-stopped -p 18080:80 caddy:2.11-alpine caddy respond --listen :80 --body guard-probe >/dev/null
 wait_probe() {
   for i in $(seq 1 30); do
@@ -183,6 +185,23 @@ dc exec -T server systemctl restart orgfold-docker-public-guard.service
 dc exec -T server sh -ec 'iptables -S ORGFOLD-PUBLIC; ip6tables -S ORGFOLD-PUBLIC' >"$work/guard.again"
 cmp "$work/guard.rules" "$work/guard.again"
 dc exec -T server systemctl restart docker.service
+check_guard
+step "Docker does not start when its pre-start guard fails"
+dc exec -T server sh -ec '
+  cp /usr/local/sbin/orgfold-docker-public-guard /tmp/guard.good
+  systemctl stop docker.service docker.socket
+  printf "#!/bin/sh\nexit 1\n" >/usr/local/sbin/orgfold-docker-public-guard
+  if systemctl start docker.service; then echo "FAIL: Docker started without its guard" >&2; exit 1; fi
+  if systemctl is-active --quiet docker.service; then exit 1; fi
+'
+probe_outside blocked
+dc exec -T server sh -ec '
+  systemctl stop docker.service docker.socket
+  cat /tmp/guard.good >/usr/local/sbin/orgfold-docker-public-guard
+  rm /tmp/guard.good
+  systemctl reset-failed docker.service
+  systemctl start docker.service
+'
 check_guard
 step "guard returns after a fresh server boot"
 dc restart server

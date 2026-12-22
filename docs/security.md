@@ -13,7 +13,9 @@ UDP 443 are allowed on default-route interfaces. Other new forwarded connections
 interfaces are dropped. Established connections and traffic from other interfaces are left to
 the existing firewall. Host-network containers still rely on the host's ufw rules.
 
-The guard is enabled with Docker, reapplied after a Docker restart and run after a fresh boot.
+The Docker service's pre-start hook installs the guard before the daemon can restore published
+containers. A guard failure prevents Docker startup. A Docker-linked service also reapplies the
+rules after startup. Both run after a fresh boot.
 It does not flush Docker's rules. Re-running setup checks for existing rules instead of adding
 duplicates. Changing routing or adding a public interface requires re-running the guard and
 repeating the external probes. A missing Docker iptables chain is an installation error, not a
@@ -25,11 +27,13 @@ Removing them requires a separate interactive answer, defaulting to keeping them
 never approves removal. The exact current package list must match the approved list. Verify
 independent SSH access and the provider's recovery/networking requirements before removing
 anything. Removing an agent can disable provider management, backups or recovery features.
+Removal uses dpkg's dependency checks and removes only the named packages. If another package
+depends on an agent, the installer stops rather than remove unapproved dependent packages.
 
 Sixteen services covered by the clean-install rehearsal have `no-new-privileges` and
 `cap_drop: [ALL]`: Caddy, migrations, API, worker, llm-cli, web, Redis, Temporal setup/server/
 namespace, PostgreSQL, S3, Vaultwarden's initializer/server, and Umami's initializer/server.
-PostgreSQL and Redis retain CHOWN, DAC_OVERRIDE, FOWNER, SETGID and SETUID for root entrypoints
+PostgreSQL, Redis and S3 retain CHOWN, DAC_OVERRIDE, FOWNER, SETGID and SETUID for root entrypoints
 that initialize files and switch users. Web retains CHOWN/SETGID/SETUID for nginx. Caddy and
 Vaultwarden retain NET_BIND_SERVICE. No SYS_ADMIN, NET_ADMIN or NET_RAW capability is added.
 Optional profiles outside this rehearsal retain their previous permissions pending individual
@@ -39,8 +43,9 @@ control.
 
 `deploy/setup/e2e.sh` uses a disposable dual-stack server. It first proves a published test
 port is reachable with the guard detached, then proves it is blocked from outside with the
-guard attached. It checks SSH and HTTP/HTTPS, repeated application, Docker restart and a fresh
-server boot. It also checks each changed container's startup and runtime security options.
+guard attached. It configures dual-stack web publication for the fixture and checks SSH and
+HTTP/HTTPS, repeated application, Docker restart, guard-failure startup and a fresh server boot.
+It also checks each changed container's startup and runtime security options.
 
 ## Login and SSH-key alerts
 

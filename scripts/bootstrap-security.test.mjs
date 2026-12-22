@@ -93,6 +93,11 @@ fs.writeFileSync(file,JSON.stringify(state));
     const missingDocker = spawnSync('sh', [guard.pathname], { env, encoding: 'utf8' });
     assert.notEqual(missingDocker.status, 0);
     assert.match(missingDocker.stderr, /iptables firewall backend/);
+    execFileSync('sh', [guard.pathname, '--prepare'], { env });
+    assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')).iptables['DOCKER-USER'][0], [
+      '-j',
+      'ORGFOLD-PUBLIC',
+    ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -108,8 +113,8 @@ test('ORGFOLD-163: provider removal requires approval for the exact current inve
   );
   writeFileSync(join(dir, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
   writeFileSync(
-    join(dir, 'apt-get'),
-    '#!/usr/bin/env node\nrequire("fs").writeFileSync(process.env.REMOVAL_FILE,JSON.stringify(process.argv.slice(2)));',
+    join(dir, 'dpkg'),
+    '#!/usr/bin/env node\nconst fs=require("fs"),f=process.env.REMOVAL_FILE,a=process.argv.slice(2);let calls=[];try{calls=JSON.parse(fs.readFileSync(f,"utf8"))}catch{};calls.push(a);fs.writeFileSync(f,JSON.stringify(calls));if(process.env.REVERSE_DEPENDENCY && a.includes("--no-act"))process.exit(1);',
     { mode: 0o755 },
   );
   const env = {
@@ -118,9 +123,14 @@ test('ORGFOLD-163: provider removal requires approval for the exact current inve
     REMOVAL_FILE: removal,
     PROVIDER_FIXTURE: 'installed qemu-guest-agent:amd64\nconfig-files open-vm-tools\n',
   };
-  const run = (step, approved) =>
+  const run = (step, approved, dependency = '') =>
     spawnSync('sh', ['-s'], {
-      env: { ...env, STEP: step, PROVIDER_AGENTS_APPROVED: approved },
+      env: {
+        ...env,
+        STEP: step,
+        PROVIDER_AGENTS_APPROVED: approved,
+        REVERSE_DEPENDENCY: dependency,
+      },
       input: bootstrap,
       encoding: 'utf8',
     });
@@ -133,10 +143,13 @@ test('ORGFOLD-163: provider removal requires approval for the exact current inve
     const result = run('remove-provider-agents', 'qemu-guest-agent');
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(removal, 'utf8')), [
-      'remove',
-      '-y',
-      '--no-auto-remove',
-      'qemu-guest-agent',
+      ['--no-act', '--remove', 'qemu-guest-agent'],
+      ['--remove', 'qemu-guest-agent'],
+    ]);
+    rmSync(removal);
+    assert.notEqual(run('remove-provider-agents', 'qemu-guest-agent', 'present').status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(removal, 'utf8')), [
+      ['--no-act', '--remove', 'qemu-guest-agent'],
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

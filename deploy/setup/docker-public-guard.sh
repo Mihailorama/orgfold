@@ -1,12 +1,13 @@
 #!/bin/sh
 # ORGFOLD-163: ufw does not see Docker DNAT. Match the published port, not the container port.
 set -eu
+case ${1:-} in ''|--prepare) ;; *) echo 'Usage: orgfold-docker-public-guard [--prepare]' >&2; exit 1 ;; esac
 interfaces=$({ ip -o -4 route show default; ip -o -6 route show default; } | awk '{for (i=1;i<NF;i++) if ($i=="dev") print $(i+1)}' | sort -u)
 [ -n "$interfaces" ] || { echo "Cannot detect the public network interface" >&2; exit 1; }
-iptables -w 10 -S DOCKER-USER >/dev/null 2>&1 || {
+if [ "${1:-}" != --prepare ] && ! iptables -w 10 -S DOCKER-USER >/dev/null 2>&1; then
   echo "Docker's iptables DOCKER-USER chain is missing. This setup requires the iptables firewall backend." >&2
   exit 1
-}
+fi
 for table in iptables ip6tables; do
   # Docker may not create its IPv6 chain until an IPv6 network exists.
   "$table" -w 10 -S DOCKER-USER >/dev/null 2>&1 || "$table" -w 10 -N DOCKER-USER
