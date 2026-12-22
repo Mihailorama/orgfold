@@ -141,6 +141,70 @@ const secrets = {
   ANTHROPIC_API_KEY: 'local-dev-anthropic-key',
 };
 
+test('ORGFOLD-162: DBHub owns a separate reader, copy and bearer token across install/connect', () => {
+  const component = catalog.find(({ id }) => id === 'dbhub');
+  for (const command of Object.values(component.verify))
+    assert.equal(spawnSync('sh', ['-n', '-c', command]).status, 0);
+  const a = answers();
+  a.components.dbhub = { mode: 'install' };
+  assert.ok(validateAnswers(a).includes('components.dbhub: install needs gate install'));
+  a.components.gate = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const first = render(a, {}, { secrets }).env;
+  for (const key of ['DBHUB_AUTH_TOKEN', 'DBHUB_COPY_ADMIN_PASSWORD', 'DBHUB_COPY_READER_PASSWORD'])
+    assert.match(first[key], /^[a-f0-9]{64}$/);
+  assert.equal(
+    new Set([
+      first.DBHUB_AUTH_TOKEN,
+      first.DBHUB_COPY_ADMIN_PASSWORD,
+      first.DBHUB_COPY_READER_PASSWORD,
+    ]).size,
+    3,
+  );
+  const repeated = render(a, first, { secrets }).env;
+  assert.equal(repeated.DBHUB_COPY_READER_PASSWORD, first.DBHUB_COPY_READER_PASSWORD);
+  assert.equal(repeated.DBHUB_AUTH_TOKEN, first.DBHUB_AUTH_TOKEN);
+  a.components.dbhub = {
+    mode: 'connect',
+    DBHUB_URL: 'https://copy.example.com',
+    DBHUB_AUTH_TOKEN: 'a'.repeat(64),
+  };
+  const connected = render(a, first, { secrets }).env;
+  assert.equal(connected.DBHUB_URL, 'https://copy.example.com');
+  assert.equal(connected.DBHUB_COPY_ADMIN_PASSWORD, undefined);
+  assert.equal(connected.DBHUB_COPY_READER_PASSWORD, undefined);
+  assert.ok(!connected.COMPOSE_PROFILES.split(',').includes('dbhub'));
+  const configured = JSON.parse(
+    execFileSync(
+      'docker',
+      ['compose', '-f', 'compose.prod.yaml', '--profile', 'dbhub', 'config', '--format', 'json'],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          IMAGE_API: 'fixture:test',
+          IMAGE_WEB: 'fixture:test',
+          IMAGE_WORKER: 'fixture:test',
+          APP_DOMAIN: 'example.test',
+          CADDY_TLS: 'internal',
+          ...first,
+        },
+      },
+    ),
+  );
+  assert.deepEqual(Object.keys(configured.services.dbhub.environment).sort(), [
+    'DBHUB_AUTH_TOKEN',
+    'DBHUB_READER_PASSWORD',
+  ]);
+  assert.deepEqual(Object.keys(configured.services['dbhub-copy'].networks), ['analytics-copy']);
+  assert.equal(configured.networks['analytics-copy'].internal, true);
+  assert.ok(!configured.services.dbhub.ports?.length);
+  assert.ok(!configured.services['dbhub-copy'].ports?.length);
+  assert.ok(!Object.hasOwn(configured.services.caddy.networks, 'analytics-copy'));
+  for (const service of ['dbhub', 'dbhub-copy'])
+    assert.match(configured.services[service].image, /@sha256:[a-f0-9]{64}$/);
+});
+
 test('preview addresses require a single public IPv4 server', () => {
   assert.equal(previewAddress(['1.2.3.4']), '1-2-3-4.sslip.io');
   for (const ips of [
@@ -605,6 +669,7 @@ test('the catalog covers every prod profile and example.env key', () => {
     'paseo',
     'bb',
     'orca',
+    'dbhub',
     'allure',
     'reportportal',
     'openseo',
@@ -727,7 +792,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, linear skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, linear skip, dbhub skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server

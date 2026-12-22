@@ -463,6 +463,49 @@
       }
     },
     {
+      "id": "dbhub",
+      "title": "Read-only SQL for agents (DBHub)",
+      "tier": "optional",
+      "group": "product",
+      "processor": false,
+      "description": "Let agents query a separate analytics copy through MCP. Populate the copy with approved data without personal columns. (docs/data-analytics.md)",
+      "modes": ["install", "connect", "skip"],
+      "keys": ["DBHUB_URL", "DBHUB_AUTH_TOKEN"],
+      "requires": {
+        "install": ["gate:install"]
+      },
+      "install": {
+        "profile": "dbhub",
+        "ramMiB": 1536,
+        "site": "DBHUB_PUBLIC_URL",
+        "env": {
+          "DBHUB_PUBLIC_URL": "https://data.{domain}",
+          "DBHUB_AUTH_TOKEN": "{hex:32}",
+          "DBHUB_COPY_ADMIN_PASSWORD": "{hex:32}",
+          "DBHUB_COPY_READER_PASSWORD": "{hex:32}"
+        },
+        "rotate": ["DBHUB_AUTH_TOKEN"]
+      },
+      "connect": [
+        {
+          "key": "DBHUB_URL",
+          "prompt": "Existing DBHub HTTPS origin, backed by an approved analytics copy",
+          "secret": false,
+          "validate": "^https://[^/?#@]+/?$"
+        },
+        {
+          "key": "DBHUB_AUTH_TOKEN",
+          "prompt": "DBHub bearer token",
+          "secret": true,
+          "validate": "^[A-Za-z0-9._~+/-]{32,}={0,2}$"
+        }
+      ],
+      "verify": {
+        "install": "docker compose exec -T dbhub node -e 'fetch(\"http://127.0.0.1:8080/api/sources\",{headers:{authorization:\"Bearer \"+process.env.DBHUB_AUTH_TOKEN}}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)'",
+        "connect": "docker compose exec -T api node --input-type=module -e 'const u=new URL(\"/api/sources\",process.env.DBHUB_URL); const a=await fetch(u,{redirect:\"error\"}); if(a.status!==401)throw Error(\"DBHub must require bearer authentication\"); const b=await fetch(u,{redirect:\"error\",headers:{authorization:\"Bearer \"+process.env.DBHUB_AUTH_TOKEN}}); if(!b.ok)throw Error(\"DBHub authentication failed\");'"
+      }
+    },
+    {
       "id": "observability",
       "title": "Monitoring",
       "tier": "optional",
@@ -482,10 +525,15 @@
         "profile": "solidtime",
         "site": "SOLIDTIME_URL",
         "ramMiB": 1152,
-        "env": { "SOLIDTIME_URL": "https://time.{domain}", "SOLIDTIME_DB_PASSWORD": "{hex:24}" },
+        "env": {
+          "SOLIDTIME_URL": "https://time.{domain}",
+          "SOLIDTIME_DB_PASSWORD": "{hex:24}"
+        },
         "rotate": ["SOLIDTIME_DB_PASSWORD"]
       },
-      "requires": { "install": ["postgres:install", "gate:install"] },
+      "requires": {
+        "install": ["postgres:install", "gate:install"]
+      },
       "connect": [
         {
           "key": "SOLIDTIME_URL",

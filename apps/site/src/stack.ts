@@ -321,6 +321,14 @@ export const stack: { group: string; tools: Tool[] }[] = [
         connect: 'PostHog Cloud, Google Analytics 4 or Yandex Metrica',
       },
       {
+        name: 'DBHub',
+        role: 'read-only SQL for agents on an analytics copy',
+        license: 'MIT',
+        images: ['bytebase/dbhub'],
+        href: 'https://github.com/bytebase/dbhub',
+        connect: 'An existing token-protected DBHub on a sanitised analytics copy',
+      },
+      {
         name: 'Postiz',
         role: 'social posting',
         license: 'AGPL-3.0',

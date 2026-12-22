@@ -1,0 +1,22 @@
+# ORGFOLD-162: machine paths use DBHub's bearer token. The workbench also requires staff sign-in.
+{$DBHUB_PUBLIC_URL} {
+	tls {$CADDY_TLS}
+	@machine {
+		path /mcp /mcp/* /api/*
+		not header Cookie *_oauth2_proxy*
+	}
+	handle @machine {
+		reverse_proxy dbhub:8080 {
+			header_up -Cookie
+		}
+	}
+	handle {
+		import gate_check
+		reverse_proxy dbhub:8080 {
+			header_up -Cookie
+			header_up Authorization "Bearer {$DBHUB_AUTH_TOKEN}"
+			header_up -X-Auth-Request-User
+			header_up -X-Auth-Request-Email
+		}
+	}
+}
