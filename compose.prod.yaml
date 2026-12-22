@@ -91,6 +91,65 @@ x-openseo-storage: &openseo-storage
   AWS_SECRET_ACCESS_KEY: ${OPENSEO_STORAGE_SECRET:-}
 
 services:
+  # ORGFOLD-162: agents see this isolated copy, never the application's database.
+  dbhub-copy:
+    profiles: [dbhub]
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: analytics
+      POSTGRES_PASSWORD: ${DBHUB_COPY_ADMIN_PASSWORD:-}
+      DBHUB_READER_PASSWORD: ${DBHUB_COPY_READER_PASSWORD:-}
+    command: [postgres, -c, shared_buffers=128MB, -c, max_connections=20]
+    volumes: [dbhub_copy:/var/lib/postgresql/data]
+    configs: [{ source: dbhub_copy_init, target: /docker-entrypoint-initdb.d/10-reader.sh }]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d analytics"]
+      interval: 10s
+      retries: 12
+      start_period: 30s
+    networks: [analytics-copy]
+
+  dbhub:
+    profiles: [dbhub]
+    image: bytebase/dbhub:2.4.0@sha256:c8a495805fe57989a484dc5de319c37a59a4de1321941268b2759582e7ebf36d
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    user: node
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        case "$$DBHUB_AUTH_TOKEN" in *[!0-9a-f]*) exit 1;; esac
+        test "$${#DBHUB_AUTH_TOKEN}" -eq 64 || { echo "Generated DBHub bearer token required" >&2; exit 1; }
+        DBHUB_ALLOWED_HOSTS=$$(node -p "new URL(process.env.DBHUB_PUBLIC_URL).hostname")
+        export DBHUB_ALLOWED_HOSTS
+        exec node dist/index.js "$$@"
+      - --
+    command: [--transport, http, --host, "0.0.0.0", --port, "8080", --config, /etc/dbhub.toml]
+    environment:
+      DBHUB_AUTH_TOKEN: ${DBHUB_AUTH_TOKEN:-}
+      DBHUB_READER_PASSWORD: ${DBHUB_COPY_READER_PASSWORD:-}
+      DBHUB_PUBLIC_URL: ${DBHUB_PUBLIC_URL:-}
+    configs: [{ source: dbhub_config, target: /etc/dbhub.toml }]
+    depends_on:
+      dbhub-copy: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          'fetch("http://127.0.0.1:8080/healthz").then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)',
+        ]
+      interval: 10s
+      retries: 12
+      start_period: 30s
+    networks: [analytics-copy, dbhub]
+
   # managed staff services
   # Reverse proxy + automatic HTTPS (ADR 0016). The only service with public ports.
   caddy:
@@ -122,6 +181,8 @@ services:
       ALLURE_PUBLIC_URL: ${ALLURE_PUBLIC_URL:-}
       REPORTPORTAL_PUBLIC_URL: ${REPORTPORTAL_PUBLIC_URL:-}
       OPENSEO_PUBLIC_URL: ${OPENSEO_PUBLIC_URL:-}
+      DBHUB_PUBLIC_URL: ${DBHUB_PUBLIC_URL:-}
+      DBHUB_AUTH_TOKEN: ${DBHUB_AUTH_TOKEN:-}
       WIKI_PUBLIC_URL: ${WIKI_PUBLIC_URL:-}
       SOLIDTIME_URL: ${SOLIDTIME_URL:-}
       # vault site: who may reach Vaultwarden's /admin; everyone else gets 403
@@ -138,7 +199,7 @@ services:
       - caddy_config:/config
     # builders: the app builders' own network (below); Caddy and the gate are the only way in.
     # agents: Hermes' network, with Caddy and llm-cli only.
-    networks: [default, builders, tests, seo, agents, paperclip, t3code, paseo, bb]
+    networks: [default, builders, tests, seo, agents, paperclip, t3code, paseo, bb, dbhub]
   # One-shot: schema migrations + app role. scripts/deploy.mjs runs it with `docker compose run`
   # BEFORE `up`: within one `up`, Compose recreates api/worker/web before waiting for it, so a
   # failing migration would stop the running release. depends_on below keeps the order anyway.
@@ -168,6 +229,8 @@ services:
       # Passed through from .env when set, absent otherwise (an unset name also drops any default
       # the image sets for it):
       - LOG_LEVEL
+      - DBHUB_URL
+      - DBHUB_CONNECT_TOKEN
       - DATABASE_URL
       - BETTER_AUTH_SECRET
       - CORS_ORIGINS
@@ -1696,6 +1759,7 @@ services:
     networks: [seo]
 
 volumes:
+  dbhub_copy:
   # managed staff volumes
   caddy_data:
   caddy_config:
@@ -1725,6 +1789,8 @@ volumes:
   openseo_web:
 
 networks:
+  dbhub:
+  analytics-copy: { internal: true }
   t3code:
   paseo:
   bb:
@@ -1738,6 +1804,40 @@ networks:
   paperclip:
 
 configs:
+  dbhub_config:
+    content: |
+      [[sources]]
+      id = "analytics-copy"
+      description = "Approved analytics copy. No production connection."
+      dsn = "postgres://dbhub_reader:$${DBHUB_READER_PASSWORD}@dbhub-copy:5432/analytics?sslmode=disable"
+      query_timeout = 30
+      [[tools]]
+      name = "execute_sql"
+      source = "analytics-copy"
+      readonly = true
+      max_rows = 500
+      [[tools]]
+      name = "search_objects"
+      source = "analytics-copy"
+  dbhub_copy_init:
+    content: |
+      #!/bin/sh
+      (
+        set -eu
+        case "$$DBHUB_READER_PASSWORD" in ''|*[!0-9a-f]*) echo "Generated reader password required" >&2; exit 1;; esac
+        printf "CREATE ROLE dbhub_reader LOGIN PASSWORD '%s';\n" "$$DBHUB_READER_PASSWORD" | psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB"
+        printf '%s\n' \
+          'REVOKE ALL ON DATABASE analytics FROM PUBLIC;' \
+          'GRANT CONNECT ON DATABASE analytics TO dbhub_reader;' \
+          'REVOKE CREATE ON SCHEMA public FROM PUBLIC;' \
+          'GRANT USAGE ON SCHEMA public TO dbhub_reader;' \
+          'GRANT SELECT ON ALL TABLES IN SCHEMA public TO dbhub_reader;' \
+          'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO dbhub_reader;' \
+          'ALTER ROLE dbhub_reader SET default_transaction_read_only = on;' \
+          "ALTER ROLE dbhub_reader SET statement_timeout = '30s';" \
+          "ALTER ROLE dbhub_reader SET idle_in_transaction_session_timeout = '30s';" \
+          | psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB"
+      )
   # managed staff configs
   docmost_runtime:
     content: |

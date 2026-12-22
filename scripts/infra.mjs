@@ -214,6 +214,10 @@ export function validateAnswers(a) {
       continue;
     }
     const at = `components.${c.id}`;
+    for (const [key, template] of Object.entries(c.install?.env ?? {})) {
+      if (/\{hex:\d+\}/.test(template))
+        need(ca[key] === undefined, `${at}.${key}: a secret, never in answers`);
+    }
     if (!c.modes.includes(ca.mode)) {
       errors.push(
         c.modes.length === 1 && c.modes[0] === 'connect'
@@ -254,6 +258,12 @@ function sameSolidtimeInstance(mode, url, current, rendered) {
   }
   const origin = URL.parse(url ?? '')?.origin;
   return Boolean(origin && origin === URL.parse(current.SOLIDTIME_URL ?? '')?.origin);
+}
+
+function sameDbhubInstance(mode, url, current) {
+  if (mode !== 'connect' || modesOf(current.STACK_MODES).dbhub !== 'connect') return false;
+  const origin = URL.parse(url ?? '')?.origin;
+  return Boolean(origin && origin === URL.parse(current.DBHUB_URL ?? '')?.origin);
 }
 
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
@@ -302,7 +312,8 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
       for (const k of c.install?.retain ?? []) if (current[k]) env[k] = current[k];
     }
     const settings =
-      c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)
+      (c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)) ||
+      (c.id === 'dbhub' && !sameDbhubInstance(mode, ca.DBHUB_URL, current))
         ? {}
         : current;
     // Settings of the component set by hand (`keys`, e.g. VAULT_ADMIN_TOKEN) stay while it is on.
@@ -949,6 +960,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
         secrets[f.key] === undefined &&
         (!current[f.key] ||
           (c.id === 'solidtime' && !sameSolidtimeInstance(ca.mode, ca.SOLIDTIME_URL, current)) ||
+          (c.id === 'dbhub' && !sameDbhubInstance(ca.mode, ca.DBHUB_URL, current)) ||
           !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))
       ) {
         secrets[f.key] =

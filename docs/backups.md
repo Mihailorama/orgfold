@@ -53,6 +53,10 @@ When Paperclip is installed, the backup overlay includes its configured
 
 **Not backed up:**
 
+- **Analytics copy** (`dbhub_copy`, `dbhub` profile). This separate Postgres instance is
+  disposable and excluded from the application's pgBackRest backup. Reload it from the approved
+  export after rebuilding it. Keep the export procedure and its allowlist under version control.
+
 - **Redis / Valkey**: rate-limit counters only, they rebuild themselves. GlitchTip's queue in
   Redis db 1 is lost too (events in flight).
 - **Prometheus, Loki, Jaeger** (observability profile): telemetry, not customer data.
