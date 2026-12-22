@@ -355,15 +355,9 @@ function TeamToolAccess() {
         method: 'PUT',
         json: { role },
       }),
-    onSuccess: async (_, { id, role }) => {
+    onSuccess: async (_, { id }) => {
       await cache.invalidateQueries({ queryKey: ['admin', 'stack', 'access', id] });
-      toast.success(
-        role
-          ? 'Tool access saved'
-          : access.data?.operator
-            ? 'Saved grant removed'
-            : 'Tool access revoked',
-      );
+      toast.success('Tool access saved');
     },
     onError: (error) => toast.error(error.message),
   });
