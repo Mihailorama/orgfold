@@ -164,6 +164,10 @@ probe_outside() {
   done
 }
 check_guard() {
+  for i in $(seq 1 90); do
+    dc exec -T server systemctl is-active --quiet orgfold-docker-public-guard.service && break
+    sleep 1
+  done
   dc exec -T server systemctl is-active --quiet orgfold-docker-public-guard.service
   wait_probe
   probe_outside blocked
@@ -205,10 +209,6 @@ dc exec -T server sh -ec '
 check_guard
 step "guard returns after a fresh server boot"
 dc restart server
-for i in $(seq 1 90); do
-  dc exec -T server systemctl is-active --quiet orgfold-docker-public-guard.service && break
-  sleep 1
-done
 check_guard
 echo 'OK: IPv4/IPv6 non-web port blocked, HTTP/HTTPS and SSH reachable, rerun and Docker/server restarts passed'
 

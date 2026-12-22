@@ -18,7 +18,7 @@ test('ORGFOLD-163: guard is idempotent, precedes Docker RETURN and covers both r
   writeFileSync(stateFile, JSON.stringify(initial));
   writeFileSync(
     join(dir, 'ip'),
-    '#!/usr/bin/env node\nprocess.stdout.write(process.env[process.argv.includes("-4")?"ROUTES4":"ROUTES6"]??"");',
+    '#!/usr/bin/env node\nif(process.env.FAIL_ROUTE6&&process.argv.includes("-6"))process.exit(1);process.stdout.write(process.env[process.argv.includes("-4")?"ROUTES4":"ROUTES6"]??"");',
     { mode: 0o755 },
   );
   writeFileSync(
@@ -89,6 +89,12 @@ fs.writeFileSync(file,JSON.stringify(state));
     });
     assert.notEqual(missingRoute.status, 0);
     assert.match(missingRoute.stderr, /Cannot detect/);
+    const partialRoute = spawnSync('sh', [guard.pathname], {
+      env: { ...env, FAIL_ROUTE6: '1' },
+      encoding: 'utf8',
+    });
+    assert.notEqual(partialRoute.status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), first);
     writeFileSync(stateFile, JSON.stringify({ ...initial, iptables: { FORWARD: [] } }));
     const missingDocker = spawnSync('sh', [guard.pathname], { env, encoding: 'utf8' });
     assert.notEqual(missingDocker.status, 0);

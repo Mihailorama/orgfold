@@ -44,6 +44,20 @@ if [ "$STEP" = remove-provider-agents ]; then
 fi
 
 if [ "$STEP" = base ]; then
+  # Install before apt's Docker post-install scripts can start existing published containers.
+  [ -d /run/systemd/system ] || { echo "Persistent Docker port protection requires systemd" >&2; exit 1; }
+  install -d -m 755 /usr/local/sbin /etc/systemd/system/docker.service.d
+  printf '%s' "$DOCKER_PUBLIC_GUARD" >/usr/local/sbin/orgfold-docker-public-guard
+  chmod 755 /usr/local/sbin/orgfold-docker-public-guard
+  printf '%s' "$DOCKER_PUBLIC_GUARD_UNIT" >/etc/systemd/system/orgfold-docker-public-guard.service
+  printf '%s' "$DOCKER_PUBLIC_GUARD_DOCKER" >/etc/systemd/system/docker.service.d/10-orgfold-public-guard.conf
+  systemctl daemon-reload
+  systemctl enable orgfold-docker-public-guard.service >/dev/null
+  if ! command -v ip >/dev/null || ! command -v iptables >/dev/null || ! command -v ip6tables >/dev/null; then
+    apt-get update -qq
+    apt-get install -yqq iproute2 iptables >/dev/null
+  fi
+  /usr/local/sbin/orgfold-docker-public-guard --prepare
   # Docker's apt repository (https://docs.docker.com/engine/install/), never the convenience script.
   if ! docker compose version >/dev/null 2>&1; then
     say "installing Docker Engine and the Compose plugin"
@@ -93,7 +107,6 @@ if [ "$STEP" = base ]; then
 
   # Host ports: SSH, HTTP and HTTPS. Docker's separate forwarding guard follows below.
   command -v ufw >/dev/null || apt-get install -yqq ufw >/dev/null
-  command -v ip >/dev/null || apt-get install -yqq iproute2 >/dev/null
   sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
   ports=$(ssh_ports)
   [ -n "$ports" ] || { echo "bootstrap: cannot tell the SSH port: firewall left off (no lockout)" >&2; exit 1; }
@@ -102,14 +115,6 @@ if [ "$STEP" = base ]; then
   ufw default deny incoming >/dev/null
   ufw status | grep -q '^Status: active' || ufw --force enable >/dev/null
   ufw reload >/dev/null
-  [ -d /run/systemd/system ] || { echo "Persistent Docker port protection requires systemd" >&2; exit 1; }
-  install -d -m 755 /usr/local/sbin /etc/systemd/system/docker.service.d
-  printf '%s' "$DOCKER_PUBLIC_GUARD" >/usr/local/sbin/orgfold-docker-public-guard
-  chmod 755 /usr/local/sbin/orgfold-docker-public-guard
-  printf '%s' "$DOCKER_PUBLIC_GUARD_UNIT" >/etc/systemd/system/orgfold-docker-public-guard.service
-  printf '%s' "$DOCKER_PUBLIC_GUARD_DOCKER" >/etc/systemd/system/docker.service.d/10-orgfold-public-guard.conf
-  systemctl daemon-reload
-  systemctl enable orgfold-docker-public-guard.service >/dev/null
   systemctl restart orgfold-docker-public-guard.service
   say "firewall: $(ufw status | grep -c ALLOW) allow rules, everything else incoming denied"
 fi
