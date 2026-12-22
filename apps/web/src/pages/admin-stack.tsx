@@ -37,6 +37,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { authClient } from '@/lib/auth';
+import { useFlag } from '@/lib/flags';
 import { cn } from '@/lib/utils';
 import { Section } from '@/pages/admin';
 import { ModelSection, useAi } from '@/pages/admin-ai';
@@ -325,6 +326,14 @@ type TeamAccess = {
 type Person = { id: string; email: string; name: string };
 
 function TeamToolAccess() {
+  const enabled = useFlag('staff-tool-access');
+  const [revoke, setRevoke] = useState<{
+    id: string;
+    tool: string;
+    name: string;
+    email: string;
+    operator: boolean;
+  }>();
   const cache = useQueryClient();
   const [search, setSearch] = useState('');
   const [person, setPerson] = useState<Person>();
@@ -348,16 +357,45 @@ function TeamToolAccess() {
       }),
     onSuccess: async (_, { id, role }) => {
       await cache.invalidateQueries({ queryKey: ['admin', 'stack', 'access', id] });
-      toast.success(role ? 'Tool access saved' : 'Tool access revoked');
+      toast.success(
+        role
+          ? 'Tool access saved'
+          : access.data?.operator
+            ? 'Saved grant removed'
+            : 'Tool access revoked',
+      );
     },
     onError: (error) => toast.error(error.message),
   });
+
+  if (!enabled) return null;
 
   return (
     <Section
       title="Team tool access"
       description="Choose which tools each team member can open. After you revoke access, existing sessions end when the tool expires them."
     >
+      <ConfirmDialog
+        open={!!revoke}
+        onOpenChange={(open) => {
+          if (!open) setRevoke(undefined);
+        }}
+        title={
+          revoke?.operator ? `Remove saved ${revoke.name} grant?` : `Revoke ${revoke?.name} access?`
+        }
+        description={
+          <>
+            {revoke?.operator
+              ? `${revoke.email} keeps operator access. This removes only the saved grant.`
+              : `${revoke?.email} will lose access. Existing sessions end when the tool expires them.`}
+          </>
+        }
+        confirmLabel={revoke?.operator ? 'Remove saved grant' : 'Revoke access'}
+        onConfirm={() => {
+          if (revoke) change.mutate({ id: revoke.id, tool: revoke.tool, role: null });
+          setRevoke(undefined);
+        }}
+      />
       <div className="space-y-3">
         {person ? (
           <>
@@ -399,13 +437,18 @@ function TeamToolAccess() {
                           <Select
                             value={tool.role ?? 'none'}
                             disabled={change.isPending}
-                            onValueChange={(value) =>
-                              change.mutate({
-                                id: person.id,
-                                tool: tool.id,
-                                role: tool.roles.find((role) => role === value) ?? null,
-                              })
-                            }
+                            onValueChange={(value) => {
+                              const role = tool.roles.find((role) => role === value);
+                              if (role) change.mutate({ id: person.id, tool: tool.id, role });
+                              else
+                                setRevoke({
+                                  id: person.id,
+                                  tool: tool.id,
+                                  name: tool.name,
+                                  email: person.email,
+                                  operator,
+                                });
+                            }}
                           >
                             <SelectTrigger id={`tool-access-${tool.id}`}>
                               <SelectValue />

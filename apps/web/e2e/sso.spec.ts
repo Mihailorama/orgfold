@@ -74,6 +74,12 @@ test('Stack grants and revokes team access to Grafana', async ({ browser }) => {
 
   await role.click();
   await setup.getByRole('option', { name: 'No access' }).click();
+  await expect(setup.getByRole('alertdialog')).toContainText(memberEmail);
+  await setup.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(role).toHaveText('Member');
+  await role.click();
+  await setup.getByRole('option', { name: 'No access' }).click();
+  await setup.getByRole('button', { name: 'Revoke access', exact: true }).click();
   await expect(role).toHaveText('No access');
   expect((await member.request.get(`${grafana}/api/user`)).status()).toBe(200);
   await member.goto('about:blank');

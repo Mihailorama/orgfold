@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 // Env is read once at import: the operator list and one tool client, before the app loads.
 const opEmail = `sso-op-${randomUUID()}@example.com`;
 process.env.OPERATOR_EMAILS = opEmail;
+process.env.FLAGS_ON = [process.env.FLAGS_ON, 'staff-tool-access'].filter(Boolean).join(',');
 const secret = 'local-dev-grafana-sso-secret';
 const redirectUri = 'http://localhost:3001/login/generic_oauth';
 process.env.SSO_GRAFANA_SECRET = secret;
@@ -355,6 +356,26 @@ describe('staff single sign-on', () => {
       tool_role: 'member',
       email_verified: true,
     });
+    const flagsOn = [...env.FLAGS_ON];
+    const flagsOff = [...env.FLAGS_OFF];
+    env.FLAGS_ON.splice(
+      0,
+      env.FLAGS_ON.length,
+      ...flagsOn.filter((flag) => flag !== 'staff-tool-access'),
+    );
+    env.FLAGS_OFF.push('staff-tool-access');
+    try {
+      expect((await setRole(operator, 'admin')).statusCode).toBe(404);
+      expect((await getToken()).statusCode).toBe(403);
+      expect((await userInfo()).statusCode).toBe(403);
+      expect(
+        (await exchange({ grant_type: 'refresh_token', refresh_token: credentials.refresh_token }))
+          .statusCode,
+      ).toBe(403);
+    } finally {
+      env.FLAGS_ON.splice(0, env.FLAGS_ON.length, ...flagsOn);
+      env.FLAGS_OFF.splice(0, env.FLAGS_OFF.length, ...flagsOff);
+    }
     expect((await setRole(operator, 'admin')).statusCode).toBe(200);
     expect(part((await getToken()).json().id_token, 1)).toMatchObject({
       tool_role: 'admin',
@@ -398,6 +419,12 @@ describe('staff single sign-on', () => {
   });
 
   it('lets an operator remove a listed operator’s previous explicit grant', async () => {
+    const issued = await token(
+      location(
+        await authorize(operator, { scope: 'openid email profile offline_access' }),
+      ).searchParams.get('code')!,
+    );
+    expect(issued.statusCode, issued.body).toBe(200);
     await db
       .insert(staffToolGrants)
       .values({ userId: operatorId, toolId: 'grafana', role: 'admin' });
@@ -412,6 +439,11 @@ describe('staff single sign-on', () => {
       app.inject({ method: 'PUT', url: `${path}/grafana`, headers, payload: { role } });
     expect((await setRole('member')).statusCode).toBe(409);
     expect((await setRole(null)).statusCode).toBe(200);
+    const refreshed = await exchange({
+      grant_type: 'refresh_token',
+      refresh_token: issued.json().refresh_token,
+    });
+    expect(refreshed.statusCode, refreshed.body).toBe(200);
     expect((await app.inject({ url: path, headers })).json()).toEqual({
       operator: true,
       tools: [],

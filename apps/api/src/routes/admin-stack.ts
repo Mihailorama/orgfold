@@ -6,6 +6,7 @@ import type { Redis } from 'ioredis';
 import { z } from 'zod';
 import { db, pool } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
+import { isEnabled } from '../flags.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
 import { isListedOperator } from '../operator-guard.ts';
 import { getJson, putJson, s3Reachable } from '../s3.ts';
@@ -304,6 +305,8 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       await db.transaction(async (tx) => {
         const [person] = await tx.select().from(user).where(eq(user.id, id)).for('key share');
         if (!person) throw httpError(404, 'no such user');
+        if (role && !(await isEnabled('staff-tool-access', { userId: id })))
+          throw httpError(404, 'team access is unavailable for this person');
         if (role && isListedOperator(person))
           throw httpError(409, 'operators already have access to all tools');
         if (role) {
@@ -318,10 +321,11 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           await tx
             .delete(staffToolGrants)
             .where(and(eq(staffToolGrants.userId, id), eq(staffToolGrants.toolId, toolId)));
-          await tx
-            .update(oauthRefreshToken)
-            .set({ revoked: new Date() })
-            .where(and(eq(oauthRefreshToken.userId, id), eq(oauthRefreshToken.clientId, toolId)));
+          if (!isListedOperator(person))
+            await tx
+              .update(oauthRefreshToken)
+              .set({ revoked: new Date() })
+              .where(and(eq(oauthRefreshToken.userId, id), eq(oauthRefreshToken.clientId, toolId)));
         }
         await auditPlatform(
           tx,

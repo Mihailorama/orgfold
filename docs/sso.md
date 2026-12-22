@@ -10,6 +10,11 @@ with _your_ IdP. Both can be on at once.
 
 ## Who gets in
 
+Team grants roll out behind the default-off `staff-tool-access` flag. Enable it for the
+operator and the intended staff users. Self-hosted installations can set `FLAGS_ON=staff-tool-access`
+on the API and `VITE_FLAGS_ON=staff-tool-access` when building the web app. Turning it off
+blocks non-operator sign-in and new grants. Existing grants can still be removed through the API.
+
 Operators listed in `OPERATOR_EMAILS` have access to all tools by default. In **Stack → Team tool
 access**, an operator can grant an existing user access to an individual tool. Grafana offers Member
 (Viewer) and Admin. The shared gate admits operators only. Every user needs a verified email and

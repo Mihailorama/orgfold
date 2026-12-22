@@ -5,6 +5,7 @@ import { APIError } from 'better-auth/api';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from './db.ts';
 import { env } from './env.ts';
+import { isEnabled } from './flags.ts';
 import { isListedOperator } from './operator-guard.ts';
 import { STAFF_AGENT_CLIENT } from './staff-sso.ts';
 
@@ -141,7 +142,7 @@ export async function ssoClaims(
   if (isListedOperator(u)) return { groups: [OPERATORS_GROUP], tool_role: 'admin' };
 
   const tool = staffTools.find((t) => t.id === toolId);
-  if (tool) {
+  if (tool && (await isEnabled('staff-tool-access', { userId: u.id }))) {
     const [grant] = await db
       .select({ role: staffToolGrants.role })
       .from(staffToolGrants)
