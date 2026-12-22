@@ -14,6 +14,16 @@
 # `pnpm run infra` (docs/setup.md) writes the env file and picks the profiles for you.
 # Licenses of every image: docs/LICENSES.md.
 
+# ORGFOLD-163: verified by the production deployment and clean-install rehearsals.
+x-unprivileged: &unprivileged
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+# Root entrypoints that initialize ownership and then drop to their service user.
+x-filesystem-init: &filesystem-init
+  <<: *unprivileged
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+
 x-logging: &logging
   driver: json-file
   options:
@@ -153,6 +163,8 @@ services:
   # managed staff services
   # Reverse proxy + automatic HTTPS (ADR 0016). The only service with public ports.
   caddy:
+    <<: *unprivileged
+    cap_add: [NET_BIND_SERVICE]
     image: caddy:2.11-alpine
     logging: *logging
     mem_limit: 128m
@@ -204,6 +216,7 @@ services:
   # BEFORE `up`: within one `up`, Compose recreates api/worker/web before waiting for it, so a
   # failing migration would stop the running release. depends_on below keeps the order anyway.
   migrate:
+    <<: *unprivileged
     image: ${IMAGE_API:?no release, deploy with scripts/deploy.mjs}
     logging: *logging
     mem_limit: 256m
@@ -213,6 +226,7 @@ services:
       postgres: { condition: service_healthy, required: false }
 
   api:
+    <<: *unprivileged
     image: ${IMAGE_API:?no release, deploy with scripts/deploy.mjs}
     logging: *logging
     mem_limit: 384m
@@ -338,6 +352,7 @@ services:
       s3: { condition: service_healthy, required: false }
 
   worker:
+    <<: *unprivileged
     image: ${IMAGE_WORKER:?no release, deploy with scripts/deploy.mjs}
     logging: *logging
     mem_limit: 512m # +~100 MiB for Presidio once support triage is on (docs/STACK.md)
@@ -482,6 +497,7 @@ services:
   # private registry. Logins: files in LLM_CLI_SECRETS_DIR on the host
   # (mode 600), named in its config. Internal only: no ports.
   llm-cli:
+    <<: *unprivileged
     profiles: [llm-cli]
     image: ${IMAGE_LLM_CLI:-set-IMAGE_LLM_CLI}
     logging: *logging
@@ -499,6 +515,8 @@ services:
     networks: [default, agents, paperclip]
 
   web:
+    <<: *unprivileged
+    cap_add: [CHOWN, SETGID, SETUID]
     image: ${IMAGE_WEB:?no release, deploy with scripts/deploy.mjs}
     logging: *logging
     mem_limit: 64m
@@ -525,6 +543,7 @@ services:
   # Rate-limit store only (ADR 0007); nothing to persist. Deliveries that ban AGPL/SSPL set
   # REDIS_IMAGE=valkey/valkey:9.1-alpine (BSD-3-Clause, docs/LICENSES.md permissive twin).
   redis:
+    <<: *filesystem-init
     image: ${REDIS_IMAGE:-redis:8-alpine}
     logging: *logging
     mem_limit: 64m
@@ -537,6 +556,7 @@ services:
   # Temporal on the same Postgres server (as in docker-compose.yml). Temporal Cloud or a
   # dedicated cluster: point TEMPORAL_ADDRESS elsewhere and drop these three services.
   temporal-setup:
+    <<: *unprivileged
     image: temporalio/admin-tools:1.32.2
     logging: *logging
     mem_limit: 128m
@@ -550,6 +570,7 @@ services:
       postgres: { condition: service_healthy, required: false }
 
   temporal:
+    <<: *unprivileged
     image: temporalio/server:1.32.2
     logging: *logging
     mem_limit: 512m
@@ -573,6 +594,7 @@ services:
       temporal-setup: { condition: service_completed_successfully }
 
   temporal-namespace:
+    <<: *unprivileged
     image: temporalio/admin-tools:1.32.2
     logging: *logging
     mem_limit: 128m
@@ -601,6 +623,7 @@ services:
   # --- profile db: Postgres on this host (tier S). Tier M: managed Postgres, drop the profile and
   # point DATABASE_URL / MIGRATION_DATABASE_URL / TEMPORAL_DB_* at it. Back it up (docs/deploy.md).
   postgres:
+    <<: *filesystem-init
     profiles: [db]
     image: postgres:17-alpine
     logging: *logging
@@ -623,6 +646,7 @@ services:
   # browser uploads use presigned URLs, so S3_PUBLIC_ENDPOINT must reach it: Caddy serves it
   # (deploy/sites/s3.caddy). Credentials: S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY become its admin.
   s3:
+    <<: *filesystem-init
     profiles: [s3]
     image: chrislusf/seaweedfs:4.53
     logging: *logging
@@ -681,6 +705,7 @@ services:
   # Postgres (profile db), so the backups cover them; idempotent (deploy/db-init.sh). Passwords
   # come from the env, never argv; `pnpm run infra` generates them. No password set: skipped.
   vault-db:
+    <<: *unprivileged
     profiles: [vault]
     image: postgres:17-alpine
     logging: *logging
@@ -698,6 +723,7 @@ services:
       postgres: { condition: service_healthy, required: false }
 
   umami-db:
+    <<: *unprivileged
     profiles: [analytics]
     image: postgres:17-alpine
     logging: *logging
@@ -719,6 +745,7 @@ services:
   # outside. The default admin/umami login is replaced by UMAMI_ADMIN_PASSWORD after the first
   # deploy (deploy/setup/umami-admin.sh, run by `pnpm run infra`). PostHog Cloud: leave it off.
   umami:
+    <<: *unprivileged
     profiles: [analytics]
     image: ghcr.io/umami-software/umami:3.4.1
     logging: *logging
@@ -975,6 +1002,8 @@ services:
   # reachable only from VAULT_ADMIN_IPS (Caddy). Its database: the vault-db one-shot above.
   # Using Bitwarden Cloud or a Vaultwarden you already run: leave the profile off.
   vault:
+    <<: *unprivileged
+    cap_add: [NET_BIND_SERVICE]
     profiles: [vault]
     image: vaultwarden/server:1.37.5-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
     logging: *logging

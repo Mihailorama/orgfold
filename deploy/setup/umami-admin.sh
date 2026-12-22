@@ -27,3 +27,5 @@ process.stdin.on("data", (d) => (pw += d)).on("end", async () => {
   console.log("  umami: default admin password replaced");
 });'
 touch sites/umami.ready
+# ORGFOLD-163: Caddy's file matcher opens this empty marker without DAC_OVERRIDE.
+chmod 644 sites/umami.ready
