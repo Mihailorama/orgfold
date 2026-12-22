@@ -3,19 +3,25 @@
 ## Server installation defaults
 
 [ORGFOLD-163 · Safer installation](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-163/).
-The installer supports a dedicated Debian or Ubuntu server running systemd and Docker's
-iptables firewall backend. Do not use this bootstrap on a router or VPN gateway.
+The installer supports a dedicated Debian or Ubuntu server running systemd, Docker Engine/CLI
+28 or newer, and Docker's iptables firewall backend. It installs current Docker packages when
+Docker is absent. Do not use this bootstrap on a router or VPN gateway.
 
 ufw protects host services, including every detected SSH port. Docker publishes ports before
-ufw's forwarding rules, so `orgfold-docker-public-guard.service` separately filters the
+ufw's forwarding rules, so the Docker service's guard hooks separately filter the
 `DOCKER-USER` chain in IPv4 and IPv6. It matches the original published port: TCP 80/443 and
 UDP 443 are allowed on default-route interfaces. Other new forwarded connections from those
 interfaces are dropped. Established connections and traffic from other interfaces are left to
 the existing firewall. Host-network containers still rely on the host's ufw rules.
 
-The Docker service's pre-start hook installs the guard before the daemon can restore published
-containers. A guard failure prevents Docker startup. A Docker-linked service also reapplies the
-rules after startup. Both run after a fresh boot.
+Host ufw is enabled before Docker installation/startup. The Docker service's pre-start hook
+requires active ufw and installs the forwarding guard before the daemon can restore published
+containers. Its post-start hook validates the actual backend reported by Docker and reapplies
+the guard. Failure of either hook fails Docker startup. Both hooks run after a fresh boot and
+Docker restart. The installer writes them before package installation can trigger Docker startup.
+It checks an already-running daemon before changing startup files. If startup/compatibility
+checks fail for an existing stopped installation, it restores the prior guard/drop-in files
+without automatically restarting an unprotected daemon.
 It does not flush Docker's rules. Re-running setup checks for existing rules instead of adding
 duplicates. Changing routing or adding a public interface requires re-running the guard and
 repeating the external probes. A missing Docker iptables chain is an installation error, not a
@@ -37,7 +43,8 @@ PostgreSQL, Redis and S3 retain CHOWN, DAC_OVERRIDE, FOWNER, SETGID and SETUID f
 that initialize files and switch users. Web retains CHOWN/SETGID/SETUID for nginx. Caddy and
 Vaultwarden retain NET_BIND_SERVICE. No SYS_ADMIN, NET_ADMIN or NET_RAW capability is added.
 Optional profiles outside this rehearsal retain their previous permissions pending individual
-startup verification. These controls do not isolate an application from its mounted data or
+startup verification in [ORGFOLD-164](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-164/).
+These controls do not isolate an application from its mounted data or
 limit a process that can control the Docker socket. Docker group membership grants host-level
 control.
 

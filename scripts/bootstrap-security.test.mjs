@@ -8,6 +8,47 @@ import { test } from 'node:test';
 const guard = new URL('../deploy/setup/docker-public-guard.sh', import.meta.url);
 const bootstrap = readFileSync(new URL('../deploy/setup/bootstrap.sh', import.meta.url), 'utf8');
 
+test('ORGFOLD-163: a Docker activity-query error is never treated as an inactive daemon', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-activity-'));
+  writeFileSync(
+    join(dir, 'systemctl'),
+    '#!/usr/bin/env node\nif(process.env.QUERY_ERROR)process.exit(1);process.stdout.write(process.env.ACTIVITY??"");',
+    { mode: 0o755 },
+  );
+  const run = (activity, error = '') =>
+    spawnSync('sh', ['-s'], {
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        STEP: 'docker-state',
+        ACTIVITY: activity,
+        QUERY_ERROR: error,
+      },
+      input: bootstrap,
+      encoding: 'utf8',
+    });
+  try {
+    for (const state of [
+      'active',
+      'reloading',
+      'inactive',
+      'failed',
+      'activating',
+      'deactivating',
+    ]) {
+      const result = run(state);
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout.trim(), state);
+    }
+    for (const result of [run('active', 'communication failure'), run(''), run('unknown')]) {
+      assert.notEqual(result.status, 0);
+      assert.equal(result.stdout, '');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('ORGFOLD-163: guard is idempotent, precedes Docker RETURN and covers both route interfaces', () => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-guard-'));
   const stateFile = join(dir, 'rules.json');
@@ -48,6 +89,16 @@ fs.writeFileSync(file,JSON.stringify(state));
     { mode: 0o755 },
   );
   symlinkSync('iptables', join(dir, 'ip6tables'));
+  writeFileSync(
+    join(dir, 'ufw'),
+    '#!/usr/bin/env node\nconsole.log(process.env.LC_ALL!=="C"?"Estado: activo":"Status: "+(process.env.UFW_ACTIVE==="0"?"inactive":"active"));',
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(dir, 'docker'),
+    '#!/usr/bin/env node\nprocess.stdout.write(process.env.FIREWALL_BACKEND??"iptables");',
+    { mode: 0o755 },
+  );
   const env = {
     ...process.env,
     PATH: `${dir}:${process.env.PATH}`,
@@ -58,8 +109,18 @@ fs.writeFileSync(file,JSON.stringify(state));
   try {
     execFileSync('sh', [guard.pathname], { env });
     const first = JSON.parse(readFileSync(stateFile, 'utf8'));
+    execFileSync('sh', [guard.pathname], { env: { ...env, LC_ALL: 'es_ES.UTF-8' } });
+    execFileSync('sh', [guard.pathname, '--check-backend'], { env: { ...env, UFW_ACTIVE: '0' } });
     execFileSync('sh', [guard.pathname], { env });
     assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), first);
+    for (const extra of [{ UFW_ACTIVE: '0' }, { FIREWALL_BACKEND: 'nftables' }]) {
+      assert.notEqual(spawnSync('sh', [guard.pathname], { env: { ...env, ...extra } }).status, 0);
+      assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), first);
+    }
+    assert.notEqual(
+      spawnSync('sh', [guard.pathname, '--prepare'], { env: { ...env, UFW_ACTIVE: '0' } }).status,
+      0,
+    );
     for (const table of Object.values(first)) {
       assert.deepEqual(table['DOCKER-USER'][0], ['-j', 'ORGFOLD-PUBLIC']);
       assert.ok(table.FORWARD.some((r) => r.join(' ') === '-j DOCKER-USER'));

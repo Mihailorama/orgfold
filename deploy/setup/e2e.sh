@@ -165,10 +165,10 @@ probe_outside() {
 }
 check_guard() {
   for i in $(seq 1 90); do
-    dc exec -T server systemctl is-active --quiet orgfold-docker-public-guard.service && break
+    dc exec -T server systemctl is-active --quiet docker.service && break
     sleep 1
   done
-  dc exec -T server systemctl is-active --quiet orgfold-docker-public-guard.service
+  dc exec -T server sh -ec 'systemctl is-active --quiet docker.service; iptables -C DOCKER-USER -j ORGFOLD-PUBLIC; ip6tables -C DOCKER-USER -j ORGFOLD-PUBLIC'
   wait_probe
   probe_outside blocked
   ssh -F "$work/ssh_config" -o BatchMode=yes root@infra-e2e true
@@ -182,20 +182,24 @@ wait_probe
 # Private fixture only: prove that the route and listener work before testing the filter.
 dc exec -T server sh -ec 'iptables -D DOCKER-USER -j ORGFOLD-PUBLIC; ip6tables -D DOCKER-USER -j ORGFOLD-PUBLIC'
 probe_outside allowed
-dc exec -T server systemctl restart orgfold-docker-public-guard.service
+dc exec -T server /usr/local/sbin/orgfold-docker-public-guard
 check_guard
 dc exec -T server sh -ec 'iptables -S ORGFOLD-PUBLIC; ip6tables -S ORGFOLD-PUBLIC' >"$work/guard.rules"
-dc exec -T server systemctl restart orgfold-docker-public-guard.service
+dc exec -T server /usr/local/sbin/orgfold-docker-public-guard
 dc exec -T server sh -ec 'iptables -S ORGFOLD-PUBLIC; ip6tables -S ORGFOLD-PUBLIC' >"$work/guard.again"
 cmp "$work/guard.rules" "$work/guard.again"
 dc exec -T server systemctl restart docker.service
 check_guard
 step "Docker does not start when its pre-start guard fails"
 dc exec -T server sh -ec '
+  test ! -e /run/orgfold-guard-failure-marker
   cp /usr/local/sbin/orgfold-docker-public-guard /tmp/guard.good
   systemctl stop docker.service docker.socket
-  printf "#!/bin/sh\nexit 1\n" >/usr/local/sbin/orgfold-docker-public-guard
+  printf "%s\n" "#!/bin/sh" "if [ \"\${1:-}\" = --prepare ]; then" \
+    "  printf executed >/run/orgfold-guard-failure-marker" "  exit 1" "fi" "exit 0" >/usr/local/sbin/orgfold-docker-public-guard
+  systemctl reset-failed docker.service
   if systemctl start docker.service; then echo "FAIL: Docker started without its guard" >&2; exit 1; fi
+  grep -qx executed /run/orgfold-guard-failure-marker
   if systemctl is-active --quiet docker.service; then exit 1; fi
 '
 probe_outside blocked
@@ -207,6 +211,32 @@ dc exec -T server sh -ec '
   systemctl start docker.service
 '
 check_guard
+step "failed bootstrap restores a stopped installation's previous Docker hooks"
+dc cp deploy/setup/bootstrap.sh server:/tmp/bootstrap-security.sh
+dc exec -T server sh -ec '
+  guard=/usr/local/sbin/orgfold-docker-public-guard
+  hook=/etc/systemd/system/docker.service.d/10-orgfold-public-guard.conf
+  cp -p "$guard" /tmp/guard.before
+  cp -p "$hook" /tmp/hook.before
+  systemctl stop docker.service docker.socket
+  systemctl disable docker.service
+  export STEP=base DEPLOY_USER=deploy DEPLOY_PATH=/opt/saas-infra
+  DOCKER_PUBLIC_GUARD=$(printf "%s\n" "#!/bin/sh" "if [ \"\${1:-}\" = --prepare ]; then exec sh /tmp/guard.before --prepare; fi" "exit 1")
+  export DOCKER_PUBLIC_GUARD
+  export DOCKER_PUBLIC_GUARD_DOCKER="$(cat "$hook")"
+  if sh /tmp/bootstrap-security.sh; then echo "FAIL: incompatible bootstrap succeeded" >&2; exit 1; fi
+  cmp "$guard" /tmp/guard.before
+  cmp "$hook" /tmp/hook.before
+  sleep 3
+  test "$(systemctl show -p ActiveState --value docker.service)" = inactive
+  test "$(systemctl show -p ActiveState --value docker.socket)" = inactive
+  test "$(systemctl is-enabled docker.service)" = disabled
+  systemctl reset-failed docker.service
+  systemctl enable docker.service
+  systemctl start docker.service
+  rm /tmp/guard.before /tmp/hook.before /tmp/bootstrap-security.sh
+'
+check_guard
 step "guard returns after a fresh server boot"
 dc restart server
 check_guard
@@ -215,8 +245,13 @@ echo 'OK: IPv4/IPv6 non-web port blocked, HTTP/HTTPS and SSH reachable, rerun an
 curl -fsS -k --resolve "localhost:$E2E_HTTPS_PORT:127.0.0.1" "https://localhost:$E2E_HTTPS_PORT/api/auth/ok"
 echo
 # Umami's site opens only after its default admin login was replaced (sites/umami.ready)
-code=$(curl -s -k -o /dev/null -w '%{http_code}' --resolve "umami.localhost:$E2E_HTTPS_PORT:127.0.0.1" \
-  "https://umami.localhost:$E2E_HTTPS_PORT/api/heartbeat")
+for i in $(seq 1 60); do
+  if code=$(curl -s -k --max-time 5 -o /dev/null -w '%{http_code}' --resolve "umami.localhost:$E2E_HTTPS_PORT:127.0.0.1" \
+    "https://umami.localhost:$E2E_HTTPS_PORT/api/heartbeat"); then
+    [ "$code" = 200 ] && break
+  else code=000; fi
+  sleep 2
+done
 [ "$code" = 200 ] || { echo "FAIL: umami site answers $code" >&2; exit 1; }
 echo "OK: umami site open after the admin step"
 echo

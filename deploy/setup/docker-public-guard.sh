@@ -1,7 +1,17 @@
 #!/bin/sh
 # ORGFOLD-163: ufw does not see Docker DNAT. Match the published port, not the container port.
 set -eu
-case ${1:-} in ''|--prepare) ;; *) echo 'Usage: orgfold-docker-public-guard [--prepare]' >&2; exit 1 ;; esac
+export LC_ALL=C
+case ${1:-} in ''|--prepare|--check-backend) ;; *) echo 'Usage: orgfold-docker-public-guard [--prepare|--check-backend]' >&2; exit 1 ;; esac
+if [ "${1:-}" != --prepare ]; then
+  if ! backend=$(
+    unset DOCKER_CONTEXT DOCKER_HOST DOCKER_API_VERSION DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+    docker --host unix:///var/run/docker.sock info --format '{{.FirewallBackend.Driver}}'
+  ); then echo 'Cannot verify the local Docker backend; Docker Engine/CLI 28+ is required' >&2; exit 1; fi
+  [ "$backend" = iptables ] || { echo 'Docker Engine 28+ with the iptables firewall backend is required' >&2; exit 1; }
+fi
+[ "${1:-}" != --check-backend ] || exit 0
+ufw status | grep -q '^Status: active' || { echo 'Host ufw must be active before Docker startup' >&2; exit 1; }
 routes4=$(ip -o -4 route show default)
 routes6=$(ip -o -6 route show default)
 interfaces=$(printf '%s\n' "$routes4" "$routes6" | awk '{for (i=1;i<NF;i++) if ($i=="dev") print $(i+1)}' | sort -u)
