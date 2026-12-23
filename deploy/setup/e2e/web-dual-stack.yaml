@@ -1,0 +1,4 @@
+# Explicit dual-stack publication for the private IPv6 forwarding rehearsal.
+services:
+  caddy:
+    ports: !override ["80:80", "443:443", "443:443/udp"]

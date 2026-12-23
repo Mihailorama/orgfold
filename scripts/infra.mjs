@@ -214,6 +214,10 @@ export function validateAnswers(a) {
       continue;
     }
     const at = `components.${c.id}`;
+    for (const [key, template] of Object.entries(c.install?.env ?? {})) {
+      if (/\{hex:\d+\}/.test(template))
+        need(ca[key] === undefined, `${at}.${key}: a secret, never in answers`);
+    }
     if (!c.modes.includes(ca.mode)) {
       errors.push(
         c.modes.length === 1 && c.modes[0] === 'connect'
@@ -262,6 +266,12 @@ function sameSolidtimeInstance(mode, url, current, rendered) {
   return Boolean(origin && origin === URL.parse(current.SOLIDTIME_URL ?? '')?.origin);
 }
 
+function sameDbhubInstance(mode, url, current) {
+  if (mode !== 'connect' || modesOf(current.STACK_MODES).dbhub !== 'connect') return false;
+  const origin = URL.parse(url ?? '')?.origin;
+  return Boolean(origin && origin === URL.parse(current.DBHUB_URL ?? '')?.origin);
+}
+
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
 export function render(a, current = {}, { rotate = [], secrets = {}, previous, source } = {}) {
   const vars = {
@@ -308,7 +318,8 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
       for (const k of c.install?.retain ?? []) if (current[k]) env[k] = current[k];
     }
     const settings =
-      c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)
+      (c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)) ||
+      (c.id === 'dbhub' && !sameDbhubInstance(mode, ca.DBHUB_URL, current))
         ? {}
         : current;
     // Settings of the component set by hand (`keys`, e.g. VAULT_ADMIN_TOKEN) stay while it is on.
@@ -735,13 +746,13 @@ async function checkDns(a, env) {
   die(`${msg}. Add A/AAAA records, wait for them to resolve, run again.`);
 }
 
-function bootstrap(a, env, interactive) {
+async function bootstrap(a, env, interactive) {
   const admin = `${a.server.admin}@${a.server.host}`;
   const deploy = env.DEPLOY_HOST;
   const port = /^port (\d+)$/m.exec(sshG(a.server.host))?.[1] ?? '';
-  const step = (name) => {
+  const step = (name, approved = '') => {
     const sh = a.server.admin === 'root' ? 'sh -s' : 'sudo -n sh -s';
-    const vars = `STEP=${name}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nCLIENT_SSH_PORT=${q(port)}\n`;
+    const vars = `STEP=${name}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nCLIENT_SSH_PORT=${q(port)}\nPROVIDER_AGENTS_APPROVED=${q(approved)}\nDOCKER_PUBLIC_GUARD=${q(read('deploy/setup/docker-public-guard.sh'))}\nDOCKER_PUBLIC_GUARD_DOCKER=${q(read('deploy/setup/docker-public-guard.conf'))}\n`;
     const r = ssh(admin, sh, { input: vars + read('deploy/setup/bootstrap.sh') });
     if (r.status !== 0) die(`bootstrap (${name}) failed on ${admin}; fix it and run again`);
   };
@@ -765,6 +776,26 @@ Orgfold will add your public key for future connections.`);
     die(`no key login as ${deploy} with Docker access; password login left on`);
   }
   step('harden'); // checks the effective sshd config itself (sshd -T)
+  const agents = ssh(admin, a.server.admin === 'root' ? 'sh -s' : 'sudo -n sh -s', {
+    input: `STEP=provider-agents\n${read('deploy/setup/bootstrap.sh')}`,
+    capture: true,
+  });
+  if (agents.status !== 0) die('Could not inspect provider guest agents');
+  const packages = agents.stdout.trim();
+  if (packages) {
+    console.warn(`Provider management packages found: ${packages.split('\n').join(', ')}.`);
+    if (
+      interactive &&
+      ok(
+        await p.confirm({
+          message:
+            'Remove these provider agents? Hosting recovery, monitoring or network management may stop working.',
+          initialValue: false,
+        }),
+      )
+    )
+      step('remove-provider-agents', packages);
+  }
 }
 
 function serverCapacity(a, env) {
@@ -955,6 +986,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
         secrets[f.key] === undefined &&
         (!current[f.key] ||
           (c.id === 'solidtime' && !sameSolidtimeInstance(ca.mode, ca.SOLIDTIME_URL, current)) ||
+          (c.id === 'dbhub' && !sameDbhubInstance(ca.mode, ca.DBHUB_URL, current)) ||
           !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))
       ) {
         secrets[f.key] =
@@ -1469,7 +1501,7 @@ async function main() {
       deployEnv = join(staging, 'candidate.enc.env');
       encrypt(deployEnv, out.env, envFile);
     }
-    if (!planId) bootstrap(a, out.env, interactive);
+    if (!planId) await bootstrap(a, out.env, interactive);
     if (!releaseToKeep && out.env.COMPOSE_PROFILES.split(',').includes('llm-cli'))
       llmCli(out.env, source);
     const backups = (out.env.COMPOSE_FILE ?? '').includes('compose.backup.yaml');

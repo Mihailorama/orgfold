@@ -14,6 +14,16 @@
 # `pnpm run infra` (docs/setup.md) writes the env file and picks the profiles for you.
 # Licenses of every image: docs/LICENSES.md.
 
+# ORGFOLD-163: verified by the production deployment and clean-install rehearsals.
+x-unprivileged: &unprivileged
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+# Root entrypoints that initialize ownership and then drop to their service user.
+x-filesystem-init: &filesystem-init
+  <<: *unprivileged
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+
 x-logging: &logging
   driver: json-file
   options:
@@ -91,9 +101,70 @@ x-openseo-storage: &openseo-storage
   AWS_SECRET_ACCESS_KEY: ${OPENSEO_STORAGE_SECRET:-}
 
 services:
+  # ORGFOLD-162: agents see this isolated copy, never the application's database.
+  dbhub-copy:
+    profiles: [dbhub]
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: analytics
+      POSTGRES_PASSWORD: ${DBHUB_COPY_ADMIN_PASSWORD:-}
+      DBHUB_READER_PASSWORD: ${DBHUB_COPY_READER_PASSWORD:-}
+    command: [postgres, -c, shared_buffers=128MB, -c, max_connections=20]
+    volumes: [dbhub_copy:/var/lib/postgresql/data]
+    configs: [{ source: dbhub_copy_init, target: /docker-entrypoint-initdb.d/10-reader.sh }]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d analytics"]
+      interval: 10s
+      retries: 12
+      start_period: 30s
+    networks: [analytics-copy]
+
+  dbhub:
+    profiles: [dbhub]
+    image: bytebase/dbhub:2.4.0@sha256:c8a495805fe57989a484dc5de319c37a59a4de1321941268b2759582e7ebf36d
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    user: node
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        case "$$DBHUB_AUTH_TOKEN" in *[!0-9a-f]*) exit 1;; esac
+        test "$${#DBHUB_AUTH_TOKEN}" -eq 64 || { echo "Generated DBHub bearer token required" >&2; exit 1; }
+        DBHUB_ALLOWED_HOSTS=$$(node -p "new URL(process.env.DBHUB_PUBLIC_URL).hostname")
+        export DBHUB_ALLOWED_HOSTS
+        exec node dist/index.js "$$@"
+      - --
+    command: [--transport, http, --host, "0.0.0.0", --port, "8080", --config, /etc/dbhub.toml]
+    environment:
+      DBHUB_AUTH_TOKEN: ${DBHUB_AUTH_TOKEN:-}
+      DBHUB_READER_PASSWORD: ${DBHUB_COPY_READER_PASSWORD:-}
+      DBHUB_PUBLIC_URL: ${DBHUB_PUBLIC_URL:-}
+    configs: [{ source: dbhub_config, target: /etc/dbhub.toml }]
+    depends_on:
+      dbhub-copy: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          'fetch("http://127.0.0.1:8080/healthz").then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)',
+        ]
+      interval: 10s
+      retries: 12
+      start_period: 30s
+    networks: [analytics-copy, dbhub]
+
   # managed staff services
   # Reverse proxy + automatic HTTPS (ADR 0016). The only service with public ports.
   caddy:
+    <<: *unprivileged
+    cap_add: [NET_BIND_SERVICE]
     image: caddy:2.11-alpine
     logging: *logging
     mem_limit: 128m
@@ -124,6 +195,8 @@ services:
       ALLURE_PUBLIC_URL: ${ALLURE_PUBLIC_URL:-}
       REPORTPORTAL_PUBLIC_URL: ${REPORTPORTAL_PUBLIC_URL:-}
       OPENSEO_PUBLIC_URL: ${OPENSEO_PUBLIC_URL:-}
+      DBHUB_PUBLIC_URL: ${DBHUB_PUBLIC_URL:-}
+      DBHUB_AUTH_TOKEN: ${DBHUB_AUTH_TOKEN:-}
       WIKI_PUBLIC_URL: ${WIKI_PUBLIC_URL:-}
       SOLIDTIME_URL: ${SOLIDTIME_URL:-}
       # vault site: who may reach Vaultwarden's /admin; everyone else gets 403
@@ -140,11 +213,12 @@ services:
       - caddy_config:/config
     # builders: the app builders' own network (below); Caddy and the gate are the only way in.
     # agents: Hermes' network, with Caddy and llm-cli only.
-    networks: [default, builders, tests, seo, agents, paperclip, t3code, paseo, bb]
+    networks: [default, builders, tests, seo, agents, paperclip, t3code, paseo, bb, dbhub]
   # One-shot: schema migrations + app role. scripts/deploy.mjs runs it with `docker compose run`
   # BEFORE `up`: within one `up`, Compose recreates api/worker/web before waiting for it, so a
   # failing migration would stop the running release. depends_on below keeps the order anyway.
   migrate:
+    <<: *unprivileged
     image: ${IMAGE_API:?no release, deploy with scripts/deploy.mjs}
     logging: *logging
     mem_limit: 256m
@@ -154,6 +228,7 @@ services:
       postgres: { condition: service_healthy, required: false }
 
   api:
+    <<: *unprivileged
     image: ${IMAGE_API:?no release, deploy with scripts/deploy.mjs}
     logging: *logging
     mem_limit: 384m
@@ -170,6 +245,8 @@ services:
       # Passed through from .env when set, absent otherwise (an unset name also drops any default
       # the image sets for it):
       - LOG_LEVEL
+      - DBHUB_URL
+      - DBHUB_CONNECT_TOKEN
       - DATABASE_URL
       - BETTER_AUTH_SECRET
       - CORS_ORIGINS
@@ -281,6 +358,7 @@ services:
       s3: { condition: service_healthy, required: false }
 
   worker:
+    <<: *unprivileged
     image: ${IMAGE_WORKER:?no release, deploy with scripts/deploy.mjs}
     logging: *logging
     mem_limit: 512m # +~100 MiB for Presidio once support triage is on (docs/STACK.md)
@@ -425,6 +503,7 @@ services:
   # private registry. Logins: files in LLM_CLI_SECRETS_DIR on the host
   # (mode 600), named in its config. Internal only: no ports.
   llm-cli:
+    <<: *unprivileged
     profiles: [llm-cli]
     image: ${IMAGE_LLM_CLI:-set-IMAGE_LLM_CLI}
     logging: *logging
@@ -442,6 +521,8 @@ services:
     networks: [default, agents, paperclip]
 
   web:
+    <<: *unprivileged
+    cap_add: [CHOWN, SETGID, SETUID]
     image: ${IMAGE_WEB:?no release, deploy with scripts/deploy.mjs}
     logging: *logging
     mem_limit: 64m
@@ -468,6 +549,7 @@ services:
   # Rate-limit store only (ADR 0007); nothing to persist. Deliveries that ban AGPL/SSPL set
   # REDIS_IMAGE=valkey/valkey:9.1-alpine (BSD-3-Clause, docs/LICENSES.md permissive twin).
   redis:
+    <<: *filesystem-init
     image: ${REDIS_IMAGE:-redis:8-alpine}
     logging: *logging
     mem_limit: 64m
@@ -480,6 +562,7 @@ services:
   # Temporal on the same Postgres server (as in docker-compose.yml). Temporal Cloud or a
   # dedicated cluster: point TEMPORAL_ADDRESS elsewhere and drop these three services.
   temporal-setup:
+    <<: *unprivileged
     image: temporalio/admin-tools:1.32.2
     logging: *logging
     mem_limit: 128m
@@ -493,6 +576,7 @@ services:
       postgres: { condition: service_healthy, required: false }
 
   temporal:
+    <<: *unprivileged
     image: temporalio/server:1.32.2
     logging: *logging
     mem_limit: 512m
@@ -517,6 +601,7 @@ services:
       temporal-setup: { condition: service_completed_successfully }
 
   temporal-namespace:
+    <<: *unprivileged
     image: temporalio/admin-tools:1.32.2
     logging: *logging
     mem_limit: 128m
@@ -609,6 +694,7 @@ services:
   # --- profile db: Postgres on this host (tier S). Tier M: managed Postgres, drop the profile and
   # point DATABASE_URL / MIGRATION_DATABASE_URL / TEMPORAL_DB_* at it. Back it up (docs/deploy.md).
   postgres:
+    <<: *filesystem-init
     profiles: [db]
     image: postgres:17-alpine
     logging: *logging
@@ -631,6 +717,7 @@ services:
   # browser uploads use presigned URLs, so S3_PUBLIC_ENDPOINT must reach it: Caddy serves it
   # (deploy/sites/s3.caddy). Credentials: S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY become its admin.
   s3:
+    <<: *filesystem-init
     profiles: [s3]
     image: chrislusf/seaweedfs:4.53
     logging: *logging
@@ -689,6 +776,7 @@ services:
   # Postgres (profile db), so the backups cover them; idempotent (deploy/db-init.sh). Passwords
   # come from the env, never argv; `pnpm run infra` generates them. No password set: skipped.
   vault-db:
+    <<: *unprivileged
     profiles: [vault]
     image: postgres:17-alpine
     logging: *logging
@@ -706,6 +794,7 @@ services:
       postgres: { condition: service_healthy, required: false }
 
   umami-db:
+    <<: *unprivileged
     profiles: [analytics]
     image: postgres:17-alpine
     logging: *logging
@@ -727,6 +816,7 @@ services:
   # outside. The default admin/umami login is replaced by UMAMI_ADMIN_PASSWORD after the first
   # deploy (deploy/setup/umami-admin.sh, run by `pnpm run infra`). PostHog Cloud: leave it off.
   umami:
+    <<: *unprivileged
     profiles: [analytics]
     image: ghcr.io/umami-software/umami:3.4.1
     logging: *logging
@@ -983,6 +1073,8 @@ services:
   # reachable only from VAULT_ADMIN_IPS (Caddy). Its database: the vault-db one-shot above.
   # Using Bitwarden Cloud or a Vaultwarden you already run: leave the profile off.
   vault:
+    <<: *unprivileged
+    cap_add: [NET_BIND_SERVICE]
     profiles: [vault]
     image: vaultwarden/server:1.37.5-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
     logging: *logging
@@ -1769,6 +1861,7 @@ services:
 
 volumes:
   grafana_data:
+  dbhub_copy:
   # managed staff volumes
   caddy_data:
   caddy_config:
@@ -1798,6 +1891,8 @@ volumes:
   openseo_web:
 
 networks:
+  dbhub:
+  analytics-copy: { internal: true }
   t3code:
   paseo:
   bb:
@@ -1811,6 +1906,40 @@ networks:
   paperclip:
 
 configs:
+  dbhub_config:
+    content: |
+      [[sources]]
+      id = "analytics-copy"
+      description = "Approved analytics copy. No production connection."
+      dsn = "postgres://dbhub_reader:$${DBHUB_READER_PASSWORD}@dbhub-copy:5432/analytics?sslmode=disable"
+      query_timeout = 30
+      [[tools]]
+      name = "execute_sql"
+      source = "analytics-copy"
+      readonly = true
+      max_rows = 500
+      [[tools]]
+      name = "search_objects"
+      source = "analytics-copy"
+  dbhub_copy_init:
+    content: |
+      #!/bin/sh
+      (
+        set -eu
+        case "$$DBHUB_READER_PASSWORD" in ''|*[!0-9a-f]*) echo "Generated reader password required" >&2; exit 1;; esac
+        printf "CREATE ROLE dbhub_reader LOGIN PASSWORD '%s';\n" "$$DBHUB_READER_PASSWORD" | psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB"
+        printf '%s\n' \
+          'REVOKE ALL ON DATABASE analytics FROM PUBLIC;' \
+          'GRANT CONNECT ON DATABASE analytics TO dbhub_reader;' \
+          'REVOKE CREATE ON SCHEMA public FROM PUBLIC;' \
+          'GRANT USAGE ON SCHEMA public TO dbhub_reader;' \
+          'GRANT SELECT ON ALL TABLES IN SCHEMA public TO dbhub_reader;' \
+          'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO dbhub_reader;' \
+          'ALTER ROLE dbhub_reader SET default_transaction_read_only = on;' \
+          "ALTER ROLE dbhub_reader SET statement_timeout = '30s';" \
+          "ALTER ROLE dbhub_reader SET idle_in_transaction_session_timeout = '30s';" \
+          | psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB"
+      )
   # managed staff configs
   docmost_runtime:
     content: |

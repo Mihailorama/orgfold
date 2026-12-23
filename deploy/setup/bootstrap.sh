@@ -9,6 +9,7 @@
 #                 user worked
 #   STEP=ports    print the SSH ports the firewall keeps open (tests: SSHD_DUMP, SOCKET_LISTEN)
 set -eu
+export LC_ALL=C
 
 # SSH ports to keep open: the one the client used, every `port` and `listenaddress host:port` of
 # `sshd -T`, and the ListenStream of a socket-activated ssh.socket (it overrides sshd's Port).
@@ -22,13 +23,120 @@ ssh_ports() {
   } | grep -E '^[0-9]+$' | sort -un | tr '\n' ' '
 }
 if [ "$STEP" = ports ]; then ssh_ports; exit 0; fi
+provider_agents() {
+  { dpkg-query -W -f='${db:Status-Status} ${binary:Package}\n' qemu-guest-agent walinuxagent google-guest-agent google-guest-agent-manager open-vm-tools xe-guest-utilities 2>/dev/null || :; } |
+    awk '$1 == "installed" { sub(/:.*/, "", $2); print $2 }' | sort -u
+}
+if [ "$STEP" = provider-agents ]; then provider_agents; exit 0; fi
+docker_activity() {
+  state=$(systemctl show -p ActiveState --value docker.service) || return 1
+  case "$state" in
+    active|reloading|inactive|failed|activating|deactivating) printf '%s\n' "$state" ;;
+    *) return 1 ;;
+  esac
+}
+if [ "$STEP" = docker-state ]; then docker_activity; exit 0; fi
 [ "$(id -u)" = 0 ] || { echo "bootstrap: needs root (log in as root, or a user with passwordless sudo)" >&2; exit 1; }
 . /etc/os-release
 case "$ID" in debian | ubuntu) ;; *) echo "bootstrap: $ID is not supported (Debian or Ubuntu)" >&2; exit 1 ;; esac
 export DEBIAN_FRONTEND=noninteractive PATH="/usr/sbin:/sbin:$PATH"
 say() { printf '  %s\n' "$*"; }
 
+if [ "$STEP" = remove-provider-agents ]; then
+  agents=$(provider_agents)
+  [ -n "$agents" ] && [ "$agents" = "${PROVIDER_AGENTS_APPROVED:-}" ] || {
+    echo "Provider agent removal needs explicit approval for the current package list" >&2; exit 1;
+  }
+  # dpkg refuses reverse dependencies instead of removing additional, unapproved packages.
+  dpkg --no-act --remove $agents
+  dpkg --remove $agents
+fi
+
 if [ "$STEP" = base ]; then
+  guard_was_running=no
+  guard_initial_state=$(docker_activity) || { echo "Cannot inspect Docker activity; startup files left unchanged" >&2; exit 1; }
+  case "$guard_initial_state" in
+    active|reloading)
+      guard_was_running=yes
+      # Read-only preflight: do not leave incompatible hooks on a running installation.
+      printf '%s' "$DOCKER_PUBLIC_GUARD" | sh -s -- --check-backend ;;
+    inactive|failed) ;;
+    *) echo "Docker is changing state; wait for it to settle and run setup again" >&2; exit 1 ;;
+  esac
+  # Install before apt's Docker post-install scripts can start existing published containers.
+  [ -d /run/systemd/system ] || { echo "Persistent Docker port protection requires systemd" >&2; exit 1; }
+  guard_script=/usr/local/sbin/orgfold-docker-public-guard
+  guard_hook=/etc/systemd/system/docker.service.d/10-orgfold-public-guard.conf
+  for f in "$guard_script" "$guard_hook"; do
+    [ ! -L "$f" ] && { [ ! -e "$f" ] || [ -f "$f" ]; } || { echo "Unexpected guard configuration file type" >&2; exit 1; }
+  done
+  guard_previous=$(mktemp -d)
+  [ ! -f "$guard_script" ] || cp -p "$guard_script" "$guard_previous/script"
+  [ ! -f "$guard_hook" ] || cp -p "$guard_hook" "$guard_previous/hook"
+  guard_pending=yes
+  restore_guard_on_failure() {
+    result=$?
+    trap - EXIT
+    set +e
+    if [ "$result" != 0 ] && [ "$guard_pending" = yes ]; then
+      restored=yes
+      if ! guard_current_state=$(docker_activity); then
+        echo "Cannot verify Docker activity; previous startup files kept at $guard_previous" >&2
+        exit "$result"
+      fi
+      if [ "$guard_was_running" != yes ] || { [ "$guard_current_state" != active ] && [ "$guard_current_state" != reloading ]; }; then
+        for unit in docker.service docker.socket; do
+          if state=$(systemctl show -p LoadState --value "$unit"); then
+            case "$state" in
+              loaded) systemctl stop "$unit" || restored=no ;;
+              not-found) ;;
+              *) restored=no ;;
+            esac
+          else restored=no; fi
+        done
+      fi
+      if [ "$restored" != yes ]; then
+        echo "Cannot stop pending Docker activation safely; previous startup files kept at $guard_previous" >&2
+        exit "$result"
+      fi
+      for kind in script hook; do
+        if [ "$kind" = script ]; then target=$guard_script; else target=$guard_hook; fi
+        if [ -f "$guard_previous/$kind" ]; then cp -p "$guard_previous/$kind" "$target" || restored=no
+        else rm -f "$target" || restored=no; fi
+      done
+      systemctl daemon-reload || restored=no
+      if [ "$restored" != yes ]; then
+        echo "Cannot fully restore Docker startup files; recovery copies kept at $guard_previous" >&2
+        exit "$result"
+      fi
+      echo "Bootstrap failed; previous Docker startup configuration restored. Docker was not restarted without protection." >&2
+    fi
+    rm -f "$guard_previous/script" "$guard_previous/hook"
+    rmdir "$guard_previous"
+    exit "$result"
+  }
+  trap restore_guard_on_failure EXIT
+  install -d -m 755 /usr/local/sbin /etc/systemd/system/docker.service.d
+  printf '%s' "$DOCKER_PUBLIC_GUARD" >/usr/local/sbin/orgfold-docker-public-guard
+  chmod 755 /usr/local/sbin/orgfold-docker-public-guard
+  printf '%s' "$DOCKER_PUBLIC_GUARD_DOCKER" >/etc/systemd/system/docker.service.d/10-orgfold-public-guard.conf
+  systemctl daemon-reload
+  if ! command -v ufw >/dev/null || ! command -v ip >/dev/null || ! command -v iptables >/dev/null || ! command -v ip6tables >/dev/null; then
+    apt-get update -qq
+    apt-get install -yqq ufw iproute2 iptables >/dev/null
+  fi
+  systemctl daemon-reload
+  systemctl enable ufw.service >/dev/null
+  # Cover host-network listeners and IPv6 userland proxies before Docker can start.
+  sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
+  ports=$(ssh_ports)
+  [ -n "$ports" ] || { echo "bootstrap: cannot tell the SSH port: firewall left off (no lockout)" >&2; exit 1; }
+  for p in $ports; do ufw allow "$p/tcp" >/dev/null; done
+  for r in 80/tcp 443/tcp 443/udp; do ufw allow "$r" >/dev/null; done
+  ufw default deny incoming >/dev/null
+  ufw status | grep -q '^Status: active' || ufw --force enable >/dev/null
+  ufw reload >/dev/null
+  /usr/local/sbin/orgfold-docker-public-guard --prepare
   # Docker's apt repository (https://docs.docker.com/engine/install/), never the convenience script.
   if ! docker compose version >/dev/null 2>&1; then
     say "installing Docker Engine and the Compose plugin"
@@ -48,11 +156,14 @@ if [ "$STEP" = base ]; then
     say "Docker: $(docker --version)"
   fi
   command -v curl >/dev/null || apt-get install -yqq curl >/dev/null
-  if [ -d /run/systemd/system ]; then systemctl enable --now docker >/dev/null 2>&1; else service docker start >/dev/null 2>&1 || :; fi
+  systemctl start docker
   i=0
   until docker info >/dev/null 2>&1; do
     i=$((i + 1)); [ "$i" -lt 30 ] || { echo "bootstrap: Docker does not start" >&2; exit 1; }; sleep 1
   done
+  /usr/local/sbin/orgfold-docker-public-guard
+  guard_pending=no
+  systemctl enable docker >/dev/null
 
   id "$DEPLOY_USER" >/dev/null 2>&1 || { useradd -m -s /bin/bash "$DEPLOY_USER"; say "created user $DEPLOY_USER"; }
   usermod -aG docker "$DEPLOY_USER"
@@ -76,15 +187,7 @@ if [ "$STEP" = base ]; then
   fi
   install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$DEPLOY_PATH"
 
-  # Firewall: only SSH (the port(s) sshd listens on), 80 and 443. Docker's published ports bypass
-  # ufw; compose.prod.yaml publishes only Caddy's 80/443 (and loopback-only ports).
-  command -v ufw >/dev/null || apt-get install -yqq ufw >/dev/null
-  ports=$(ssh_ports)
-  [ -n "$ports" ] || { echo "bootstrap: cannot tell the SSH port: firewall left off (no lockout)" >&2; exit 1; }
-  for p in $ports; do ufw allow "$p/tcp" >/dev/null; done
-  for r in 80/tcp 443/tcp 443/udp; do ufw allow "$r" >/dev/null; done
-  ufw default deny incoming >/dev/null
-  ufw status | grep -q '^Status: active' || ufw --force enable >/dev/null
+  /usr/local/sbin/orgfold-docker-public-guard
   say "firewall: $(ufw status | grep -c ALLOW) allow rules, everything else incoming denied"
 fi
 

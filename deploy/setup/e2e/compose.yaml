@@ -5,14 +5,16 @@
 name: saas-infra
 networks:
   e2e:
+    enable_ipv6: true
     ipam:
-      config: [{ subnet: 10.54.54.0/24 }]
+      config: [{ subnet: 10.54.54.0/24 }, { subnet: "fd54:54::/64" }]
 services:
   server:
     build: .
     privileged: true
-    init: true
-    networks: { e2e: { ipv4_address: 10.54.54.20 } }
+    cgroup: private
+    tmpfs: [/run, /run/lock]
+    networks: { e2e: { ipv4_address: 10.54.54.20, ipv6_address: "fd54:54::20" } }
     ports:
       - "127.0.0.1:${E2E_SSH_PORT:-54022}:22"
       - "127.0.0.1:${E2E_HTTPS_PORT:-54443}:443"

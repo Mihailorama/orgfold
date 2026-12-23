@@ -231,6 +231,11 @@ restore_config() (
     fi
   done
   cp -R "$from/sites/." sites/
+  # ORGFOLD-163: these templates contain no secrets and Caddy no longer bypasses file modes.
+  chmod 644 Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh
+  chmod 755 sites
+  for f in sites/*.caddy; do [ ! -f "$f" ] || chmod 644 "$f"; done
+  if [ -f sites/umami.ready ]; then chmod 644 sites/umami.ready; fi
   cat secrets.env release.env > .env
 )
 `;

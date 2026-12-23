@@ -37,6 +37,44 @@ restore check within a minute, then the schedule below. Watch it with
    the alerts (Alertmanager, docs/TODO.md).
 5. Do one restore drill (below) and write down how long it took.
 
+## Backups that survive server compromise
+
+[ORGFOLD-163 · Safer installation](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-163/).
+Off-site storage alone does not protect against a root intruder: the running backup container
+holds its repository credentials. The current overlay expires pgBackRest backups and uses
+`rclone sync` plus version pruning. Its ordinary writable repository is not an immutable
+archive. Do not remove delete permissions from that existing job and assume it keeps working.
+
+Keep an additional recovery copy controlled by another machine/account. One supported operator
+arrangement is to copy a completed, verified backup and its required WAL/object data to a new
+dated prefix in a separate S3 archive with versioning and default Object Lock retention.
+Run that copy and retention from the backup machine, not the application server. Do not put
+archive administration, delete, retention-change or governance-bypass credentials on the
+application host. Set the retention window before the first copy and verify it on actual object
+versions. Monitor failed copies and missed backups from outside the application server.
+
+Object Lock protects specific versions. New versions and delete markers can still hide an
+older version in an ordinary listing. A recovery procedure must select the known-good retained
+versions and reconstruct a consistent repository before restoring. AWS's COMPLIANCE retention
+cannot be shortened or bypassed during its protected period. GOVERNANCE retention needs careful
+separation of bypass privileges. Verify equivalent behavior with an S3-compatible provider
+instead of assuming its API implements these guarantees. See
+[S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html).
+
+An append-only/no-delete writer is another design, but it is not a drop-in credential change
+for this overlay. pgBackRest needs repository reads and metadata updates, automatic expiration
+must be moved away from the writer, and the object job currently deletes/replaces keys. A
+separate uploader must write new backup sets without overwriting existing ones. Give expiration
+and purge rights only to a separately administered retention job. Do not describe a normal
+read/write S3 key as write-only or ransomware-resistant.
+
+Keep decryption material in an independent recovery vault. During a drill, simulate loss of
+the application host and revocation of its credentials. From the recovery machine, prove that
+the retained backup still exists, recover its matching WAL/objects, restore into an isolated
+instance and check application data. Also test that the application host cannot delete or
+shorten retention on a test archive object. These archive and monitoring arrangements are
+operator configuration, not resources automatically provisioned by this starter.
+
 ## What is backed up
 
 | Data                                                                                                                                                                                    | How                                               | Point in time            |
@@ -55,6 +93,9 @@ When Paperclip is installed, the backup overlay includes its configured
 
 - Monitoring history and Grafana changes in `grafana_data`. The release restores provisioned
   dashboards and data sources. Export any custom dashboards separately before a rebuild.
+- **Analytics copy** (`dbhub_copy`, `dbhub` profile). This separate Postgres instance is
+  disposable and excluded from the application's pgBackRest backup. Reload it from the approved
+  export after rebuilding it. Keep the export procedure and its allowlist under version control.
 
 - **Redis / Valkey**: rate-limit counters only, they rebuild themselves. GlitchTip's queue in
   Redis db 1 is lost too (events in flight).
