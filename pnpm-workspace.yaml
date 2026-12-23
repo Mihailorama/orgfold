@@ -42,3 +42,5 @@ overrides:
   # Security fixes (osv-scanner) for transitive deps whose parents pin old majors.
   "@esbuild-kit/core-utils>esbuild": ^0.25.12
   "@fastify/otel>minimatch": ^11.0.1
+  # ORGFOLD-165: remove once html-to-text and svgo accept domutils v4.
+  domutils: 4.1.2
