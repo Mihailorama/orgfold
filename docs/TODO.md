@@ -1,5 +1,12 @@
 # Known limitations / backlog
 
+- **Optional-container privilege rehearsals** (recorded 2026-12-22,
+  [ORGFOLD-164](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-164/)). The safer-installation
+  change verifies 16 core/installation services. The remaining 45 optional services, five
+  backup-only services and generated staff gate/agent templates need per-profile startup and
+  existing-volume tests before reducing their permissions. The Plane item lists every service
+  and its proposed rehearsal. Backlog, assigned to Mike.
+
 - **Stack plan: bind apply and rollback to a single verified approval**
   ([ORGFOLD-98](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-98/), found 2026-11-28).
   The CLI claims the exact approval, blocks edits while applying, and verifies components

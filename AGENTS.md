@@ -179,6 +179,7 @@ docs/updates.md     taking starter updates into a product: merge a release tag, 
 docs/sso.md         staff single sign-on into the tools (Grafana, Vaultwarden, ...): who, how, per tool
 docs/app-builders.md app builders, Hermes personal agents and Paperclip teams behind the staff gate
 docs/coding-agents.md coding-agent consoles: T3 Code, Paseo, bb and private Orca server
+docs/data-analytics.md DBHub MCP access to an isolated, approved analytics copy
 docs/wiki.md        team wiki: Docmost installed (stack's Postgres and S3, own login) or AppFlowy connected
 docs/test-reports.md  CI test results in Allure or ReportPortal (scripts/test-report.mjs), alerts
 ```
