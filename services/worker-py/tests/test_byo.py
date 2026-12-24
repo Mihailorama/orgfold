@@ -154,6 +154,51 @@ async def test_org_provider_serves_only_its_org(
     assert len(mock.posts()) == 1
 
 
+async def test_check_targets_saved_model_even_when_disabled(
+    gateway: Gateway, pool: asyncpg.Pool, mock: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = await new_org(pool), await new_org(pool)
+    await pro(pool, a)
+    await pro(pool, b)
+    await own_provider(pool, a, f"{mock.url}/v1", "other-local-key")
+    selected = await own_provider(pool, a, f"{mock.url}/v1", "selected-local-key")
+    [saved] = await in_org(
+        pool,
+        a,
+        "update ai_providers set enabled = false where id = $1"
+        " returning date_trunc('milliseconds', updated_at) as revision",
+        selected,
+    )
+    revision = saved["revision"]
+    mock.seen.clear()
+    before = len(operator_calls)
+
+    assert (
+        await gateway.check_byo_provider(b, selected, "project.summary", revision)
+    ).status == "changed"
+    stale = revision - timedelta(seconds=1)
+    assert (
+        await gateway.check_byo_provider(a, selected, "project.summary", stale)
+    ).status == "changed"
+    assert mock.posts() == []
+
+    result = await gateway.check_byo_provider(a, selected, "project.summary", revision)
+    assert result.status == "connected" and result.latencyMs is not None
+    [sent] = mock.posts()
+    assert sent["headers"]["authorization"] == "Bearer selected-local-key"
+    assert sent["body"]["model"] == "org-model"
+    assert sent["body"]["messages"] == [{"role": "user", "content": "Reply with OK."}]
+    assert sent["body"]["max_tokens"] == 64
+    assert "tools" not in sent["body"]
+
+    monkeypatch.setattr(mock, "status", 404)
+    result = await gateway.check_byo_provider(a, selected, "project.summary", revision)
+    assert result.status == "rejected" and result.httpStatus == 404
+    assert len(mock.posts()) == 2
+    assert len(operator_calls) == before
+    assert await in_org(pool, a, "select id from ai_calls") == []
+
+
 async def test_key_bound_to_org_and_row(gateway: Gateway, pool: asyncpg.Pool, mock: Mock) -> None:
     a, b = await new_org(pool), await new_org(pool)
     await pro(pool, a)

@@ -44,6 +44,7 @@ from worker.tracker import connect as tracker_connect
 from worker.usage import StripeMeters, UsageActivities
 from worker.webhooks import WebhookActivities, parse_keys
 from worker.workflows import (
+    AiProviderCheckWorkflow,
     BillingEventWorkflow,
     ContractPeriodWorkflow,
     CrmSyncWorkflow,
@@ -283,6 +284,7 @@ async def main() -> None:
         task_queue=settings.TEMPORAL_TASK_QUEUE,
         workflows=[
             ProjectCreatedWorkflow,
+            AiProviderCheckWorkflow,
             BillingEventWorkflow,
             ContractPeriodWorkflow,
             CrmSyncWorkflow,
@@ -302,6 +304,7 @@ async def main() -> None:
         activities=[
             activities.fingerprint_project,
             activities.summarize_project,
+            activities.check_ai_provider,
             billing.apply_billing_event,
             billing.end_contract_period,
             usage.usage_orgs,

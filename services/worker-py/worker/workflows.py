@@ -20,7 +20,8 @@ from temporalio.workflow import ParentClosePolicy
 
 with workflow.unsafe.imports_passed_through():
     import worker.settings as settings
-    from worker.activities import Activities, ProjectCreated
+    from worker.activities import Activities, AiProviderCheck, ProjectCreated
+    from worker.ai import AiProviderCheckResult
     from worker.billing import BillingActivities, BillingEvent, ContractPeriod
     from worker.credits import GRANT_ATTEMPTS, CreditActivities
     from worker.crm import CrmActivities, CrmEvent
@@ -63,6 +64,18 @@ class ProjectCreatedWorkflow:
             retry_policy=RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=3),
         )
         return fingerprint
+
+
+@workflow.defn(name="AiProviderCheckWorkflow")
+class AiProviderCheckWorkflow:
+    @workflow.run
+    async def run(self, check: AiProviderCheck) -> AiProviderCheckResult:
+        return await workflow.execute_activity_method(
+            Activities.check_ai_provider,
+            check,
+            start_to_close_timeout=timedelta(seconds=10),
+            retry_policy=RetryPolicy(maximum_attempts=1),
+        )
 
 
 @workflow.defn(name="SupportTriageWorkflow")
