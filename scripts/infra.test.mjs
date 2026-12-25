@@ -1511,11 +1511,18 @@ test('a setting made by hand for a component (its keys) survives a re-run while 
   const kept = render(a, {
     VAULT_ADMIN_TOKEN: 'argon2-hash',
     VAULT_ADMIN_IPS: '192.0.2.10/32',
+    VAULT_SSO_ONLY: 'true',
   }).env;
   assert.equal(kept.VAULT_ADMIN_TOKEN, 'argon2-hash');
   assert.equal(kept.VAULT_ADMIN_IPS, '192.0.2.10/32');
+  assert.equal(kept.VAULT_SSO_ONLY, 'true');
+  assert.equal(render(a, {}).env.VAULT_SSO_ONLY, undefined);
+  const rotated = render(a, kept, { rotate: ['SSO_VAULTWARDEN_SECRET'] }).env;
+  assert.notEqual(rotated.SSO_VAULTWARDEN_SECRET, kept.SSO_VAULTWARDEN_SECRET);
+  assert.equal(rotated.VAULT_SSO_ONLY, 'true');
   a.components.vault = { mode: 'skip' };
   assert.equal(render(a, { VAULT_ADMIN_TOKEN: 'argon2-hash' }).env.VAULT_ADMIN_TOKEN, undefined);
+  assert.equal(render(a, kept).env.VAULT_SSO_ONLY, undefined);
 });
 
 test('the default images are the ones release.yml publishes (ghcr.io/<this repository>)', () => {

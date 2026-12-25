@@ -350,7 +350,8 @@
         "VAULT_SMTP_HOST",
         "VAULT_SMTP_FROM",
         "VAULT_SMTP_USERNAME",
-        "VAULT_SMTP_PASSWORD"
+        "VAULT_SMTP_PASSWORD",
+        "VAULT_SSO_ONLY"
       ],
       "verify": {
         "install": "docker compose exec -T vault curl -fsS -o /dev/null http://127.0.0.1:80/alive"

@@ -1040,6 +1040,56 @@ services:
     volumes: [vault-tls:/data] # the local CA: keep it, or trust the new root again
     ports: ["127.0.0.1:${VAULT_PORT:-8222}:443"]
 
+  # ORGFOLD-97: disposable Linux browser fixture, never the team vault. Host networking lets
+  # the browser and the native OIDC client use the same loopback issuer started by Playwright.
+  vault-sso-test:
+    profiles: [vault-sso-test]
+    image: vaultwarden/server:1.37.5-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
+    logging: *logging
+    network_mode: host
+    cpus: 0.25
+    mem_limit: 128m
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        umask 077;
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost
+        -addext subjectAltName=DNS:localhost
+        -keyout /data/test-key.pem -out /data/test-cert.pem 2>/dev/null;
+        exec /start.sh
+    environment:
+      ROCKET_ADDRESS: 127.0.0.1
+      ROCKET_PORT: "8223"
+      DOMAIN: https://localhost:8223
+      ROCKET_TLS: '{certs="/data/test-cert.pem",key="/data/test-key.pem"}'
+      SIGNUPS_ALLOWED: "false"
+      INVITATIONS_ALLOWED: "false"
+      SSO_ENABLED: "true"
+      SSO_ONLY: "false"
+      SSO_SIGNUPS_ALLOWED: "true"
+      SSO_AUTHORITY: http://localhost:5173/api/auth
+      SSO_CLIENT_ID: vaultwarden
+      SSO_CLIENT_SECRET: local-dev-vault-sso-secret
+      SSO_SCOPES: email profile offline_access
+      SSO_PKCE: "true"
+      LOG_LEVEL: warn
+    tmpfs: ["/data:rw,size=64m"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "curl",
+          "-fsS",
+          "--cacert",
+          "/data/test-cert.pem",
+          "-o",
+          "/dev/null",
+          "https://localhost:8223/alive",
+        ]
+      interval: 5s
+      start_period: 30s
+      retries: 12
+
   # Full LLM-ops profile: Langfuse v4 (MIT core) on our Postgres server (own database), our
   # Redis (own db index) and our S3 (own bucket), plus ClickHouse. Langfuse's optional AI
   # gateway container is left out. Memory limits are the measured working set plus headroom
