@@ -10,13 +10,21 @@ with _your_ IdP. Both can be on at once.
 
 ## Who gets in
 
-Only an operator (docs/admin.md: listed in `OPERATOR_EMAILS`, verified address) with two-factor
-on, the same bar as the operator console. Anyone else can finish the app's sign-in, but the token
-request for a tool is refused (403, `apps/api/src/sso.ts`), so the tool never lets them in. A tool
-gets `groups: ["operators"]` in the ID token and from UserInfo for its role mapping.
+Team grants roll out behind the default-off `staff-tool-access` flag. Enable it for the
+operator and the intended staff users. Self-hosted installations can set `FLAGS_ON=staff-tool-access`
+on the API and `VITE_FLAGS_ON=staff-tool-access` when building the web app. Turning it off
+blocks non-operator sign-in and new grants. Existing grants can still be removed through the API.
 
-Remove someone from `OPERATOR_EMAILS` (and restart the API) and they get no new tokens. Sessions a
-tool already created live on until that tool expires them; sign them out there if it matters.
+Operators listed in `OPERATOR_EMAILS` have access to all tools by default. In **Stack → Team tool
+access**, an operator can grant an existing user access to an individual tool. Grafana offers Member
+(Viewer) and Admin. The shared gate admits operators only. Every user needs a verified email and
+a session verified by a two-factor code. If Orgfold signed you in using a remembered device, open the tool from a
+private browser window and enter your two-factor code. An ID token and UserInfo carry `tool_role` for the tool and a group of
+`operators` or `staff`.
+
+Revoking access stops new and refreshed tokens for that tool. Remove an operator from
+`OPERATOR_EMAILS` and restart the API to remove their default access. Existing sessions last
+until the tool expires them. On upgrade, users sign in with a two-factor code when a tool next needs a token.
 
 ## How it works
 
@@ -45,7 +53,7 @@ What each tool's free edition offers was checked against its source or docs on 2
 
 | Tool                                              | How                                                                      | Settings                                                                                                                                                                                                                  |
 | ------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Grafana                                           | Native generic OAuth, Admin from `groups`                                | `observability` installer profile registers `grafana` and exposes `https://grafana.<app domain>`                                                                                                                          |
+| Grafana                                           | Native generic OAuth, Viewer or Admin from `tool_role`                   | `observability` installer profile registers `grafana` and exposes `https://grafana.<app domain>`                                                                                                                          |
 | Vaultwarden                                       | Native OIDC                                                              | `compose.prod.yaml` `vault` (on when `SSO_VAULTWARDEN_SECRET` is set); the master password still unlocks the vault                                                                                                        |
 | Temporal UI                                       | Staff sign-in gate                                                       | `ops` installer profile uses the `gate` client and publishes `https://ops.<app domain>`                                                                                                                                   |
 | Langfuse                                          | Native custom OIDC                                                       | `AUTH_CUSTOM_CLIENT_ID=langfuse`, `AUTH_CUSTOM_CLIENT_SECRET`, `AUTH_CUSTOM_ISSUER` = the issuer, `AUTH_CUSTOM_NAME`; callback `<langfuse>/api/auth/callback/custom`; `AUTH_DISABLE_USERNAME_PASSWORD=true` once it works |

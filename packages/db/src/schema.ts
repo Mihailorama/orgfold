@@ -20,6 +20,22 @@ import { organization, user } from './auth-schema.ts';
 
 export * from './auth-schema.ts';
 
+// Installation-wide grants to individual OAuth clients (ORGFOLD-97).
+export const staffToolGrants = pgTable(
+  'staff_tool_grants',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    toolId: text('tool_id').notNull(),
+    role: text('role', { enum: ['member', 'admin'] }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.toolId] }),
+    check('staff_tool_role', sql`${t.role} in ('member', 'admin')`),
+  ],
+);
+
 /**
  * RLS policy for tenant tables: a row is visible and writable only when its
  * org_id equals the transaction setting made by `withOrg`. No setting -> no rows.
