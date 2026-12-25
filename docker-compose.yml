@@ -1058,7 +1058,7 @@ services:
       SSO_ENABLED: "true"
       SSO_ONLY: "false"
       SSO_SIGNUPS_ALLOWED: "true"
-      SSO_AUTHORITY: http://localhost:3000/api/auth
+      SSO_AUTHORITY: http://localhost:5173/api/auth
       SSO_CLIENT_ID: vaultwarden
       SSO_CLIENT_SECRET: local-dev-vault-sso-secret
       SSO_SCOPES: email profile offline_access

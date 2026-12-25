@@ -363,6 +363,7 @@ function TeamToolAccess() {
   });
 
   if (!enabled) return null;
+  const vaultRevoke = revoke?.tool === 'vaultwarden';
 
   return (
     <Section
@@ -375,16 +376,26 @@ function TeamToolAccess() {
           if (!open) setRevoke(undefined);
         }}
         title={
-          revoke?.operator ? `Remove saved ${revoke.name} grant?` : `Revoke ${revoke?.name} access?`
+          revoke?.operator
+            ? `Remove saved ${revoke.name} grant?`
+            : vaultRevoke
+              ? 'Revoke Vaultwarden SSO access?'
+              : `Revoke ${revoke?.name} access?`
         }
         description={
           <>
             {revoke?.operator
-              ? `${revoke.email} keeps operator access. This removes only the saved grant.`
-              : `${revoke?.email} will lose access. Existing sessions end when the tool expires them.`}
+              ? vaultRevoke
+                ? `${revoke.email} keeps operator single sign-on permission. This removes only the saved SSO grant.`
+                : `${revoke.email} keeps operator access. This removes only the saved grant.`
+              : vaultRevoke
+                ? `New sign-ins through Orgfold will be blocked for ${revoke?.email}. Existing Vaultwarden sessions, password login and API keys may still work. Disable this person in Vaultwarden to block the account.`
+                : `${revoke?.email} will lose access. Existing sessions end when the tool expires them.`}
           </>
         }
-        confirmLabel={revoke?.operator ? 'Remove saved grant' : 'Revoke access'}
+        confirmLabel={
+          revoke?.operator ? 'Remove saved grant' : vaultRevoke ? 'Revoke SSO access' : 'Revoke access'
+        }
         onConfirm={() => {
           if (revoke) change.mutate({ id: revoke.id, tool: revoke.tool, role: null });
           setRevoke(undefined);
@@ -424,10 +435,26 @@ function TeamToolAccess() {
                           className="flex flex-wrap items-center justify-between gap-2"
                           key={tool.id}
                         >
-                          <Label htmlFor={`tool-access-${tool.id}`}>
-                            {tool.name}
-                            {!tool.connected && ' (disconnected)'}
-                          </Label>
+                          {tool.id === 'vaultwarden' ? (
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <Label htmlFor={`tool-access-${tool.id}`}>
+                                {tool.name}
+                                {!tool.connected && ' (disconnected)'}
+                              </Label>
+                              <p
+                                id="vaultwarden-sign-in-help"
+                                className="text-sm text-muted-foreground"
+                              >
+                                Orgfold sign-in only. Vaultwarden manages passwords, vaults and
+                                collection access.
+                              </p>
+                            </div>
+                          ) : (
+                            <Label htmlFor={`tool-access-${tool.id}`}>
+                              {tool.name}
+                              {!tool.connected && ' (disconnected)'}
+                            </Label>
+                          )}
                           <Select
                             value={tool.role ?? 'none'}
                             disabled={change.isPending}
@@ -444,11 +471,22 @@ function TeamToolAccess() {
                                 });
                             }}
                           >
-                            <SelectTrigger id={`tool-access-${tool.id}`}>
+                            <SelectTrigger
+                              id={`tool-access-${tool.id}`}
+                              aria-describedby={
+                                tool.id === 'vaultwarden' ? 'vaultwarden-sign-in-help' : undefined
+                              }
+                            >
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="none">No access</SelectItem>
+                              <SelectItem value="none">
+                                {tool.id === 'vaultwarden'
+                                  ? operator
+                                    ? 'Remove saved grant'
+                                    : 'No SSO access'
+                                  : 'No access'}
+                              </SelectItem>
                               {tool.roles.map((role) => (
                                 <SelectItem
                                   key={role}

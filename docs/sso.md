@@ -98,6 +98,8 @@ Removing a collection membership alone is not the same as disabling an account.
 
 `VAULT_SSO_ONLY=true` is an explicit opt-in for the installed vault. It blocks direct password
 login, including password-based `bw login`; the master password is still needed for decryption.
+Startup refuses an invalid boolean or a missing SSO client secret instead of falling back to
+password login when this setting is enabled.
 Before enabling it, prove your CLI access and the sign-in of existing users after linking SSO,
 and test recovery when Orgfold is unavailable. Do not rely on an untested CLI SSO flow. Keep an
 authorized administrator's deployment access so the setting can be returned to `false` and the
@@ -114,6 +116,8 @@ the pinned 1.37.5 image with example credentials and in-memory state, never the 
 `docker compose --profile vault-sso-test up -d --wait vault-sso-test` starts it at
 `http://localhost:8223`. Run the usual dev infrastructure and email worker, then
 `E2E_VAULT_URL=http://localhost:8223 pnpm --filter web exec playwright test vault-sso.spec.ts`.
+The fixture accepts only that exact address and the default `http://localhost:5173` app issuer;
+external vault addresses and changed app ports are rejected before registering its callback.
 The test covers member sign-in, encryption setup, a denied fresh SSO attempt after revocation,
 and the intentionally retained local-password login. Remove only the fixture afterward with
 `docker compose --profile vault-sso-test rm --stop --force vault-sso-test`.

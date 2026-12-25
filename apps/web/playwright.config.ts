@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { vaultFixture } from './e2e/vault-fixture';
 
 for (const file of ['../../.env', '../../.env.example']) {
   try {
@@ -24,9 +25,10 @@ process.env.OPERATOR_EMAILS ??= [
 // only when E2E_GRAFANA_URL points at a Grafana started with the same secret (CI does).
 process.env.SSO_GRAFANA_SECRET ??= 'local-dev-grafana-sso-secret';
 process.env.SSO_GRAFANA_REDIRECT_URIS ??= `${process.env.E2E_GRAFANA_URL ?? 'http://localhost:3001'}/login/generic_oauth`;
-if (process.env.E2E_VAULT_URL) {
+const vault = vaultFixture();
+if (vault) {
   process.env.SSO_VAULTWARDEN_SECRET ??= 'local-dev-vault-sso-secret';
-  process.env.SSO_VAULTWARDEN_REDIRECT_URIS ??= `${process.env.E2E_VAULT_URL}/identity/connect/oidc-signin`;
+  process.env.SSO_VAULTWARDEN_REDIRECT_URIS ??= `${vault}/identity/connect/oidc-signin`;
 }
 
 // Override when 5173 is taken (e.g. agents running in parallel).

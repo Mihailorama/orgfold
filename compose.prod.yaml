@@ -1086,6 +1086,8 @@ services:
     command:
       - >-
         [ -n "$$SMTP_HOST" ] || unset SMTP_HOST SMTP_FROM SMTP_PORT SMTP_SECURITY SMTP_USERNAME SMTP_PASSWORD;
+        case "$$SSO_ONLY" in true|false) ;; *) echo "VAULT_SSO_ONLY must be true or false" >&2; exit 1 ;; esac;
+        if [ "$$SSO_ONLY" = true ] && [ -z "$$SSO_CLIENT_SECRET" ]; then echo "VAULT_SSO_ONLY requires an SSO client secret" >&2; exit 1; fi;
         if [ -n "$$SSO_CLIENT_SECRET" ]; then export SSO_ENABLED=true; else unset SSO_AUTHORITY SSO_CLIENT_ID SSO_CLIENT_SECRET SSO_SCOPES SSO_PKCE SSO_ONLY; fi;
         case "$$ADMIN_TOKEN" in ""|'$$argon2'*) exec /start.sh ;;
         *) echo "VAULT_ADMIN_TOKEN must be an argon2 hash (docs/secrets.md)" >&2; exit 1 ;; esac

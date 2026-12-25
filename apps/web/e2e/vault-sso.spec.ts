@@ -2,8 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { enrollStaff } from './mail';
+import { vaultFixture } from './vault-fixture';
 
-const vault = process.env.E2E_VAULT_URL;
+const vault = vaultFixture();
 test.skip(!vault, 'needs the disposable vault-sso-test profile (docs/sso.md)');
 test.describe.configure({ timeout: 180_000 });
 
@@ -36,15 +37,18 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   await expect(member.getByTitle('All vaults', { exact: true })).toBeVisible();
 
   await role.click();
-  await operator.getByRole('option', { name: 'No access' }).click();
+  await operator.getByRole('option', { name: 'No SSO access' }).click();
   await expect(operator.getByRole('alertdialog')).toContainText(email);
-  await operator.getByRole('button', { name: 'Revoke access', exact: true }).click();
-  await expect(role).toHaveText('No access');
+  await expect(operator.getByRole('alertdialog')).toContainText(
+    'Existing Vaultwarden sessions, password login and API keys may still work.',
+  );
+  await operator.getByRole('button', { name: 'Revoke SSO access', exact: true }).click();
+  await expect(role).toHaveText('No SSO access');
 
   // Keep the synthetic user's Orgfold session, but no Vaultwarden client state.
   const freshContext = await browser.newContext();
   await freshContext.addCookies(
-    await memberContext.cookies('http://localhost:3000/api/auth/oauth2/authorize'),
+    await memberContext.cookies('http://localhost:5173/api/auth/oauth2/authorize'),
   );
   const fresh = await freshContext.newPage();
   await fresh.goto(vault!);
