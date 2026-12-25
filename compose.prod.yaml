@@ -1114,7 +1114,7 @@ services:
       - SSO_CLIENT_SECRET=${SSO_VAULTWARDEN_SECRET:-}
       - SSO_SCOPES=email profile offline_access
       - SSO_PKCE=true
-      - SSO_ONLY=${VAULT_SSO_ONLY:-false}
+      - SSO_ONLY=${VAULT_SSO_ONLY-false}
     volumes: [vault_data:/data] # RSA signing key + icon cache only; secrets are in Postgres
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/alive"]

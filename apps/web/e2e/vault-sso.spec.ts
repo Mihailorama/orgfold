@@ -47,13 +47,7 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   await expect(operator.getByRole('option', { name: 'Admin', exact: true })).toHaveCount(0);
   await operator.getByRole('option', { name: 'Member', exact: true }).click();
   await expect(role).toHaveText('Member');
-  await capture(
-    operator
-      .locator('section')
-      .filter({ has: operator.getByRole('heading', { name: 'Team tool access', exact: true }) })
-      .last(),
-    'member',
-  );
+  await capture(operator.locator('[data-slot="card"]').filter({ has: role }).last(), 'member');
 
   await member.goto(vault!);
   await member.locator('input[type=email].vw-email-sso').fill(email);

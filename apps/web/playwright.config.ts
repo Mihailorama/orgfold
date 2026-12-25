@@ -27,8 +27,8 @@ process.env.SSO_GRAFANA_SECRET ??= 'local-dev-grafana-sso-secret';
 process.env.SSO_GRAFANA_REDIRECT_URIS ??= `${process.env.E2E_GRAFANA_URL ?? 'http://localhost:3001'}/login/generic_oauth`;
 const vault = vaultFixture();
 if (vault) {
-  process.env.SSO_VAULTWARDEN_SECRET ??= 'local-dev-vault-sso-secret';
-  process.env.SSO_VAULTWARDEN_REDIRECT_URIS ??= `${vault}/identity/connect/oidc-signin`;
+  process.env.SSO_VAULTWARDEN_SECRET = 'local-dev-vault-sso-secret';
+  process.env.SSO_VAULTWARDEN_REDIRECT_URIS = `${vault}/identity/connect/oidc-signin`;
 }
 
 // Override when 5173 is taken (e.g. agents running in parallel).

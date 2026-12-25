@@ -16,6 +16,40 @@ const run = (only, secret) =>
     env: { SSO_ONLY: only, SSO_CLIENT_SECRET: secret, ADMIN_TOKEN: '', SMTP_HOST: '' },
   });
 
+const renderedOnly = (values) => {
+  const setting = vault.match(/^ {6}- SSO_ONLY=(.*)$/m)[1];
+  const image = vault.match(/^ {4}image: (.*)$/m)[1];
+  const result = spawnSync(
+    'docker',
+    [
+      'compose',
+      '--env-file',
+      '/dev/null',
+      '-p',
+      'vault-entrypoint-test',
+      '-f',
+      '-',
+      'config',
+      '--format',
+      'json',
+    ],
+    {
+      input: `services:\n  vault:\n    image: ${image}\n    environment:\n      - SSO_ONLY=${setting}\n`,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, ...values },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout).services.vault.environment.SSO_ONLY;
+};
+
+test('Compose preserves an explicitly empty SSO-only setting for validation', () => {
+  assert.equal(renderedOnly({}), 'false');
+  const empty = renderedOnly({ VAULT_SSO_ONLY: '' });
+  assert.equal(empty, '');
+  assert.notEqual(run(empty, '').status, 0);
+});
+
 test('ORGFOLD-97: SSO-only vault startup fails closed without a client secret', () => {
   const result = run('true', '');
   assert.notEqual(result.status, 0);
