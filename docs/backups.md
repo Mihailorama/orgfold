@@ -91,6 +91,8 @@ When Paperclip is installed, the backup overlay includes its configured
 
 **Not backed up:**
 
+- Monitoring history and Grafana changes in `grafana_data`. The release restores provisioned
+  dashboards and data sources. Export any custom dashboards separately before a rebuild.
 - **Analytics copy** (`dbhub_copy`, `dbhub` profile). This separate Postgres instance is
   disposable and excluded from the application's pgBackRest backup. Reload it from the approved
   export after rebuilding it. Keep the export procedure and its allowlist under version control.

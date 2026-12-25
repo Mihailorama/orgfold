@@ -40,6 +40,7 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
       if grep -q '^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.' secrets.env; then echo 401; else echo 404; fi;;
   esac;;
   'compose up')
+    printf '%s\\n' "$*" >> compose-up.log
     test -z "\${DOCMOST_COMPANY_MAIL+x}"
     test "$DEPLOY_TEST_MIGRATE" != fail-start
     cp release.env running.env
@@ -84,7 +85,7 @@ esac`,
         : `LLM_CLI_CLAUDE_TOKEN=fixture-${domain}\nLLM_CLI_CODEX_AUTH=${Buffer.from(`auth-${domain}`).toString('base64')}\n`;
     writeFileSync(
       input,
-      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=llm-cli${domain === 'new.example.test' ? ',crm' : ''}\nIMAGE_LLM_CLI=stub:test\nBETTER_AUTH_SECRET=fixture-key-repeated-in-mock-target\nSTACK_MODES=crm:skip\n${login}${staffConfig}`,
+      `DEPLOY_HOST=local\nDEPLOY_PATH=${target}\nCOMPOSE_PROJECT_NAME=fixture\nAPP_DOMAIN=${domain}\nCADDY_TLS=internal\nCOMPOSE_PROFILES=llm-cli${domain === 'new.example.test' ? ',crm' : domain === 'monitor.example.test' ? ',ops,observability' : ''}\nIMAGE_LLM_CLI=stub:test\nBETTER_AUTH_SECRET=fixture-key-repeated-in-mock-target\nSTACK_MODES=crm:skip\n${login}${staffConfig}`,
     );
     const nodeArgs = ['scripts/deploy.mjs', 'fixture', ...args];
     const command = holdLock
@@ -554,4 +555,39 @@ esac`,
   staffConfig = companySmtps.replace('smtps://', 'smtp://');
   run('old.example.test', 'f', ['--version', 'v9', '--skip-backup']);
   assert.doesNotMatch(read('secrets.env'), /^DOCMOST_COMPANY_/m);
+
+  // ORGFOLD-97: stage the monitoring files from the release. A legacy ops profile stays private.
+  staffConfig = 'GRAFANA_PUBLIC_URL=https://grafana.monitor.example.test\n';
+  run('monitor.example.test', 'a', ['--version', 'v10', '--skip-backup', '--pending', id]);
+  run('monitor.example.test', 'a', ['--rollback']);
+  assert.throws(() => read('infra/grafana/dashboards/api.json'), { code: 'ENOENT' });
+  run('monitor.example.test', 'a', ['--version', 'v10', '--skip-backup']);
+  for (const file of [
+    'infra/otel/collector.yaml',
+    'infra/grafana/datasources.prod.yaml',
+    'infra/grafana/provisioning/dashboards/dashboards.yaml',
+    'infra/grafana/dashboards/api.json',
+  ])
+    assert.equal(read(file), readFileSync(file, 'utf8'));
+  assert.match(read('sites/observability.caddy'), /grafana:3000/);
+  assert.throws(() => read('sites/ops.caddy'), { code: 'ENOENT' });
+  writeFileSync(join(target, 'infra/grafana/dashboards/removed.json'), '{}');
+  run('monitor.example.test', 'b', ['--version', 'v11', '--skip-backup', '--pending', id]);
+  assert.throws(() => read('infra/grafana/dashboards/removed.json'), { code: 'ENOENT' });
+  writeFileSync(join(target, 'infra/grafana/dashboards/candidate.json'), '{}');
+  rmSync(join(target, 'infra/grafana/dashboards/api.json'));
+  run('monitor.example.test', 'b', ['--rollback']);
+  assert.throws(() => read('infra/grafana/dashboards/candidate.json'), { code: 'ENOENT' });
+  assert.equal(
+    read('infra/grafana/dashboards/api.json'),
+    readFileSync('infra/grafana/dashboards/api.json', 'utf8'),
+  );
+  assert.equal(
+    statSync(join(target, 'infra/grafana/dashboards/api.json')).mode & 0o777,
+    statSync('infra/grafana/dashboards/api.json').mode & 0o777,
+  );
+  assert.match(
+    read('compose-up.log'),
+    /--force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana/,
+  );
 });

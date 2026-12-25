@@ -1,0 +1,4 @@
+# Profile ops: Temporal Web UI on the staff gate (ORGFOLD-97, docs/sso.md).
+{$OPS_PUBLIC_URL} {
+	import gated temporal-ui:8233
+}

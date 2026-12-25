@@ -2,5 +2,6 @@
 # Docmost has its own login; editing runs over a WebSocket, which reverse_proxy passes through.
 {$WIKI_PUBLIC_URL} {
 	tls {$CADDY_TLS}
+	import strip_gate_cookie
 	reverse_proxy docmost:3000
 }

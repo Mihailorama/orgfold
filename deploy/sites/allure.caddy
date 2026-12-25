@@ -5,6 +5,7 @@
 	tls {$CADDY_TLS}
 	@ci path /allure-docker-service/login /allure-docker-service/send-results /allure-docker-service/generate-report /allure-docker-service/clean-results
 	handle @ci {
+		import strip_gate_cookie
 		reverse_proxy allure:5050
 	}
 	# route: in this order, the gate first (Caddy would otherwise sort redir before forward_auth).
