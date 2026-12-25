@@ -1,6 +1,6 @@
 // ORGFOLD-97: the pinned native client, not a mock OIDC consumer or the team vault.
 import { randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Locator, test } from '@playwright/test';
@@ -33,15 +33,25 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
     await operator.setViewportSize({ width: 1280, height: 900 });
     await operator.emulateMedia({ colorScheme: 'light' });
   };
-  await enrollStaff(operator, process.env.E2E_VAULT_OPERATOR_EMAIL!, 'Vault operators');
+  const operatorEmail = process.env.E2E_VAULT_OPERATOR_EMAIL!;
+  await enrollStaff(
+    operator,
+    test.info().retry ? operatorEmail.replace('@', '+retry@') : operatorEmail,
+    'Vault operators',
+  );
   const email = `vault-member-${randomUUID()}@example.com`;
   const memberContext = await browser.newContext();
   const member = await memberContext.newPage();
   await enrollStaff(member, email, 'Vault team');
 
+  const { appName } = await (await operator.request.get('/api/auth-config')).json();
+  expect(appName).toBeTruthy();
   await operator.goto('/admin/stack');
   await operator.getByLabel('Find a person').fill(email);
   await operator.getByRole('button', { name: new RegExp(email) }).click();
+  await expect(operator.locator('#vaultwarden-sign-in-help')).toHaveText(
+    `${appName} sign-in only. Vaultwarden manages passwords, vaults and collection access.`,
+  );
   const role = operator.getByRole('combobox', { name: 'Vaultwarden' });
   await role.click();
   await expect(operator.getByRole('option', { name: 'Admin', exact: true })).toHaveCount(0);
@@ -49,10 +59,29 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   await expect(role).toHaveText('Member');
   await capture(operator.locator('[data-slot="card"]').filter({ has: role }).last(), 'member');
 
+  const boundaries: { path: string; status: number }[] = [];
+  member.on('response', (response) => {
+    const path = new URL(response.url()).pathname;
+    if (path.startsWith('/identity/connect/') || path.startsWith('/api/auth/oauth2/')) {
+      boundaries.push({ path, status: response.status() });
+    }
+  });
   await member.goto(vault!);
   await member.locator('input[type=email].vw-email-sso').fill(email);
   await member.getByRole('button', { name: /Use single sign-on/ }).click();
   const password = 'local-dev-Only-for-this-vault-test-7!';
+  try {
+    await expect(member.getByRole('heading', { name: 'Join organisation' })).toBeVisible({
+      timeout: 30_000,
+    });
+  } catch (error) {
+    await writeFile(
+      join(images, 'native-sso-failure.json'),
+      JSON.stringify({ path: new URL(member.url()).pathname, boundaries }),
+    );
+    await member.screenshot({ path: join(images, 'native-sso-failure.png') });
+    throw error;
+  }
   await member.getByLabel(/^Master password/).fill(password);
   await member.getByLabel(/^Confirm master password/).fill(password);
   await member.getByRole('button', { name: 'Create account', exact: true }).click();
@@ -60,7 +89,9 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
 
   await role.click();
   await operator.getByRole('option', { name: 'No SSO access' }).click();
-  await expect(operator.getByRole('alertdialog')).toContainText(email);
+  await expect(operator.getByRole('alertdialog')).toContainText(
+    `New sign-ins through ${appName} will be blocked for ${email}.`,
+  );
   await expect(operator.getByRole('alertdialog')).toContainText(
     'Existing Vaultwarden sessions, password login and API keys may still work.',
   );

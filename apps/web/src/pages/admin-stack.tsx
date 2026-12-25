@@ -37,6 +37,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { authClient } from '@/lib/auth';
+import { useCompanyBrand } from '@/lib/brand';
 import { useFlag } from '@/lib/flags';
 import { cn } from '@/lib/utils';
 import { Section } from '@/pages/admin';
@@ -326,6 +327,7 @@ type TeamAccess = {
 type Person = { id: string; email: string; name: string };
 
 function TeamToolAccess() {
+  const { name: product } = useCompanyBrand();
   const enabled = useFlag('staff-tool-access');
   const [revoke, setRevoke] = useState<{
     id: string;
@@ -389,7 +391,7 @@ function TeamToolAccess() {
                 ? `${revoke.email} keeps operator single sign-on permission. This removes only the saved SSO grant.`
                 : `${revoke.email} keeps operator access. This removes only the saved grant.`
               : vaultRevoke
-                ? `New sign-ins through Orgfold will be blocked for ${revoke?.email}. Existing Vaultwarden sessions, password login and API keys may still work. Disable this person in Vaultwarden to block the account.`
+                ? `New sign-ins through ${product} will be blocked for ${revoke?.email}. Existing Vaultwarden sessions, password login and API keys may still work. Disable this person in Vaultwarden to block the account.`
                 : `${revoke?.email} will lose access. Existing sessions end when the tool expires them.`}
           </>
         }
@@ -449,7 +451,7 @@ function TeamToolAccess() {
                                 id="vaultwarden-sign-in-help"
                                 className="text-sm text-muted-foreground"
                               >
-                                Orgfold sign-in only. Vaultwarden manages passwords, vaults and
+                                {product} sign-in only. Vaultwarden manages passwords, vaults and
                                 collection access.
                               </p>
                             </div>
