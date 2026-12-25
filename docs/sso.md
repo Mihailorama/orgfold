@@ -17,7 +17,8 @@ blocks non-operator sign-in and new grants. Existing grants can still be removed
 
 Operators listed in `OPERATOR_EMAILS` have access to all tools by default. In **Stack → Team tool
 access**, an operator can grant an existing user access to an individual tool. Grafana offers Member
-(Viewer) and Admin. The shared gate admits operators only. Every user needs a verified email and
+(Viewer) and Admin. Vaultwarden offers Member sign-in only, without assigning native vault or
+collection rights. The shared gate admits operators only. Every user needs a verified email and
 a session verified by a two-factor code. If Orgfold signed you in using a remembered device, open the tool from a
 private browser window and enter your two-factor code. An ID token and UserInfo carry `tool_role` for the tool and a group of
 `operators` or `staff`.
@@ -75,8 +76,47 @@ The Temporal UI gate needs public HTTPS trusted by the gate container. Grafana e
 reads UserInfo over the application network, so it also works with a private Caddy CA that the browser
 trusts. Point the generated subdomains at the same server and list the operator accounts during setup.
 
-Only Grafana runs end to end in CI. Langfuse, GlitchTip and Postiz currently ship as local Compose
-profiles. Their notes above describe upstream sign-in options for separately configured installs.
+Grafana and the pinned Vaultwarden native client run end to end in CI. Langfuse, GlitchTip and
+Postiz currently ship as local Compose profiles. Their notes above describe upstream sign-in options
+for separately configured installs.
+
+## Vaultwarden member sign-in
+
+Installing the vault generates its OIDC client secret and callback. Enable `staff-tool-access`
+for the operator and intended staff user, then grant **Vaultwarden → Member** in Stack. The user
+opens the vault and selects its single sign-on button. A verified Orgfold email and a fresh
+session-level two-factor proof are required. The vault still needs a master password to create
+or unlock its encryption keys. Native Vaultwarden organization membership and collection access
+are assigned in Vaultwarden, independently of this sign-in grant. An Orgfold operator does not
+automatically become a Vaultwarden administrator or receive anyone else's vault contents.
+
+`VAULT_SSO_ONLY` defaults to `false`. **Revoking an Orgfold grant does not block a local-password
+login while that setting is off.** Existing Vaultwarden sessions and per-user API keys also have
+their own lifetime. To disable the user completely, use the native Vaultwarden admin page's user
+disable action. This disables the account, resets its security stamp and signs out its devices.
+Removing a collection membership alone is not the same as disabling an account.
+
+`VAULT_SSO_ONLY=true` is an explicit opt-in for the installed vault. It blocks direct password
+login, including password-based `bw login`; the master password is still needed for decryption.
+Before enabling it, prove your CLI access and the sign-in of existing users after linking SSO,
+and test recovery when Orgfold is unavailable. Do not rely on an untested CLI SSO flow. Keep an
+authorized administrator's deployment access so the setting can be returned to `false` and the
+vault restarted during an IdP outage. Per-user API-key login is separate and is not disabled by
+this setting. Orgfold does not turn it on automatically.
+
+Connect mode still configures the isolated Bitwarden CLI profile. Automatic native-SSO setup for
+an existing Vaultwarden is not part of this adapter yet. Bitwarden Cloud must not be assumed to
+support a customer-controlled OIDC provider. These connect and cross-service acceptance gaps
+remain in [ORGFOLD-97](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-97/).
+
+The Linux-only `vault-sso-test` profile is a disposable, loopback-only browser fixture. It runs
+the pinned 1.37.5 image with example credentials and in-memory state, never the team vault.
+`docker compose --profile vault-sso-test up -d --wait vault-sso-test` starts it at
+`http://localhost:8223`. Run the usual dev infrastructure and email worker, then
+`E2E_VAULT_URL=http://localhost:8223 pnpm --filter web exec playwright test vault-sso.spec.ts`.
+The test covers member sign-in, encryption setup, a denied fresh SSO attempt after revocation,
+and the intentionally retained local-password login. Remove only the fixture afterward with
+`docker compose --profile vault-sso-test rm --stop --force vault-sso-test`.
 
 ## A tool without a login: the gate (oauth2-proxy behind Caddy)
 

@@ -79,6 +79,12 @@ bw-agent login agent@example.com                   # or: bw-agent login --apikey
 node scripts/vault.mjs unlock                      # each session: master password prompt
 ```
 
+The installed vault can use Orgfold staff sign-in ([SSO](sso.md#vaultwarden-member-sign-in)).
+That grants authentication only, not organization or collection membership. `VAULT_SSO_ONLY`
+is off by default. Enabling it blocks the password-based CLI login above, so first prove your
+CLI login and recovery route on a disposable instance. The master password still unlocks the
+encryption keys. This setting does not reconfigure a team vault you connected separately.
+
 (`NODE_EXTRA_CA_CERTS` only for the dev profile's private CA.) Set `VAULT_ORGANIZATION_ID` and
 `VAULT_COLLECTION_ID` in your shell so that new items land in that collection, where the team
 sees them.

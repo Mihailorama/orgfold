@@ -27,6 +27,7 @@ type StaffToolRole = (typeof STAFF_TOOL_ROLES)[number];
 // Dedicated clients with a supported team access policy. Shared gates stay operator-only.
 const teamTools = {
   grafana: { name: 'Grafana', roles: STAFF_TOOL_ROLES },
+  vaultwarden: { name: 'Vaultwarden', roles: ['member'] as readonly StaffToolRole[] },
 } satisfies Partial<
   Record<
     (typeof SSO_TOOLS)[number],
