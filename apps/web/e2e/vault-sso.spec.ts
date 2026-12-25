@@ -3,14 +3,21 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, type Locator, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { expectAccessible } from './axe';
 import { enrollStaff } from './mail';
 import { vaultFixture } from './vault-fixture';
 
 const vault = vaultFixture();
 test.skip(!vault, 'needs the disposable vault-sso-test profile (docs/sso.md)');
-test.describe.configure({ timeout: 180_000 });
+// Eight UI checks and fresh native clients also run under the devserver's two-core cap.
+test.describe.configure({ timeout: 240_000 });
+
+async function finishNativeOnboarding(page: Page) {
+  await page.getByRole('button', { name: 'Add it later', exact: true }).click({ timeout: 30_000 });
+  await page.getByRole('link', { name: 'Skip to web app', exact: true }).click({ timeout: 30_000 });
+  await expect(page.getByTitle('All vaults', { exact: true })).toBeVisible();
+}
 
 test('Vaultwarden member sign-in follows the grant while local-password access stays separate', async ({
   browser,
@@ -101,13 +108,14 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   try {
     await member.goto(vault!, { timeout: 30_000 });
     await member.locator('input[type=email].vw-email-sso').fill(email);
-    const [lookup] = await Promise.all([
-      member.waitForResponse((response) => new URL(response.url()).pathname === lookupPath, {
-        timeout: 30_000,
-      }),
+    const [{ response: lookup, body: lookupBody }] = await Promise.all([
+      member
+        .waitForResponse((response) => new URL(response.url()).pathname === lookupPath, {
+          timeout: 30_000,
+        })
+        .then(async (response) => ({ response, body: await response.json() })),
       member.getByRole('button', { name: /Use single sign-on/ }).click({ timeout: 30_000 }),
     ]);
-    const lookupBody = await lookup.json().catch(() => null);
     const boundary = boundaries.findLast((response) => response.path === lookupPath);
     if (boundary)
       boundary.hasIdentifier = typeof lookupBody?.data?.[0]?.organizationIdentifier === 'string';
@@ -131,10 +139,35 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
     await member.screenshot({ path: join(images, `native-sso-failure-${test.info().retry}.png`) });
     throw error;
   }
-  await member.getByLabel(/^Master password/).fill(password);
-  await member.getByLabel(/^Confirm master password/).fill(password);
-  await member.getByRole('button', { name: 'Create account', exact: true }).click();
-  await expect(member.getByTitle('All vaults', { exact: true })).toBeVisible();
+  // Keep the native breach check enabled; its synthetic password lookup must not need internet.
+  await member.route('https://api.pwnedpasswords.com/range/*', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/plain',
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': '*',
+        'access-control-allow-methods': 'GET, OPTIONS',
+      },
+      body: `${'0'.repeat(35)}:0\r\n`,
+    }),
+  );
+  await expect(
+    member.getByRole('checkbox', { name: 'Check known data breaches for this password' }),
+  ).toBeChecked();
+  await member.locator('#input-password-form_new-password').fill(password);
+  await member.locator('#input-password-form_new-password-confirm').fill(password);
+  await Promise.all([
+    member.waitForRequest(
+      (request) =>
+        request.method() === 'GET' &&
+        new URL(request.url()).origin === 'https://api.pwnedpasswords.com' &&
+        new URL(request.url()).pathname.startsWith('/range/'),
+      { timeout: 30_000 },
+    ),
+    member.getByRole('button', { name: 'Create account', exact: true }).click(),
+  ]);
+  await finishNativeOnboarding(member);
 
   await test.step('the documented direct SSO bookmark opens the same native user', async () => {
     const directContext = await browser.newContext({ ignoreHTTPSErrors: true });
@@ -143,9 +176,9 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
     );
     const direct = await directContext.newPage();
     await direct.goto(`${vault}/#/sso?identifier=${identifier}`);
-    await direct.getByLabel(/^Master password/).fill(password);
+    await direct.locator('input[name="masterPassword"]').fill(password);
     await direct.getByRole('button', { name: 'Unlock', exact: true }).click();
-    await expect(direct.getByTitle('All vaults', { exact: true })).toBeVisible();
+    await finishNativeOnboarding(direct);
     await directContext.close();
   });
 
@@ -169,22 +202,25 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   const fresh = await freshContext.newPage();
   await fresh.goto(vault!);
   await fresh.locator('input[type=email].vw-email-sso').fill(email);
-  const denied = fresh.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === '/identity/connect/token' &&
-      response.request().method() === 'POST',
-  );
-  await fresh.getByRole('button', { name: /Use single sign-on/ }).click();
+  const denied = fresh
+    .waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/identity/connect/token' &&
+        response.request().method() === 'POST',
+      { timeout: 30_000 },
+    )
+    .then(async (response) => ({ status: response.status(), body: await response.json() }));
+  await fresh.getByRole('button', { name: /Use single sign-on/ }).click({ timeout: 30_000 });
   const response = await denied;
-  expect(response.status()).toBe(400);
-  expect((await response.json()).access_token).toBeUndefined();
+  expect(response.status).toBe(400);
+  expect(response.body.access_token).toBeUndefined();
 
   // SSO_ONLY remains opt-in: removing an SSO grant does not disable the native user.
   const local = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   await local.goto(vault!);
   await local.locator('input[type=email].vw-email-sso').fill(email);
   await local.getByRole('button', { name: 'Other', exact: true }).click();
-  await local.getByLabel(/^Master password/).fill(password);
+  await local.locator('#masterPassword').fill(password);
   await local.getByRole('button', { name: 'Log in', exact: true }).click();
-  await expect(local.getByTitle('All vaults', { exact: true })).toBeVisible();
+  await finishNativeOnboarding(local);
 });

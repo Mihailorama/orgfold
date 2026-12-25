@@ -98,6 +98,14 @@ name or the older `VW_DUMMY_IDENTIFIER_FOR_OIDC` value for this pin. Sources: th
 [server lookup](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/api/core/organizations.rs)
 and [identifier constant](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/sso.rs).
 
+Native first-time password setup enables **Check known data breaches for this password** by
+default. The browser needs access to `api.pwnedpasswords.com` while that option is selected.
+A blocked request prevents password setup. Offline deployments must make an explicit choice
+about that native option. The breach check is separate from the Orgfold sign-in grant.
+After creating the password, the native web vault offers its browser extension. Choose
+**Add it later**, then **Skip to web app**, to use the browser vault without installing an
+extension. This prompt can appear again on a new browser profile.
+
 A verified Orgfold email and a fresh session-level two-factor proof are required. The vault still needs a master password to create
 or unlock its encryption keys. Native Vaultwarden organization membership and collection access
 are assigned in Vaultwarden, independently of this sign-in grant. An Orgfold operator does not
@@ -134,6 +142,8 @@ external vault addresses and changed app ports are rejected before registering i
 The fixture generates a one-day localhost certificate inside its in-memory data directory and uses
 Vaultwarden's built-in TLS. Its health check verifies that certificate. Only the isolated native
 browser contexts accept this self-signed test certificate. Production still uses Caddy's normal TLS.
+The browser test keeps the breach checkbox selected and stubs only the synthetic password's
+public HIBP range lookup with a zero-count response. It does not verify live HIBP connectivity.
 The test covers the normal email/button sign-in, encryption setup, the additional direct bookmark,
 a denied fresh SSO attempt after revocation, and the intentionally retained local-password login. Remove only the fixture afterward with
 `docker compose --profile vault-sso-test rm --stop --force vault-sso-test`.
