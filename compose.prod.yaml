@@ -747,7 +747,7 @@ services:
   umami:
     <<: *unprivileged
     profiles: [analytics]
-    image: ghcr.io/umami-software/umami:3.4.1
+    image: ghcr.io/umami-software/umami:3.5.0
     logging: *logging
     init: true
     mem_limit: 1g
