@@ -60,7 +60,9 @@ export default defineConfig({
       // auth limit that many sign-ins from 127.0.0.1 would hit.
       env: {
         TRUST_PROXY: 'true',
-        FLAGS_ON: [process.env.FLAGS_ON, 'onboarding'].filter(Boolean).join(','),
+        FLAGS_ON: [process.env.FLAGS_ON, 'onboarding', 'staff-tool-access']
+          .filter(Boolean)
+          .join(','),
         CORS_ORIGINS: [process.env.CORS_ORIGINS, `http://localhost:${onboardingPort}`]
           .filter(Boolean)
           .join(','),
@@ -70,7 +72,11 @@ export default defineConfig({
     },
     {
       command: `pnpm dev --port ${webPort} --strictPort`,
-      env: { ...viteCache(webPort), ...booking },
+      env: {
+        ...viteCache(webPort),
+        ...booking,
+        VITE_FLAGS_ON: [process.env.VITE_FLAGS_ON, 'staff-tool-access'].filter(Boolean).join(','),
+      },
       url: `http://localhost:${webPort}`,
       reuseExistingServer: !process.env.CI,
     },

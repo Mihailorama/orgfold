@@ -67,6 +67,8 @@ export const session = pgTable('session', {
     .notNull()
     .references(() => user.id, { onDelete: 'cascade' }),
   activeOrganizationId: text('active_organization_id'),
+  // Staff SSO requires a session created by a successful second factor (ORGFOLD-97).
+  mfaVerified: boolean('mfa_verified').notNull().default(false),
   /** admin plugin: the operator viewing as this user (read-only, time-boxed; docs/admin.md). */
   impersonatedBy: text('impersonated_by'),
 });
