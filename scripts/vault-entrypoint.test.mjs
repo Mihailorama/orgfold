@@ -6,7 +6,7 @@ import { test } from 'node:test';
 const compose = readFileSync(new URL('../compose.prod.yaml', import.meta.url), 'utf8');
 const vault = compose.split('\n  vault:\n')[1].split('\n  # ---', 1)[0];
 const command = vault
-  .match(/    command:\n      - >-\n([\s\S]*?)    environment:\n/)[1]
+  .match(/ {4}command:\n {6}- >-\n([\s\S]*?) {4}environment:\n/)[1]
   .trim()
   .replaceAll('$$', '$');
 assert.equal(command.split('exec /start.sh').length, 2);

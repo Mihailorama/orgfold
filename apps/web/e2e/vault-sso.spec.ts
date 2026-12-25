@@ -1,6 +1,10 @@
 // ORGFOLD-97: the pinned native client, not a mock OIDC consumer or the team vault.
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, type Locator, test } from '@playwright/test';
+import { expectAccessible } from './axe';
 import { enrollStaff } from './mail';
 import { vaultFixture } from './vault-fixture';
 
@@ -12,6 +16,23 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   browser,
 }) => {
   const operator = await (await browser.newContext()).newPage();
+  const images = join(process.env.RUNNER_TEMP ?? tmpdir(), 'orgfold-vault-ui');
+  await mkdir(images, { recursive: true });
+  const capture = async (target: Locator, state: string) => {
+    for (const width of [1280, 390]) {
+      await operator.setViewportSize({ width, height: 900 });
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await operator.emulateMedia({ colorScheme });
+        await expect(operator.locator('html')).toHaveClass(
+          colorScheme === 'dark' ? /dark/ : /^(?!.*dark)/,
+        );
+        await expectAccessible(operator, `Vaultwarden ${state} ${width} ${colorScheme}`);
+        await target.screenshot({ path: join(images, `${state}-${width}-${colorScheme}.png`) });
+      }
+    }
+    await operator.setViewportSize({ width: 1280, height: 900 });
+    await operator.emulateMedia({ colorScheme: 'light' });
+  };
   await enrollStaff(operator, process.env.E2E_VAULT_OPERATOR_EMAIL!, 'Vault operators');
   const email = `vault-member-${randomUUID()}@example.com`;
   const memberContext = await browser.newContext();
@@ -26,6 +47,13 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   await expect(operator.getByRole('option', { name: 'Admin', exact: true })).toHaveCount(0);
   await operator.getByRole('option', { name: 'Member', exact: true }).click();
   await expect(role).toHaveText('Member');
+  await capture(
+    operator
+      .locator('section')
+      .filter({ has: operator.getByRole('heading', { name: 'Team tool access', exact: true }) })
+      .last(),
+    'member',
+  );
 
   await member.goto(vault!);
   await member.locator('input[type=email].vw-email-sso').fill(email);
@@ -42,6 +70,7 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   await expect(operator.getByRole('alertdialog')).toContainText(
     'Existing Vaultwarden sessions, password login and API keys may still work.',
   );
+  await capture(operator.getByRole('alertdialog'), 'revoke');
   await operator.getByRole('button', { name: 'Revoke SSO access', exact: true }).click();
   await expect(role).toHaveText('No SSO access');
 

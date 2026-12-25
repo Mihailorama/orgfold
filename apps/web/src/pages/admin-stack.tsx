@@ -394,7 +394,11 @@ function TeamToolAccess() {
           </>
         }
         confirmLabel={
-          revoke?.operator ? 'Remove saved grant' : vaultRevoke ? 'Revoke SSO access' : 'Revoke access'
+          revoke?.operator
+            ? 'Remove saved grant'
+            : vaultRevoke
+              ? 'Revoke SSO access'
+              : 'Revoke access'
         }
         onConfirm={() => {
           if (revoke) change.mutate({ id: revoke.id, tool: revoke.tool, role: null });
