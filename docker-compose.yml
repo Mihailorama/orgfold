@@ -1049,10 +1049,19 @@ services:
     network_mode: host
     cpus: 0.25
     mem_limit: 128m
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        umask 077;
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost
+        -addext subjectAltName=DNS:localhost
+        -keyout /data/test-key.pem -out /data/test-cert.pem 2>/dev/null;
+        exec /start.sh
     environment:
       ROCKET_ADDRESS: 127.0.0.1
       ROCKET_PORT: "8223"
-      DOMAIN: http://localhost:8223
+      DOMAIN: https://localhost:8223
+      ROCKET_TLS: '{certs="/data/test-cert.pem",key="/data/test-key.pem"}'
       SIGNUPS_ALLOWED: "false"
       INVITATIONS_ALLOWED: "false"
       SSO_ENABLED: "true"
@@ -1066,7 +1075,7 @@ services:
       LOG_LEVEL: warn
     tmpfs: ["/data:rw,size=64m"]
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8223/alive"]
+      test: ["CMD", "curl", "-fsS", "--cacert", "/data/test-cert.pem", "-o", "/dev/null", "https://localhost:8223/alive"]
       interval: 5s
       start_period: 30s
       retries: 12

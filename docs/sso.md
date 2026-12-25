@@ -76,7 +76,7 @@ The Temporal UI gate needs public HTTPS trusted by the gate container. Grafana e
 reads UserInfo over the application network, so it also works with a private Caddy CA that the browser
 trusts. Point the generated subdomains at the same server and list the operator accounts during setup.
 
-Grafana and the pinned Vaultwarden native client run end to end in CI. Langfuse, GlitchTip and
+CI runs the Grafana and pinned Vaultwarden native-client browser cases. Langfuse, GlitchTip and
 Postiz currently ship as local Compose profiles. Their notes above describe upstream sign-in options
 for separately configured installs.
 
@@ -84,8 +84,21 @@ for separately configured installs.
 
 Installing the vault generates its OIDC client secret and callback. Enable `staff-tool-access`
 for the operator and intended staff user, then grant **Vaultwarden → Member** in Stack. The user
-opens the vault and selects its single sign-on button. A verified Orgfold email and a fresh
-session-level two-factor proof are required. The vault still needs a master password to create
+opens the HTTPS vault, enters their email and selects **Use single sign-on**. The pinned
+Vaultwarden web client requires HTTPS, including on localhost. It normally resolves its SSO
+identifier automatically and continues to the app's sign-in. If the native **SSO identifier**
+page appears, the pinned 1.37.5 server's exact fallback value is
+`00000000-01DC-01DC-01DC-000000000000`. Enter it and select **Continue**.
+A direct bookmark, `https://vault.app.example.com/#/sso?identifier=00000000-01DC-01DC-01DC-000000000000`,
+skips this native identifier prompt. Replace the example hostname with your vault's HTTPS address.
+This selects the server's one OIDC provider. It does not grant organization membership or bypass
+Orgfold authentication, two-factor checks or the Member grant. Do not use an arbitrary organization
+name or the older `VW_DUMMY_IDENTIFIER_FOR_OIDC` value for this pin. Sources: the pinned
+[web client](https://github.com/vaultwarden/vw_web_builds/blob/2470758af0a606238bf8dc521dcb8fb6c57eaa6a/libs/auth/src/angular/sso/sso.component.ts),
+[server lookup](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/api/core/organizations.rs)
+and [identifier constant](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/sso.rs).
+
+A verified Orgfold email and a fresh session-level two-factor proof are required. The vault still needs a master password to create
 or unlock its encryption keys. Native Vaultwarden organization membership and collection access
 are assigned in Vaultwarden, independently of this sign-in grant. An Orgfold operator does not
 automatically become a Vaultwarden administrator or receive anyone else's vault contents.
@@ -114,12 +127,15 @@ remain in [ORGFOLD-97](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-97/).
 The Linux-only `vault-sso-test` profile is a disposable, loopback-only browser fixture. It runs
 the pinned 1.37.5 image with example credentials and in-memory state, never the team vault.
 `docker compose --profile vault-sso-test up -d --wait vault-sso-test` starts it at
-`http://localhost:8223`. Run the usual dev infrastructure and email worker, then
-`E2E_VAULT_URL=http://localhost:8223 pnpm --filter web exec playwright test vault-sso.spec.ts`.
+`https://localhost:8223`. Run the usual dev infrastructure and email worker, then
+`E2E_VAULT_URL=https://localhost:8223 pnpm --filter web exec playwright test vault-sso.spec.ts`.
 The fixture accepts only that exact address and the default `http://localhost:5173` app issuer;
 external vault addresses and changed app ports are rejected before registering its callback.
-The test covers member sign-in, encryption setup, a denied fresh SSO attempt after revocation,
-and the intentionally retained local-password login. Remove only the fixture afterward with
+The fixture generates a one-day localhost certificate inside its in-memory data directory and uses
+Vaultwarden's built-in TLS. Its health check verifies that certificate. Only the isolated native
+browser contexts accept this self-signed test certificate. Production still uses Caddy's normal TLS.
+The test covers the normal email/button sign-in, encryption setup, the additional direct bookmark,
+a denied fresh SSO attempt after revocation, and the intentionally retained local-password login. Remove only the fixture afterward with
 `docker compose --profile vault-sso-test rm --stop --force vault-sso-test`.
 
 ## A tool without a login: the gate (oauth2-proxy behind Caddy)

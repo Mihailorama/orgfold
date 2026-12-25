@@ -54,7 +54,7 @@ jobs:
       - run: pnpm check
         env:
           E2E_GRAFANA_URL: http://localhost:3001
-          E2E_VAULT_URL: http://localhost:8223
+          E2E_VAULT_URL: https://localhost:8223
           # JUnit XML of every suite, for the test report servers (docs/test-reports.md).
           TEST_RESULTS_DIR: ${{ github.workspace }}/test-results
           PYTEST_ADDOPTS: --junitxml=${{ github.workspace }}/test-results/worker.xml

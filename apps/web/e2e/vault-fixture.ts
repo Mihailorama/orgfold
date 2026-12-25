@@ -2,8 +2,8 @@
 export function vaultFixture(env: Record<string, string | undefined> = process.env) {
   const url = env.E2E_VAULT_URL;
   if (!url) return;
-  if (url !== 'http://localhost:8223') {
-    throw new Error('E2E_VAULT_URL must be http://localhost:8223 for the disposable fixture');
+  if (url !== 'https://localhost:8223') {
+    throw new Error('E2E_VAULT_URL must be https://localhost:8223 for the disposable fixture');
   }
   if (
     (env.BETTER_AUTH_URL && env.BETTER_AUTH_URL !== 'http://localhost:5173') ||

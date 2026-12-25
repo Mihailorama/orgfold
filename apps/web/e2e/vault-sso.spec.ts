@@ -40,7 +40,8 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
     'Vault operators',
   );
   const email = `vault-member-${randomUUID()}@example.com`;
-  const memberContext = await browser.newContext();
+  // Only the guarded, disposable loopback vault uses an ephemeral self-signed certificate.
+  const memberContext = await browser.newContext({ ignoreHTTPSErrors: true });
   const member = await memberContext.newPage();
   await enrollStaff(member, email, 'Vault team');
 
@@ -59,33 +60,94 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   await expect(role).toHaveText('Member');
   await capture(operator.locator('[data-slot="card"]').filter({ has: role }).last(), 'member');
 
-  const boundaries: { path: string; status: number }[] = [];
-  member.on('response', (response) => {
-    const path = new URL(response.url()).pathname;
-    if (path.startsWith('/identity/connect/') || path.startsWith('/api/auth/oauth2/')) {
-      boundaries.push({ path, status: response.status() });
+  const identifier = '00000000-01DC-01DC-01DC-000000000000';
+  const lookupPath = '/api/organizations/domain/sso/verified';
+  const boundaries: {
+    path: string;
+    status: number;
+    contentType: string;
+    hasIdentifier?: boolean;
+  }[] = [];
+  const consoleErrors: { path: string; kind: string }[] = [];
+  member.on('console', (message) => {
+    if (message.type() === 'error') {
+      consoleErrors.push({
+        path: URL.parse(message.location().url)?.pathname ?? '',
+        kind: message.text().includes('Insecure URL not allowed')
+          ? 'insecure-url'
+          : 'console-error',
+      });
     }
   });
-  await member.goto(vault!);
-  await member.locator('input[type=email].vw-email-sso').fill(email);
-  await member.getByRole('button', { name: /Use single sign-on/ }).click();
+  member.on('pageerror', () => consoleErrors.push({ path: '', kind: 'page-error' }));
+  member.on('requestfailed', (request) =>
+    consoleErrors.push({ path: new URL(request.url()).pathname, kind: 'network-error' }),
+  );
+  member.on('response', (response) => {
+    const path = new URL(response.url()).pathname;
+    if (
+      path === lookupPath ||
+      path.startsWith('/identity/') ||
+      path.startsWith('/api/auth/oauth2/')
+    ) {
+      boundaries.push({
+        path,
+        status: response.status(),
+        contentType: response.headers()['content-type'] ?? '',
+      });
+    }
+  });
   const password = 'local-dev-Only-for-this-vault-test-7!';
   try {
-    await expect(member.getByRole('heading', { name: 'Join organisation' })).toBeVisible({
+    await member.goto(vault!, { timeout: 30_000 });
+    await member.locator('input[type=email].vw-email-sso').fill(email);
+    const [lookup] = await Promise.all([
+      member.waitForResponse((response) => new URL(response.url()).pathname === lookupPath, {
+        timeout: 30_000,
+      }),
+      member.getByRole('button', { name: /Use single sign-on/ }).click({ timeout: 30_000 }),
+    ]);
+    const lookupBody = await lookup.json().catch(() => null);
+    const boundary = boundaries.findLast((response) => response.path === lookupPath);
+    if (boundary)
+      boundary.hasIdentifier = typeof lookupBody?.data?.[0]?.organizationIdentifier === 'string';
+    expect(lookup.status()).toBe(200);
+    expect(lookup.headers()['content-type']).toContain('application/json');
+    expect(lookupBody?.data?.[0]?.organizationIdentifier).toBe(identifier);
+    await expect(member.getByRole('button', { name: 'Create account', exact: true })).toBeVisible({
       timeout: 30_000,
     });
   } catch (error) {
+    const current = new URL(member.url());
     await writeFile(
-      join(images, 'native-sso-failure.json'),
-      JSON.stringify({ path: new URL(member.url()).pathname, boundaries }),
+      join(images, `native-sso-failure-${test.info().retry}.json`),
+      JSON.stringify({
+        path: current.pathname,
+        route: current.hash.split('?')[0],
+        boundaries,
+        consoleErrors,
+      }),
     );
-    await member.screenshot({ path: join(images, 'native-sso-failure.png') });
+    await member.screenshot({ path: join(images, `native-sso-failure-${test.info().retry}.png`) });
     throw error;
   }
   await member.getByLabel(/^Master password/).fill(password);
   await member.getByLabel(/^Confirm master password/).fill(password);
   await member.getByRole('button', { name: 'Create account', exact: true }).click();
   await expect(member.getByTitle('All vaults', { exact: true })).toBeVisible();
+
+  await test.step('the documented direct SSO bookmark opens the same native user', async () => {
+    const directContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    await directContext.addCookies(
+      await memberContext.cookies('http://localhost:5173/api/auth/oauth2/authorize'),
+    );
+    const direct = await directContext.newPage();
+    await direct.goto(`${vault}/#/sso?identifier=${identifier}`);
+    await direct.getByLabel(/^Master password/).fill(password);
+    await direct.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await expect(direct.getByTitle('All vaults', { exact: true })).toBeVisible();
+    await directContext.close();
+  });
 
   await role.click();
   await operator.getByRole('option', { name: 'No SSO access' }).click();
@@ -100,7 +162,7 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   await expect(role).toHaveText('No SSO access');
 
   // Keep the synthetic user's Orgfold session, but no Vaultwarden client state.
-  const freshContext = await browser.newContext();
+  const freshContext = await browser.newContext({ ignoreHTTPSErrors: true });
   await freshContext.addCookies(
     await memberContext.cookies('http://localhost:5173/api/auth/oauth2/authorize'),
   );
@@ -118,7 +180,7 @@ test('Vaultwarden member sign-in follows the grant while local-password access s
   expect((await response.json()).access_token).toBeUndefined();
 
   // SSO_ONLY remains opt-in: removing an SSO grant does not disable the native user.
-  const local = await (await browser.newContext()).newPage();
+  const local = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   await local.goto(vault!);
   await local.locator('input[type=email].vw-email-sso').fill(email);
   await local.getByRole('button', { name: 'Other', exact: true }).click();
