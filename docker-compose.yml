@@ -1075,7 +1075,17 @@ services:
       LOG_LEVEL: warn
     tmpfs: ["/data:rw,size=64m"]
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "--cacert", "/data/test-cert.pem", "-o", "/dev/null", "https://localhost:8223/alive"]
+      test:
+        [
+          "CMD",
+          "curl",
+          "-fsS",
+          "--cacert",
+          "/data/test-cert.pem",
+          "-o",
+          "/dev/null",
+          "https://localhost:8223/alive",
+        ]
       interval: 5s
       start_period: 30s
       retries: 12
