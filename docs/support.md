@@ -440,9 +440,14 @@ redeliver what a user outside the rollout sends). The webhook URL must be public
 The triage output that leaves Chatwoot (issue title and body, "+1" comments, the private note's
 summary) is redacted with [Microsoft Presidio](https://github.com/microsoft/presidio) (MIT) in
 the worker process (`worker/pii.py`), on top of the prompt asking the model for no personal
-data. The same code runs as a small HTTP sidecar for the API's PostHog feedback hook
-(`POST /api/hooks/posthog`, docs/product-analytics.md): the worker image with
-`python -m worker.pii`, compose profile `pii`, opt-in.
+data. The same code runs as an optional HTTP sidecar for PostHog survey answers and Telegram
+`/bug` and `/feature` titles. The `pii` profile runs `python -m worker.pii` in the worker image.
+
+Run `pnpm run infra -- add pii` and choose **install on the server**. [Setup](setup.md)
+adds `pii` to `COMPOSE_PROFILES` and sets `PII_REDACT_URL=http://pii:8000` on the API. Run
+`pnpm run infra -- verify` to test redaction with a synthetic IP address. For local development,
+run `docker compose --profile pii up -d pii` and set `PII_REDACT_URL=http://localhost:8010`
+for an API running outside Compose.
 
 - What is replaced: emails `[email]`, phone numbers `[phone]`, card numbers `[card]` (Luhn
   checked), IBANs `[iban]` (checksum), IP addresses `[ip]`, person names `[name]`. URLs, ids and
@@ -456,17 +461,15 @@ data. The same code runs as a small HTTP sidecar for the API's PostHog feedback 
   obfuscated emails (`john.doe(at)example.com`); and it over-redacts at times ("ask john about"
   loses "about", "Customer Priya" loses "Customer"). Names are best effort, the patterns are not.
 - Fail closed: the worker has Presidio built in (a load error fails the activity, which Temporal
-  retries; nothing is filed unredacted). With `PII_REDACT_URL` set, the API hook answers 503 when
-  the sidecar is down or answers badly, so no survey text is filed; PostHog shows the failed
-  delivery. Without `PII_REDACT_URL` the hook masks emails only (the old regex), and the browser's
-  `track()` keeps its email regex (no Python there).
+  retries). With `PII_REDACT_URL` set, the API returns 503 for affected requests when the
+  sidecar is down or sends an invalid response. No survey answer or issue title is filed.
+  With the default **skip**, the API masks only emails. The browser's `track()` always uses
+  its own email regex.
 - Memory (docs/STACK.md): about +100 MiB in the worker (it loads the model at start when triage
   is configured), 136-189 MiB for the sidecar; load takes 2-15 s. Each more language is one more
   spaCy model in the `NlpEngineProvider` config (`worker/pii.py`), ~160-190 MiB each for the
   small models; the `*_core_web_lg` models are far bigger (Microsoft's `presidio-analyzer`
   image uses one: ~740 MiB idle).
-- Enable the sidecar: `COMPOSE_PROFILES=pii` and `PII_REDACT_URL=http://pii:8000` on the API
-  (locally: `docker compose --profile pii up -d pii`, `PII_REDACT_URL=http://localhost:8010`).
 
 ## Data residency
 

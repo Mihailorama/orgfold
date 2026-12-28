@@ -111,9 +111,10 @@ Measured 2026-11-07 on the same host (docs/support.md "Personal data"), `en_core
 - Worker with support triage configured: it loads Presidio at start, ~270 MiB RSS against
   ~169 MiB without triage (host process, `ps`), so about **+100 MiB**; `mem_limit` raised from
   384 to 512 MiB. Without triage nothing is loaded.
-- `pii` sidecar (`--profile pii`, worker image, `python -m worker.pii`): healthy 15 s after start,
-  136 MiB idle, 143 MiB after ten ~2.6 KB requests, up to 189 MiB seen (`docker stats`); ~20 ms
-  per short text.
+- The `pii` sidecar (`--profile pii`, worker image, `python -m worker.pii`) was healthy 15 s
+  after start. It used 136 MiB idle, 143 MiB after ten ~2.6 KB requests and up to 189 MiB
+  observed with `docker stats`. A short text took ~20 ms. [Setup](setup.md) budgets the
+  384 MiB Compose limit when you install it with `pnpm run infra -- add pii`.
 - Each additional language: one more small spaCy model, ~160-190 MiB (an earlier measurement the
   same day: ~360 MiB for English plus one more language; not re-run here).
 - Image: the worker venv is 565 MB, of which ~325 MB are Presidio, spaCy, numpy and the model;

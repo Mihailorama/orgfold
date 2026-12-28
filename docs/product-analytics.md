@@ -301,10 +301,11 @@ create GitHub issues unless an installation switches the whole tracker to `TRACK
 - `$insight_alert_firing` -> producer `cjm-regression`, title `[cjm] <alert name>`, body with
   the breach text and the insight link; a repeat of the same alert comments on the open item
   with exactly that title (found in the project's Intake or by Plane's work item search).
-- `survey sent` from the feedback survey -> producer `from-users`, the answers (personal data
-  redacted by the Presidio sidecar when `PII_REDACT_URL` is set, and nothing filed while it is
-  down; emails masked otherwise, docs/support.md "Personal data"), page, release and the session
-  replay link. The title is cut from the redacted first answer.
+- `survey sent` from the feedback survey -> producer `from-users`, the answers, page, release and
+  session replay link. The title is cut from the redacted first answer. By default the API
+  masks emails only. Install [Presidio](support.md#personal-data) with `pnpm run infra -- add pii`
+  for broader redaction. Setup sets `PII_REDACT_URL`. If the sidecar is down, the hook returns
+  503 without filing the answers.
 - Producers map to labels and to Intake or a target state in `config/tracker.json`. New items
   land in Plane's Intake by default, where a human accepts, declines or snoozes them. Nothing
   here closes an item or moves it to a completed state.

@@ -317,6 +317,16 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     // ORGFOLD-98: leave manually managed overlays alone until the operator opts in.
     if (c.id === 'backups' && mode === 'skip' && modesOf(current.STACK_MODES).backups !== 'connect')
       continue;
+    // Dropping a manually configured endpoint would silently reduce redaction to emails.
+    if (
+      c.id === 'pii' &&
+      !a.components?.pii &&
+      current.PII_REDACT_URL &&
+      modesOf(current.STACK_MODES).pii !== 'install'
+    ) {
+      if (current.COMPOSE_PROFILES?.split(',').includes('pii')) profiles.push('pii');
+      continue;
+    }
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
     for (const f of fields(c, ca)) owned.add(f.key);
