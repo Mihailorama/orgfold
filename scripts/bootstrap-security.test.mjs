@@ -103,6 +103,7 @@ fs.writeFileSync(file,JSON.stringify(state));
     ...process.env,
     PATH: `${dir}:${process.env.PATH}`,
     TABLE_STATE: stateFile,
+    KEEP_PORTS: '',
     ROUTES4: 'default via 192.0.2.1 dev eth0\n',
     ROUTES6: 'default via fe80::1 dev wan6\n',
   };
@@ -156,6 +157,21 @@ fs.writeFileSync(file,JSON.stringify(state));
     });
     assert.notEqual(partialRoute.status, 0);
     assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), first);
+    // ORGFOLD-132: the bootstrap exceptions must also survive both Docker startup hooks.
+    const approved = { ...env, KEEP_PORTS: '51820/udp 8443/tcp' };
+    execFileSync('sh', [guard.pathname, '--prepare'], { env: approved });
+    execFileSync('sh', [guard.pathname], { env: approved });
+    for (const table of Object.values(JSON.parse(readFileSync(stateFile, 'utf8')))) {
+      for (const iface of ['eth0', 'wan6']) {
+        const rules = table['ORGFOLD-PUBLIC'].filter((r) => r[1] === iface);
+        assert.deepEqual(
+          rules.map((r) =>
+            r.at(-1) === 'DROP' ? 'DROP' : `${r[r.indexOf('--ctorigdstport') + 1]}/${r[3]}`,
+          ),
+          ['8443/tcp', '51820/udp', '443/udp', '443/tcp', '80/tcp', 'DROP'],
+        );
+      }
+    }
     writeFileSync(stateFile, JSON.stringify({ ...initial, iptables: { FORWARD: [] } }));
     const missingDocker = spawnSync('sh', [guard.pathname], { env, encoding: 'utf8' });
     assert.notEqual(missingDocker.status, 0);

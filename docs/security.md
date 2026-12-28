@@ -10,7 +10,9 @@ Docker is absent. Do not use this bootstrap on a router or VPN gateway.
 ufw protects host services, including every detected SSH port. Docker publishes ports before
 ufw's forwarding rules, so the Docker service's guard hooks separately filter the
 `DOCKER-USER` chain in IPv4 and IPv6. It matches the original published port: TCP 80/443 and
-UDP 443 are allowed on default-route interfaces. Other new forwarded connections from those
+UDP 443 are allowed on default-route interfaces by default. Setup checks for existing services
+before changing either firewall. [Explicitly approved extra ports](setup.md#if-the-server-already-runs-services)
+also pass both filters. Other new forwarded connections from those
 interfaces are dropped. Established connections and traffic from other interfaces are left to
 the existing firewall. Host-network containers still rely on the host's ufw rules.
 

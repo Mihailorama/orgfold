@@ -207,6 +207,34 @@ business services. The wizard estimates the host but does not provision a remote
 Self-hosted model inference uses a separate GPU server with [its own sizing](llm-providers.md#on-prem-and-self-hosted-models).
 [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/)
 
+### If the server already runs services
+
+Before changing the firewall, setup lists TCP and UDP listeners and running Docker containers.
+It keeps SSH, TCP 80/443 and UDP 443 open. Loopback listeners stay local. If setup finds
+another port or an unrelated container, it stops for review even with `--yes`.
+
+Use a dedicated server if possible. To keep an existing service publicly reachable, review the
+list and rerun with the exact host ports and protocols you intend to expose. For example, for
+a UDP service and a second HTTPS site, run
+
+```sh
+KEEP_PORTS="51820/udp 8443/tcp" pnpm run infra
+```
+
+For unattended runs, put `"keepPorts": "51820/udp 8443/tcp"` inside `server` in
+`deploy/setup/<env>.answers.json`. The environment variable overrides that setting. A successful
+interactive run saves the selection. Each run checks the list again. Missing approvals and
+entries with no matching listener or Docker publication stop setup.
+
+Use the **published host port** for Docker. For example, approve `8443/tcp` for `8443->443/tcp`.
+Move or stop unrelated containers without an extra published port before continuing. Setup
+recognizes its own Compose containers by the deploy directory. An exception allows public
+traffic through both ufw and the Docker forwarding guard. Never approve a private service.
+Removing an entry from the answers does not delete existing firewall rules. Review those
+rules separately when retiring a service. A port exception does not configure VPN routing
+or resolve a conflict with Caddy on 80 or 443. See [server installation defaults](security.md#server-installation-defaults).
+[ORGFOLD-132](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-132/)
+
 ## What happens
 
 1. **Preflight** checks the tools on this machine and where the app's web address resolves.
@@ -222,7 +250,8 @@ Self-hosted model inference uses a separate GPU server with [its own sizing](llm
 4. **Server bootstrap** over `ssh ... sh -s` (`deploy/setup/bootstrap.sh`), each step checked
    before it acts: your key for the admin (`ssh-copy-id`, only if a password is all there is),
    Docker Engine and Compose from Docker's apt repository, a `deploy` user in the `docker` group
-   with your key, the deploy directory, a firewall that lets in only SSH, 80 and 443. The SSH
+   with your key, the deploy directory, a firewall for SSH, web traffic and
+   [approved extra ports](#if-the-server-already-runs-services). The SSH
    ports kept open are the one you connected to plus every port sshd and a socket-activated
    `ssh.socket` listen on; if none can be found the firewall is not turned on. Docker's apt key is
    checked against its published fingerprint. Only after a key login as `deploy` works does it
