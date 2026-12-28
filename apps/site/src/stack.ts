@@ -62,7 +62,7 @@ export const stack: { group: string; tools: Tool[] }[] = [
     ],
   },
   {
-    group: 'Work and AI',
+    group: 'App builders',
     tools: [
       {
         name: 'OpenHands',
@@ -78,6 +78,11 @@ export const stack: { group: string; tools: Tool[] }[] = [
         images: ['ghcr.io/stackblitz-labs/bolt.diy'],
         href: 'https://github.com/stackblitz-labs/bolt.diy',
       },
+    ],
+  },
+  {
+    group: 'Work and AI',
+    tools: [
       {
         name: 'Hermes Agent',
         role: 'a personal agent with memory for your team',

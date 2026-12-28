@@ -15,7 +15,7 @@ from worker import settings
 from worker.activities import ModelChoice
 from worker.ai import AllowedModel, Completion, Gateway, Message
 from worker.s3 import S3
-from worker.stack import StackActivities, StackPlan, load_catalog, parse_modes
+from worker.stack import StackActivities, StackPlan, load_catalog, parse_modes, plan_input
 from worker.stack_draft import parse_plan
 
 CATALOG = load_catalog(settings.COMPONENTS_FILE)
@@ -43,6 +43,25 @@ def test_parse_plan_keeps_only_catalog_actions_that_change_something():
 
 def test_parse_modes():
     assert parse_modes("crm:install, vault:bogus,:skip,x") == {"crm": "install"}
+
+
+def test_app_builder_examples_match_the_catalog_sent_to_the_agent():
+    catalog = [c for c in CATALOG if c["id"] in {"gate", "openhands", "bolt"}]
+    dataset = Path(__file__).resolve().parents[3] / "evals/stack.plan/dataset.jsonl"
+    cases = {c["description"]: c["vars"] for c in map(json.loads, dataset.read_text().splitlines())}
+    for name in ("app-builder-choice", "install-both-app-builders"):
+        case = cases[name]
+        request = case["input"].split("\n\nRequest:\n")[1]
+        assert case["input"] == plan_input(catalog, {}, request)
+        answer = case["recorded_output"]
+        draft = parse_plan(answer, CATALOG, {})
+        assert draft is not None
+        if name == "app-builder-choice":
+            assert "OpenHands" in draft[0] and "bolt.diy" in draft[0]
+            assert draft[1] == []
+        else:
+            assert [a["component"] for a in draft[1]] == ["gate", "openhands", "bolt"]
+            assert parse_plan(answer, CATALOG, {"gate": "install"}) == (draft[0], draft[1][1:])
 
 
 @pytest.mark.parametrize(

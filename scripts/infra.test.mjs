@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { catalogActions } from '../apps/api/src/stack-catalog.ts';
 import { checkComponents } from './check-components.mjs';
 import { docmostMail, solidtimeMail } from './company-mail.mjs';
 import {
@@ -48,6 +49,52 @@ const answers = () => ({
     vault: { mode: 'skip' },
   },
 });
+
+test('adding app builders plans the staff gate first and only when missing', () => {
+  for (const id of ['openhands', 'bolt']) {
+    const builder = catalog.find((c) => c.id === id);
+    const install = { component: id, mode: 'install' };
+    assert.deepEqual(catalogActions(builder, 'install', new Map()), [
+      { component: 'gate', mode: 'install' },
+      install,
+    ]);
+    assert.deepEqual(catalogActions(builder, 'install', new Map([['gate', 'install']])), [install]);
+    assert.deepEqual(catalogActions(builder, 'skip', new Map()), [{ component: id, mode: 'skip' }]);
+  }
+});
+
+test('app builders share one staff gate and expose their public URLs to Stack', () => {
+  const a = answers();
+  const builders = ['openhands', 'bolt'];
+  for (const id of builders) {
+    a.components[id] = { mode: 'install' };
+    assert.ok(validateAnswers(a).includes(`components.${id}: install needs gate install`));
+    const site = readFileSync(new URL(`../deploy/sites/${id}.caddy`, import.meta.url), 'utf8');
+    assert.ok(site.includes(`import gated ${id}:`));
+  }
+  a.components.gate = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const { env } = render(a, {});
+  const { services } = JSON.parse(
+    execFileSync('docker', ['compose', '-f', 'compose.prod.yaml', 'config', '--format', 'json'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        IMAGE_API: 'fixture:test',
+        IMAGE_WEB: 'fixture:test',
+        IMAGE_WORKER: 'fixture:test',
+        ...env,
+      },
+    }),
+  );
+  for (const id of builders) {
+    const key = `${id.toUpperCase()}_PUBLIC_URL`;
+    assert.equal(services.api.environment[key], `https://${id}.${a.domain}`);
+    assert.equal(services.caddy.environment[key], services.api.environment[key]);
+    assert.ok(!services[id].ports?.length);
+  }
+});
+
 test('coding consoles isolate shells and require staff sign-in for every browser origin', () => {
   const compose = readFileSync(new URL('../compose.prod.yaml', import.meta.url), 'utf8');
   const permissive = readFileSync(new URL('../compose.permissive.yaml', import.meta.url), 'utf8');

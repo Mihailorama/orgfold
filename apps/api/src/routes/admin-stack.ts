@@ -21,7 +21,12 @@ import {
   solidtimeReport,
 } from '../solidtime.ts';
 import { STAFF_TOOL_ROLES, staffTools } from '../sso.ts';
-import { catalog, connectFields, organizationIntegrations } from '../stack-catalog.ts';
+import {
+  catalog,
+  catalogActions,
+  connectFields,
+  organizationIntegrations,
+} from '../stack-catalog.ts';
 import { StaffWorkspace, staffWorkspaceAssignments } from '../staff-sso.ts';
 import { crmDeliveryStatus, startCrmSync, startStackPlan } from '../temporal.ts';
 import { httpError } from '../tenant.ts';
@@ -576,7 +581,8 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         if (!c || c.tier === 'core' || c.plan === false || !c.modes.includes(mode)) {
           throw httpError(400, 'not an action of the catalog');
         }
-        if ((parseModes(env.STACK_MODES).get(component) ?? 'skip') === mode) {
+        const modes = parseModes(env.STACK_MODES);
+        if ((modes.get(component) ?? 'skip') === mode) {
           throw httpError(409, 'it already runs that way');
         }
         const [row] = await db
@@ -585,7 +591,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
             ...base,
             request: `${mode === 'install' ? 'Install' : mode === 'connect' ? 'Connect' : 'Remove'} ${c.title}`,
             status: 'ready',
-            actions: [{ component, mode }],
+            actions: catalogActions(c, mode, modes),
           })
           .returning();
         if (!row) throw new Error('insert returned no row');
