@@ -12,9 +12,8 @@ An account is an operator when all of these hold:
 - its email is in `OPERATOR_EMAILS` (comma-separated, case-insensitive) and verified;
 - it has TOTP two-factor authentication on (Settings -> Security; a passkey alone does not count,
   as for the org 2FA policy in ADR 0017);
-- the session used is younger than `OPERATOR_SESSION_MAX_AGE_MINUTES` (default 60), so operator
-  access always rests on a recent sign-in with the second factor. After that the console asks
-  to sign in again.
+- the session used is younger than `OPERATOR_SESSION_MAX_AGE_MINUTES` (default 60).
+  After that the console asks to sign in again.
 
 Organization roles (owner, admin, member) have nothing to do with it. An operator is a normal
 account that may or may not belong to organizations of its own.
@@ -98,9 +97,12 @@ the account's role to `user`.
   (purpose `stack.plan`, docs/ai/stack.plan.md, worker/stack.py) answers with a reply and a plan
   made only of catalog actions (a component and one of its modes) outside the base: the app, the
   database, S3 and mail change only through `pnpm run infra`. Nothing changes
-  on the servers from the page: "Approve plan" needs a sign-in of the last 10 minutes (email code
-  and TOTP) and the same installed configuration the plan was made for, and writes
-  `operator.stack_plan.approved`. Then `pnpm run infra -- apply <id>` on the admin's machine reads
+  on the servers from the page. To approve a plan, the operator must have signed in within
+  the last 10 minutes and completed the second step in that session with an authenticator
+  or backup code. If a trusted device skips that step, sign in with an email code in a
+  private window and open Stack there. Approval checks that the installed configuration
+  still matches the plan and writes `operator.stack_plan.approved`.
+  Then `pnpm run infra -- apply <id>` on the admin's machine reads
   the plan over SSH (`apps/api/src/stack-plan.ts` in the API container: SSH is the authorization),
   checks the approval and stack again and shows
   the infrastructure plan. Before making changes it claims that exact approval. The deploy
