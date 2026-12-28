@@ -416,6 +416,7 @@ workflows or a second feedback path; user feedback goes through `aiFeedback()` (
 
 Run it: `docker compose --profile observability up -d` with `API_OTEL_ENDPOINT` and
 `WORKER_OTEL_ENDPOINT` set to `http://otel-collector:4318` (Grafana :3001). Design: ADR 0010.
+Alertmanager receivers and delivery test: docs/observability.md. Default receiver discards alerts.
 
 Logging rules:
 

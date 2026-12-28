@@ -97,7 +97,8 @@ docker compose --profile observability up -d --build
 Grafana http://localhost:3001 (no login, local only): dashboards API, Temporal server, Worker,
 LLM; Explore -> Loki for logs (`{service_name="api"}`), each line with a `trace_id` links to
 its trace. Jaeger http://localhost:16686, Prometheus http://localhost:9090 (alert rules at
-`/alerts`). Resource budget: [docs/STACK.md](docs/STACK.md).
+`/alerts`). [Configure Alertmanager](docs/observability.md) to receive email or webhook
+notifications. Delivery is off by default. Resource budget: [docs/STACK.md](docs/STACK.md).
 
 Error tracking (GlitchTip, Sentry-compatible): `docker compose --profile glitchtip up -d`,
 open http://localhost:8000, sign up, create an organization `local` and projects (Node.js for the API, Python for the worker, JavaScript for the web app), then set their DSNs in `.env`

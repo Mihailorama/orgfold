@@ -517,9 +517,10 @@
       "tier": "optional",
       "description": "Grafana dashboards, metrics and traces with Orgfold staff sign-in (docs/sso.md)",
       "modes": ["install", "skip"],
+      "keys": ["ALERTMANAGER_EMAIL_TO", "ALERTMANAGER_WEBHOOK_URL", "ALERTMANAGER_SLACK_URL"],
       "install": {
         "profile": "observability",
-        "ramMiB": 1920,
+        "ramMiB": 2048,
         "site": "GRAFANA_PUBLIC_URL",
         "env": {
           "GRAFANA_PUBLIC_URL": "https://grafana.{domain}",

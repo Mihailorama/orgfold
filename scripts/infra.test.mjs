@@ -1051,6 +1051,25 @@ test('Grafana setup registers its native OAuth callback and rotates only on requ
   assert.equal(off.GRAFANA_PUBLIC_URL, undefined);
 });
 
+test('Alertmanager destinations stay optional and follow the observability profile', () => {
+  const a = answers();
+  a.components.observability = { mode: 'install' };
+  const first = render(a, {}, { secrets }).env;
+  const receivers = {
+    ALERTMANAGER_EMAIL_TO: 'on-call@example.com',
+    ALERTMANAGER_WEBHOOK_URL: 'https://example.com/alerts',
+    ALERTMANAGER_SLACK_URL: 'https://example.com/slack/incoming',
+  };
+  const installed = render(a, { ...first, ...receivers }).env;
+  a.components.observability = { mode: 'skip' };
+  const off = render(a, installed).env;
+  for (const [key, value] of Object.entries(receivers)) {
+    assert.equal(first[key], undefined);
+    assert.equal(installed[key], value);
+    assert.equal(off[key], undefined);
+  }
+});
+
 test('Temporal UI setup wires the public console through the shared staff sign-in client', () => {
   const a = answers();
   a.components.ops = { mode: 'install' };
