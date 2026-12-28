@@ -34,7 +34,7 @@ restore check within a minute, then the schedule below. Watch it with
    `BACKUP_APP_S3_ENDPOINT`, `BACKUP_APP_S3_REGION`, `BACKUP_APP_S3_ACCESS_KEY_ID`,
    `BACKUP_APP_S3_SECRET_ACCESS_KEY`, `BACKUP_APP_BUCKETS`.
 4. Run the `observability` profile (or scrape the Pushgateway from your Prometheus) and route
-   the alerts (Alertmanager, docs/TODO.md).
+   the alerts through [Alertmanager](observability.md).
 5. Do one restore drill (below) and write down how long it took.
 
 ## Backups that survive server compromise
@@ -100,6 +100,7 @@ When Paperclip is installed, the backup overlay includes its configured
 - **Redis / Valkey**: rate-limit counters only, they rebuild themselves. GlitchTip's queue in
   Redis db 1 is lost too (events in flight).
 - **Prometheus, Loki, Jaeger** (observability profile): telemetry, not customer data.
+- Alertmanager silences and notification history. The receiver settings come from the deployment env.
 - **Unlogged tables** on any database: Postgres does not write them to WAL, restores have them
   empty (the e2e test relies on this to prove the restore check fails on a difference).
 - **ClickHouse** (`llmops` profile): Langfuse's traces and scores in the `clickhousedata`

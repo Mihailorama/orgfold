@@ -5,6 +5,9 @@
 The optional `solidtime` profile reserves 1,152 MiB across HTTP, scheduler, and queue
 containers. It uses the existing PostgreSQL server and the operator sign-in gate.
 
+Alertmanager adds a 128 MiB limit to the observability profile beyond the snapshot below.
+It used about 12 MiB at idle with the null receiver in a separate local check.
+
 `docker stats --no-stream` snapshot, 2026-11-06, after ~45 minutes of uptime and a few
 sign-up / create-project flows: the whole default stack (built `api`, `worker`, `web`) plus the
 `observability` and `glitchtip` profiles, on an 8-core x86_64 Linux host. One-shot containers

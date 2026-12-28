@@ -1,6 +1,10 @@
 # App metrics arrive via OTLP from the collector; Temporal server is scraped directly.
 global: { evaluation_interval: 30s }
 rule_files: [/etc/prometheus/alerts.yml]
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 otlp:
   promote_resource_attributes: [service.name]
 scrape_configs:

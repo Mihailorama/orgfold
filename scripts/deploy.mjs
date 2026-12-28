@@ -336,7 +336,11 @@ url="https://$domain:$port/api/auth/ok"
 if [ "$(configured CADDY_TLS)" = internal ]; then set -- --cacert .caddy-root.crt; else set --; fi
 docker compose up -d --wait --wait-timeout 600 --remove-orphans </dev/null
 case ",$(configured COMPOSE_PROFILES)," in
-  *,observability,*) docker compose up -d --no-deps --force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana </dev/null;;
+  *,observability,*)
+    # Older releases restored on rollback have no Alertmanager.
+    monitoring="otel-collector prometheus grafana"
+    if [ -f infra/otel/alertmanager.sh ]; then monitoring="$monitoring alertmanager"; fi
+    docker compose up -d --no-deps --force-recreate --wait --wait-timeout 600 $monitoring </dev/null;;
 esac
 check_staff_api
 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null >/dev/null 2>&1 ||

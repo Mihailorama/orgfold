@@ -214,7 +214,7 @@ export const stack: { group: string; tools: Tool[] }[] = [
         name: 'Prometheus',
         role: 'metrics and alerts',
         license: 'Apache-2.0',
-        images: ['prom/prometheus', 'prom/pushgateway'],
+        images: ['prom/prometheus', 'prom/pushgateway', 'prom/alertmanager'],
         icon: 'prometheus',
         href: 'https://prometheus.io',
       },

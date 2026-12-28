@@ -1,5 +1,5 @@
 # Example alert rules, evaluated by Prometheus (works with and without Grafana). Visible in
-# Prometheus /alerts and Grafana Alerting. Add Alertmanager to route notifications.
+# Prometheus /alerts and Grafana Alerting. Configure notifications in docs/observability.md.
 groups:
   - name: app
     rules:

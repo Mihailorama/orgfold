@@ -564,6 +564,7 @@ esac`,
   run('monitor.example.test', 'a', ['--version', 'v10', '--skip-backup']);
   for (const file of [
     'infra/otel/collector.yaml',
+    'infra/otel/alertmanager.sh',
     'infra/grafana/datasources.prod.yaml',
     'infra/grafana/provisioning/dashboards/dashboards.yaml',
     'infra/grafana/dashboards/api.json',
@@ -588,6 +589,6 @@ esac`,
   );
   assert.match(
     read('compose-up.log'),
-    /--force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana/,
+    /--force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana alertmanager/,
   );
 });
