@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -339,7 +339,7 @@ describe('HTTP shim', () => {
     }
   });
 
-  it('falls over to the next subscription, then answers 429 when all are rate-limited', async () => {
+  it('falls over to the next subscription, then answers 429 when all are rate-limited', async (t) => {
     const { app, post } = await server([{ FAKE_MODE: 'ratelimit' }, {}]);
     try {
       const ok = await post('/claude/v1/chat/completions', request);
@@ -347,6 +347,9 @@ describe('HTTP shim', () => {
     } finally {
       app.close();
     }
+    // Starting the second fake CLI can otherwise consume a second of the first cooldown.
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now);
     const all = await server([{ FAKE_MODE: 'ratelimit' }, { FAKE_MODE: 'ratelimit' }]);
     try {
       const res = await all.post('/claude/v1/chat/completions', request);
@@ -435,6 +438,17 @@ describe('HTTP shim', () => {
       assert.equal(res.status, 200);
       // the refreshed login is kept for the next start
       assert.equal(await readFile(codexFile, 'utf8'), '{"tokens":"refreshed"}');
+
+      // A call using the old HOME must not overwrite an SSH login installed before restart.
+      const replacement = join(secrets, 'replacement');
+      await writeFile(replacement, '{"tokens":"new-login"}');
+      await rename(replacement, codexFile);
+      const old = await call('POST', '/codex/v1/chat/completions', {
+        model: 'gpt-6.1-sol',
+        messages: MESSAGES,
+      });
+      assert.equal(old.status, 200);
+      assert.equal(await readFile(codexFile, 'utf8'), '{"tokens":"new-login"}');
 
       assert.equal((await call('DELETE', '/logins/claude')).status, 200);
       assert.equal(existsSync(claudeFile), false);

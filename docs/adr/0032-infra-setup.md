@@ -58,9 +58,10 @@ Docker's own docs), `pnpm setup` (taken by pnpm).
 - One command from a fresh VPS to a verified stack, and the same file drives CI and a managed
   offering. Re-runs are safe and show their effect first.
 - Tier S only: one server, Debian/Ubuntu. Multi-server, Kubernetes, DNS automation, `infra add`
-  for the heavy components, the llm-cli install, backups setup and `create-saas-agent` are
-  deferred (docs/TODO.md). Without backups configured the wizard deploys with `--skip-backup`
-  and says so.
+  for the heavy components and `create-saas-agent` are deferred (docs/TODO.md). Without backups
+  configured the wizard deploys with `--skip-backup` and says so.
+- The wizard builds the proprietary `llm-cli` image on the target, even with registry app
+  images. Interactive logins run over SSH in the same container the console uses (ORGFOLD-87).
 - The web bundle bakes `VITE_*` at build time, so with upstream images browser analytics (PostHog
   or Umami script) stay off until the fork builds its own web image; server-side PostHog works.
 - The age key becomes the single point of loss for every environment's secrets; the guide makes

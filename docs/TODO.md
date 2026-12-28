@@ -83,8 +83,6 @@
   - [ORGFOLD-86 · Remaining setup components](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/):
     `infra add` for pii, booking, support (Chatwoot), billing (Stripe) and langfuse.
     Chatwoot and Langfuse also need production Compose services for on-server installs.
-  - (SAASSTARTER-87) The llm-cli install: the image holds proprietary CLIs, so the wizard would have to build it
-    on the server and walk the human through the logins; LLM is connect-only for now.
   - (SAASSTARTER-70) DNS automation (Cloudflare, Porkbun APIs) to create the A records instead of only checking them.
   - (SAASSTARTER-88) Multi-server and Kubernetes targets (tier M/L); OSes other than Debian/Ubuntu (dnf, apk).
   - (SAASSTARTER-89) The `create-saas-agent` package (`npm create saas-agent@latest`: clone, install, start the

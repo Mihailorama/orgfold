@@ -1,7 +1,17 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -49,7 +59,9 @@ async function subscription(
 ): Promise<Subscription> {
   const home = await mkdtemp(join(tmpdir(), `llm-cli-${cli}-`));
   await chmod(home, 0o700);
+  const files: NonNullable<Subscription['files']> = {};
   for (const [rel, src] of Object.entries(s.files ?? {})) {
+    files[rel] = { src, ino: (await stat(src)).ino };
     const dest = join(home, rel);
     if (!dest.startsWith(`${home}/`)) throw new Error(`${s.name}: file ${rel} leaves HOME`);
     await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
@@ -67,16 +79,26 @@ async function subscription(
   for (const [name, file] of Object.entries(s.env ?? {})) {
     env[name] = (await readFile(file, 'utf8')).trim();
   }
-  return { name: s.name, concurrency: s.concurrency ?? 1, env, home, files: s.files };
+  return { name: s.name, concurrency: s.concurrency ?? 1, env, home, files };
 }
 
 /** A CLI may refresh its login inside HOME (Codex rotates the refresh token): keep the new one,
  * or the next start would copy a revoked one. */
 async function persist(sub: Subscription) {
-  for (const [rel, src] of Object.entries(sub.files ?? {})) {
+  for (const [rel, { src, ino }] of Object.entries(sub.files ?? {})) {
     const now = await readFile(join(sub.home, rel)).catch(() => null);
-    if (now && !now.equals(await readFile(src).catch(() => Buffer.alloc(0)))) {
-      await writeFile(src, now, { mode: 0o600 }).catch(() => undefined); // read-only mount: keep
+    if (!now || now.equals(await readFile(src).catch(() => Buffer.alloc(0)))) continue;
+    // A concurrent SSH login replaces the file. Only refresh the inode we loaded.
+    const file = await open(src, 'r+').catch(() => null);
+    if (!file) continue;
+    try {
+      if ((await file.stat()).ino !== ino) continue;
+      await file.writeFile(now);
+      await file.truncate(now.length);
+    } catch {
+      log('login refresh failed', { subscription: sub.name });
+    } finally {
+      await file.close();
     }
   }
 }
@@ -156,9 +178,10 @@ function parseRequest(raw: unknown): { model: string; messages: Message[] } | nu
  * Tokens never leave this container and are never logged.
  */
 type Device = { state: 'pending' | 'done' | 'failed'; url?: string; code?: string };
-const loginFile = (config: Config, cli: string) => {
+export const loginFile = (config: Config, cli: string) => {
   const s = config.clis[cli]?.subscriptions[0];
-  return cli === 'claude' ? s?.env?.CLAUDE_CODE_OAUTH_TOKEN : s?.files?.['.codex/auth.json'];
+  if (cli === 'claude') return s?.env?.CLAUDE_CODE_OAUTH_TOKEN;
+  return s?.files?.[cli === 'codex' ? '.codex/auth.json' : '.gemini/oauth_creds.json'];
 };
 
 function deviceLogin(bin: string, file: string, onDone: () => Promise<void>) {

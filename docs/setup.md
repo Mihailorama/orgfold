@@ -105,9 +105,29 @@ on the server, **connect** one you already have, or **skip** it.
 | SMTP      | -                                       | `SMTP_URL`, verified sender                             | First sign-in via setup link |
 | Backups   | -                                       | Private off-site S3 bucket for Postgres and files       | No automatic backups         |
 | Analytics | Umami (`analytics`), `umami.<domain>`   | PostHog key and host                                    | off                          |
+| llm-cli   | One internal subscription bridge        | -                                                       | -                            |
 | LLM       | -                                       | Provider API, CLI subscription or separate GPU endpoint | AI features off              |
 | Vault     | Vaultwarden (`vault`), `vault.<domain>` | Bitwarden Cloud or your Vaultwarden                     | -                            |
 | CRM       | Twenty (`crm`), `crm.<domain>`          | your Twenty: address and API key                        | no CRM                       |
+
+**AI CLI subscriptions** ([ORGFOLD-87](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-87/)).
+Setup installs one internal `llm-cli` for the console, agents and worker, even before anyone
+signs in. To update an existing installation, run `pnpm run infra -- add llm-cli`. The wizard
+checks for the source-specific image on the server and builds it there only when missing.
+This also applies when the app uses registry images. The CLI image never goes to a registry.
+
+Run the command for each subscription you want in a private terminal. Append the environment
+name for a server other than production.
+
+```sh
+pnpm run infra -- login llm-cli claude
+pnpm run infra -- login llm-cli codex
+pnpm run infra -- login llm-cli gemini
+```
+
+Follow the [vendor prompts](llm-providers.md#signing-in-over-ssh). Each successful login
+recreates only the bridge, so pick a quiet time. Then run `pnpm run infra -- add llm` to
+choose a provider and model for the app. A login alone does not select a model.
 
 For **backups**, choose **Connect an existing bucket** during setup or run
 `pnpm run infra -- add backups` later. Use a separate bucket on another host. Setup asks for
@@ -278,7 +298,7 @@ or resolve a conflict with Caddy on 80 or 443. See [server installation defaults
 7. **Verify**: the deploy's health probe through Caddy, then each component's check on the
    server: `python -m worker.selfcheck s3` (put/get/delete), `smtp` (one test mail to the sender
    address, only on the first run, when the SMTP settings change, or with `--mail`), `llm` (a one-token call through the AI gateway, logged in `ai_calls`), Postgres,
-   Umami and Vaultwarden health, and `pgbackrest check` for connected backups.
+   internal `llm-cli` health (silent `/healthz`, works before login), Umami and Vaultwarden health, and `pgbackrest check` for connected backups.
    `pnpm run infra -- verify` runs them again any time. The LLM
    check needs an organization (the call is billed to it): sign up, then
    `pnpm run infra -- verify --org <organization id>`.
@@ -373,8 +393,10 @@ printf 'SMTP_URL=...\n' | pnpm run infra -- --answers a.json --yes --secrets-std
 `KEY=value` lines on stdin, otherwise from the existing env file; a missing one stops the run
 before anything changes. It needs a key login as the admin already (no `ssh-copy-id`), sets
 `SOPS_AGE_RECIPIENTS` or a real key in `.sops.yaml`, and skips the vault step. `DEPLOY_ENV_FILE`
-and `DEPLOY_SSH_CONFIG` point at another env file or ssh config. Subscription logins: `INFRA_LLM_CLI_CLAUDE_TOKEN`
-(the `claude setup-token` token) or `INFRA_LLM_CLI_CODEX_AUTH` (Codex's `auth.json`, base64).
+and `DEPLOY_SSH_CONFIG` point at another env file or ssh config. Sign in separately with
+`infra -- login llm-cli` from a terminal. Legacy automation that explicitly imports
+`INFRA_LLM_CLI_CLAUDE_TOKEN` or `INFRA_LLM_CLI_CODEX_AUTH` still stores those values in the
+encrypted env and deployment snapshots. Avoid mixing those imports with interactive logins.
 
 ## When a run fails half-way
 

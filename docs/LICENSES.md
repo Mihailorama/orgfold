@@ -205,7 +205,7 @@ Notes:
     Use is subject to Anthropic's Commercial Terms of Service"
     ([LICENSE.md](https://github.com/anthropics/claude-code/blob/main/LICENSE.md)). Allowed only as
     a separately installed tool: CI does not build or publish the llm-cli image; operators build
-    it and keep it in a private registry.
+    and keep it on the target server.
   - `@openai/codex` (Codex CLI): Apache-2.0 ([LICENSE](https://github.com/openai/codex/blob/main/LICENSE)).
   - `@google/gemini-cli` (Gemini CLI): Apache-2.0
     ([LICENSE](https://github.com/google-gemini/gemini-cli/blob/main/LICENSE)).

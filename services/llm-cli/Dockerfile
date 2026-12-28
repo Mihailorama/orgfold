@@ -1,7 +1,7 @@
 # llm-cli: vendor CLI subscriptions behind an internal OpenAI-compatible endpoint
 # (docs/llm-providers.md). The CLIs are installed from npm at build time as separate tools under
-# their vendors' terms (docs/LICENSES.md; Claude Code is proprietary): build this image yourself
-# and push it only to a private registry. Logins are mounted at run time, never baked in.
+# their vendors' terms (docs/LICENSES.md; Claude Code is proprietary): build and keep this image
+# on the target server. Logins are mounted at run time, never baked in.
 FROM node:22-trixie-slim
 ARG CLAUDE_CODE_VERSION=2.1.319
 ARG CODEX_VERSION=0.169.0
@@ -14,7 +14,7 @@ RUN npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE
       "@openai/codex@${CODEX_VERSION}" "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
   && npm cache clean --force
 WORKDIR /app
-COPY services/llm-cli/src src
+COPY services/llm-cli/src/*.ts src/
 COPY infra/llm-cli/config.json /etc/llm-cli/config.json
 # The installer can build from a private checkout whose files are readable only by root in the image.
 RUN chmod -R a+rX src && chmod a+r /etc/llm-cli/config.json

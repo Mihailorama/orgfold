@@ -2,7 +2,7 @@
 // catalog check, answers validation, env rendering, the plan (dry-run) and that no value leaks.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -552,6 +552,11 @@ case "$command" in
   *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
+  *'docker image inspect '*'app-llm-cli:'*) test -f "$ORGFOLD_TEST_DIR/bridge-context";;
+  *'docker build -q -t '*'app-llm-cli:'*'services/llm-cli/Dockerfile -')
+    echo build >> "$ORGFOLD_TEST_DIR/bridge-builds"
+    tar -tf - > "$ORGFOLD_TEST_DIR/bridge-context";;
+  *'docker compose exec -T llm-cli '*'/healthz'*) echo probe >> "$ORGFOLD_TEST_DIR/bridge-checks";;
   *'backup pgbackrest check'*) echo check-backup >> "$ORGFOLD_TEST_DIR/trace";;
   *'tar -'*'-C "$scratch"'*) sh -c "$command";;
   *'sh -s')
@@ -671,6 +676,12 @@ esac`,
   assert.match(stage, /backup skipped \(--skip-backup\)/);
   assert.ok(!trace().includes('check-backup'));
   assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  const context = readFileSync(join(dir, 'bridge-context'), 'utf8');
+  assert.match(context, /services\/llm-cli\/src\/main\.ts/);
+  assert.match(context, /infra\/llm-cli\/config\.json/);
+  assert.doesNotMatch(context, /secrets|\.env|auth\.json/);
+  assert.equal(readFileSync(join(dir, 'bridge-builds'), 'utf8'), 'build\n');
+  assert.equal(readFileSync(join(dir, 'bridge-checks'), 'utf8'), 'probe\n'.repeat(4));
   setup.components.backups = backups;
   writeFileSync(answersFile, JSON.stringify(setup));
   writeFileSync(join(dir, 'remote-scripts'), '');
@@ -869,7 +880,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, llm-cli install, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
@@ -1146,6 +1157,157 @@ test('ORGFOLD-142: a first model setup asks for the selected provider connection
     }
     assert.deepEqual(connection, expected, provider);
   }
+});
+
+test('ORGFOLD-87: one installed bridge, even for existing answers, with a quiet health probe', () => {
+  const component = catalog.find((c) => c.id === 'llm-cli');
+  const a = answers();
+  const old = render(a, {}, { secrets });
+  a.components['llm-cli'] = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const { env, generated } = render(a, old.env);
+  assert.deepEqual(env, old.env);
+  assert.deepEqual(
+    env.COMPOSE_PROFILES.split(',').filter((p) => p === 'llm-cli'),
+    ['llm-cli'],
+  );
+  assert.ok(env.STACK_MODES.split(',').includes('llm-cli:install'));
+  assert.equal(generated.filter((k) => k === 'LLM_CLI_TOKEN').length, 1);
+  assert.match(component.verify.install, /exec -T llm-cli .*127\.0\.0\.1:8080\/healthz/);
+  for (const status of [0, 1]) {
+    const probe = spawnSync('sh', [
+      '-c',
+      `docker() { echo private; echo private >&2; return ${status}; }; ${component.verify.install}`,
+    ]);
+    assert.equal(probe.status, status);
+    assert.equal(probe.stdout.length + probe.stderr.length, 0);
+  }
+  for (const [provider, model] of [
+    ['claude_cli', 'claude-haiku-5-5'],
+    ['codex_cli', 'gpt-6.1-sol'],
+    ['gemini_cli', 'gemini-3.5-flash'],
+  ]) {
+    a.components.llm.AI_PROJECT_SUMMARY_PROVIDER = provider;
+    a.components.llm.AI_PROJECT_SUMMARY_MODEL = model;
+    assert.deepEqual(validateAnswers(a), []);
+    const sub = render(a, {}, { secrets });
+    assert.deepEqual(sub.missing, []);
+    assert.equal(sub.env.LLM_CLI_CLAUDE_TOKEN, undefined);
+    assert.equal(sub.env.LLM_CLI_CODEX_AUTH, undefined);
+  }
+});
+
+test('ORGFOLD-87: invalid or unattended logins cannot start setup or SSH', () => {
+  for (const args of [
+    ['llm-cli', 'claude'],
+    ['llm-cli', 'codex', '--yes'],
+    ['llm-cli', 'gemini', '--dry-run'],
+    ['llm-cli', 'constructor'],
+    ['llm-cli', 'codex', '../staging'],
+    ['llm', 'claude'],
+  ]) {
+    const result = spawnSync(process.execPath, ['scripts/infra.mjs', 'login', ...args], {
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /interactive terminal|usage: pnpm run infra -- login/);
+  }
+});
+
+test('ORGFOLD-87: terminal login runs the vendor in the installed bridge and only restarts on success', {
+  skip: process.platform !== 'linux' && 'needs util-linux script(1) for a terminal',
+}, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'orgfold-login-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const executable = (name, body) =>
+    writeFileSync(join(dir, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o700 });
+  const envFile = join(dir, 'fixture.env');
+  const config = join(dir, 'config.json');
+  writeFileSync(
+    envFile,
+    `DEPLOY_HOST=deploy@fixture\nDEPLOY_PATH=${dir}\nCOMPOSE_PROFILES=db,llm-cli\n`,
+  );
+  writeFileSync(
+    config,
+    readFileSync('infra/llm-cli/config.json', 'utf8').replaceAll('/run/secrets/llm-cli', dir),
+  );
+  executable('age-keygen', 'exit 0');
+  executable('sops', 'cat "$DEPLOY_ENV_FILE"');
+  executable(
+    'ssh',
+    `[ "$1" != -V ] || exit 0
+test "$1 $2 $3" = "-F fixture-config -t"
+for arg do command=$arg; done
+case "$*" in *"deploy@fixture cd "*) exec sh -c "$command";; *) exit 1;; esac`,
+  );
+  executable(
+    'docker',
+    `if flock -n .deploy.lock true; then exit 1; fi
+case "$*" in
+  'compose exec llm-cli node src/login.ts '*) exec node "$ROOT/services/llm-cli/src/login.ts" "$6";;
+  'compose up '*--no-deps*--force-recreate*'--pull never --wait llm-cli') echo restart >> restarts;;
+  *) exit 1;;
+esac`,
+  );
+  const vendor = (cli, script) =>
+    executable(
+      cli,
+      `test -t 0 && test -t 1 && test -t 2 || exit 1
+test -z "\${LLM_CLI_TOKEN-}\${OPENAI_API_KEY-}"
+test "$PWD" = "$HOME"
+${script}`,
+    );
+  vendor(
+    'codex',
+    `test "$*" = "login --device-auth"
+mkdir .codex
+echo '{"tokens":{"access_token":"fixture"}}' > .codex/auth.json`,
+  );
+  vendor(
+    'gemini',
+    `test "$#" = 0
+mkdir .gemini
+echo '{"access_token":"fixture"}' > .gemini/oauth_creds.json`,
+  );
+  vendor('claude', 'test "$*" = setup-token');
+  const run = (cli) =>
+    spawnSync(
+      'script',
+      ['-E', 'never', '-qec', `node scripts/infra.mjs login llm-cli ${cli} staging`, '/dev/null'],
+      {
+        env: {
+          PATH: `${dir}:${process.env.PATH}`,
+          ROOT: process.cwd(),
+          DEPLOY_ENV_FILE: envFile,
+          DEPLOY_SSH_CONFIG: 'fixture-config',
+          SOPS_AGE_RECIPIENTS: 'fixture',
+          LLM_CLI_CONFIG: config,
+          LLM_CLI_TOKEN: 'local-dev-bridge',
+          OPENAI_API_KEY: 'local-dev-ambient',
+        },
+        encoding: 'utf8',
+        timeout: 30000,
+        input: cli === 'claude' ? 'local-dev-subscription-token\n' : '',
+      },
+    );
+  for (const [cli, file] of [
+    ['codex', 'codex-1.auth.json'],
+    ['gemini', 'gemini-1.oauth_creds.json'],
+    ['claude', 'claude-1.token'],
+  ]) {
+    const result = run(cli);
+    assert.equal(result.status, 0, result.stdout);
+    assert.doesNotMatch(
+      result.stdout,
+      /local-dev-subscription-token|local-dev-ambient|local-dev-bridge/,
+    );
+    assert.equal(statSync(join(dir, file)).mode & 0o777, 0o600);
+    assert.match(readFileSync(join(dir, file), 'utf8'), /fixture|local-dev-subscription-token/);
+  }
+  executable('codex', 'exit 1');
+  assert.equal(run('codex').status, 1);
+  assert.match(readFileSync(join(dir, 'codex-1.auth.json'), 'utf8'), /fixture/);
+  assert.equal(readFileSync(join(dir, 'restarts'), 'utf8'), 'restart\n'.repeat(3));
 });
 
 test('llm-cli always runs for the console sign-ins; a model set here runs the stack agent', () => {
