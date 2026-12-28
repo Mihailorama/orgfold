@@ -56,7 +56,7 @@ export const stack: { group: string; tools: Tool[] }[] = [
         name: 'Email',
         role: 'sign-in codes, invitations, product news',
         images: [],
-        href: 'https://github.com/Mihailorama/saas-agent-starter/blob/main/docs/email.md',
+        href: 'https://github.com/Mihailorama/orgfold/blob/main/docs/email.md',
         connect: 'Amazon SES, Mailgun or any SMTP server',
       },
     ],
@@ -144,7 +144,7 @@ export const stack: { group: string; tools: Tool[] }[] = [
         name: 'Model providers',
         role: 'every AI call goes through one gateway',
         images: [],
-        href: 'https://github.com/Mihailorama/saas-agent-starter/blob/main/docs/llm-providers.md',
+        href: 'https://github.com/Mihailorama/orgfold/blob/main/docs/llm-providers.md',
         connect:
           'Anthropic, OpenAI, Google Gemini, xAI, Moonshot, OpenRouter, your Claude Code, Codex or Gemini CLI subscription, or any OpenAI-compatible endpoint, such as your vLLM on Modal or RunPod',
       },

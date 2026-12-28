@@ -22,10 +22,10 @@ jobs:
       ASTRO_TELEMETRY_DISABLED: "1"
       # Canonical URL; its path becomes Astro's base. Custom domain: set the repo variable
       # PAGES_SITE_URL (e.g. https://starter.example.com) and add the domain in Pages settings.
-      SITE_URL: ${{ vars.PAGES_SITE_URL || 'https://mihailorama.github.io/saas-agent-starter' }}
+      SITE_URL: ${{ vars.PAGES_SITE_URL || 'https://mihailorama.github.io/orgfold' }}
       # Share image by absolute URL (no media in git): GitHub's generated repository card unless the
       # repo variable PAGES_OG_IMAGE points to your own 1200x630 image.
-      SITE_OG_IMAGE: ${{ vars.PAGES_OG_IMAGE || 'https://opengraph.githubassets.com/1/Mihailorama/saas-agent-starter' }}
+      SITE_OG_IMAGE: ${{ vars.PAGES_OG_IMAGE || 'https://opengraph.githubassets.com/1/Mihailorama/orgfold' }}
       # "Talk to us" (managed offer): a mailto: or booking URL; unset = a GitHub issue (site.ts).
       SITE_CONTACT_URL: ${{ vars.PAGES_CONTACT_URL }}
       SITE_CONTACT_EMAIL: ${{ vars.PAGES_CONTACT_EMAIL }}

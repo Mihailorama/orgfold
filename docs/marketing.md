@@ -95,8 +95,9 @@ artifact (`lighthouse-reports`), nothing is uploaded to a public server. Measure
 ### The starter's own landing page (GitHub Pages)
 
 The home page of `apps/site` is this repository's landing page (owner decision, 2026-11-07),
-branded **Orgfold** (2026-11-09; the repository and packages keep their names until the rename):
-products built on the template replace `src/pages/index.astro` and the texts in `src/site.ts`.
+branded **Orgfold** since 2026-11-09. The GitHub repository was renamed to `orgfold` on
+2026-11-21 (ORGFOLD-117). Products built on the template replace `src/pages/index.astro` and
+the texts in `src/site.ts`.
 It is short on purpose: one promise, a before/after graphic, two offers (open source, and managed
 set-up behind `site.contact`, no price on the page), how it works, proof that links to files, FAQ.
 The full component and service list lives in the README, not on the page. Every claim on it must
@@ -104,7 +105,7 @@ hold for the code on `main` (sources: AGENTS.md's architecture map and component
 `docs/*.md`); the recipe and decision-record counts are read from the repository at build time.
 
 `.github/workflows/pages.yml` builds it with
-`SITE_URL=https://mihailorama.github.io/saas-agent-starter` and deploys it with the official Pages
+`SITE_URL=https://mihailorama.github.io/orgfold` and deploys it with the official Pages
 actions. It runs only by dispatch on `main` (both jobs check `github.ref`, so a dispatch from
 another branch deploys nothing): release-please's release workflow dispatches it after each
 release (a release made with `GITHUB_TOKEN` starts no other workflow, and the `github-pages`
