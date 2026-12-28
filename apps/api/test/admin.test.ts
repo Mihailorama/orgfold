@@ -248,7 +248,7 @@ describe('stack (docs/admin.md "Stack")', () => {
       'bb',
       'orca',
     ]);
-    expect(by.backups).toBeUndefined(); // not available yet in config/components.json
+    expect(by.backups).toMatchObject({ group: 'base', modes: [], ramMiB: 320 });
     expect(by.n8n).toBeUndefined(); // each organization manages its own webhook destinations
     expect(body.organizationIntegrations).toEqual([
       {

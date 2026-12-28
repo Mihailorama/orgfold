@@ -3,7 +3,52 @@
 Design and trade-offs: [ADR 0015](adr/0015-backups.md). Everything here runs from the overlay
 `compose.backup.yaml`; nothing is backed up without it.
 
-## Turn it on
+## Connect a bucket in setup
+
+For a server running its own Postgres, choose **Connect an existing bucket** in
+[setup](setup.md) or run `pnpm run infra -- add backups` from the management checkout.
+Use a private bucket dedicated to this installation on another machine or provider.
+Create it first, preferably with versioning. The bucket credentials must allow listing,
+reading, writing and deleting objects for retention. Leave room on the server for a second
+copy of the database during the scheduled restore check.
+
+For unattended setup, put only the public settings under `components` in the answers file.
+For example, the following uses the default HTTPS port and path-style addressing.
+
+```json
+{
+  "backups": {
+    "mode": "connect",
+    "BACKUP_S3_ENDPOINT": "storage.example.com",
+    "BACKUP_S3_HTTPS_PORT": "443",
+    "BACKUP_S3_REGION": "us-east-1",
+    "BACKUP_S3_BUCKET": "example-app-backups",
+    "BACKUP_S3_URI_STYLE": "path"
+  }
+}
+```
+
+Use the hostname alone and a certificate trusted by the system CA bundle. Choose `host`
+for AWS. Enter `BACKUP_S3_ACCESS_KEY_ID` and `BACKUP_S3_SECRET_ACCESS_KEY` at the hidden
+prompts or pipe the two `KEY=value` lines from your secret manager to
+`pnpm run infra -- --answers deploy/setup/production.answers.json --yes --secrets-stdin`.
+Changing the backup host or port requires entering the keys again.
+
+Setup writes `COMPOSE_FILE=compose.yaml:compose.backup.yaml`, disables the local stand-in
+(`BACKUP_S3_LOCAL=0`) and derives the object copy's source from the application's S3
+settings. It generates `BACKUP_ENCRYPTION_PASSPHRASE` once and keeps it in the SOPS
+environment, including when you disable backups. **Keep the encrypted file and a separate
+[backup of the age key](setup.md#back-up-the-age-key) off the server.** Setup does not
+send this passphrase to the vault. Losing it makes the repository unreadable.
+
+On an existing installation, the first connection restarts Postgres to enable WAL archiving
+and takes a backup before migration. Allow for downtime and the first full upload.
+Later deployments require a running sidecar and a successful differential backup.
+`pnpm run infra -- verify` runs `pgbackrest check` to test WAL archiving. For a recovery
+drill, run [the backup and scratch restore commands](#commands). The object copy runs hourly.
+[ORGFOLD-86 · Off-site backups](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/)
+
+## Turn it on manually
 
 ```sh
 # .env (append :compose.permissive.yaml if you use the permissive twin)

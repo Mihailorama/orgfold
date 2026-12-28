@@ -80,11 +80,9 @@
 - **Infra wizard: deferred parts of `pnpm run infra`** (docs/setup.md, ADR 0032). The MVP covers
   tier S (one Debian/Ubuntu VPS) with Postgres, S3, SMTP, analytics, LLM and the vault. Still to
   do, each a separate change:
-  - (SAASSTARTER-86) `infra add` for the components listed as `available: false` in config/components.json:
-    backups (off-site S3 for pgBackRest, `COMPOSE_FILE` overlay; until then the wizard deploys
-    with `--skip-backup` and warns), ops, pii, booking, observability, support (Chatwoot), crm
-    (Twenty), billing (Stripe), langfuse. The heavy ones (Chatwoot, Twenty, Langfuse) also need
-    production compose services first (docs/deploy.md runs them separately today).
+  - [ORGFOLD-86 · Remaining setup components](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/):
+    `infra add` for pii, booking, support (Chatwoot), billing (Stripe) and langfuse.
+    Chatwoot and Langfuse also need production Compose services for on-server installs.
   - (SAASSTARTER-87) The llm-cli install: the image holds proprietary CLIs, so the wizard would have to build it
     on the server and walk the human through the logins; LLM is connect-only for now.
   - (SAASSTARTER-70) DNS automation (Cloudflare, Porkbun APIs) to create the A records instead of only checking them.

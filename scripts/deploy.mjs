@@ -160,8 +160,8 @@ const FILES = {
   ),
 };
 const head = `set -eu
-# The staged release owns this generated SMTP profile, even if the shell exports a value.
-unset DOCMOST_COMPANY_MAIL
+# The installed .env selects its overlays, even if the shell exports a value.
+unset COMPOSE_FILE DOCMOST_COMPANY_MAIL
 mkdir -p ${q(dir)}
 cd ${q(dir)}
 `;
@@ -820,16 +820,29 @@ if [ -f release.env ] && [ -f secrets.env ]; then save_config release.before.tar
 if [ -f release.pending ]; then cp release.pending release.before.pending; fi
 trap - EXIT
 `;
-const backup = args.includes('--skip-backup')
+const skipBackup = args.includes('--skip-backup');
+const connectBackups =
+  !skipBackup &&
+  modes.has('backups:connect') &&
+  env.COMPOSE_FILE?.split(':').includes('compose.backup.yaml');
+const diffBackup = 'docker compose exec -T backup /backup/bin/backup.sh diff </dev/null';
+const backup = skipBackup
   ? `printf '%s backup skipped (--skip-backup) %s\\n' "$(date -u +%FT%TZ)" ${q(version ?? 'pinned')} >> deploy.log\n`
-  : `if [ -f release.good.env ]; then
+  : `start_backup=0
+if [ ! -f release.good.env ]; then
+  echo "first deploy: no data to back up yet"
+${
+  connectBackups
+    ? `elif [ -r secrets.env ] && ! grep -Eq '^COMPOSE_FILE=(.*:)?compose\\.backup\\.yaml(:|$)' secrets.env; then
+  start_backup=1`
+    : ''
+}
+else
   if [ -z "$(docker compose ps -q --status running backup </dev/null)" ]; then
     echo "no running backup sidecar: see docs/deploy.md section 6" >&2
     exit 4
   fi
-  docker compose exec -T backup /backup/bin/backup.sh diff </dev/null || exit 4
-else
-  echo "first deploy: no data to back up yet"
+  ${diffBackup} || exit 4
 fi
 `;
 
@@ -862,6 +875,16 @@ rm -f sites/*.caddy; for f in sites.next/*.caddy; do [ ! -e "$f" ] || mv "$f" si
 umask 077
 cat secrets.env.next > secrets.env; rm secrets.env.next .env.next
 cat secrets.env release.env > .env; chmod 600 secrets.env .env
+${
+  connectBackups
+    ? `# Build the shared Postgres/sidecar image once from the newly activated scripts.
+docker compose build backup </dev/null
+if [ "$start_backup" = 1 ]; then
+  docker compose up -d --wait --wait-timeout 600 pushgateway backup </dev/null
+  ${diffBackup}
+fi`
+    : ''
+}
 if ! docker compose run --rm -T migrate </dev/null; then
   if [ -f release.before.tar ]; then
     restore_config release.before.tar
