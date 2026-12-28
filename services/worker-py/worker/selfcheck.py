@@ -5,6 +5,7 @@
   python -m worker.selfcheck smtp [to]     one test mail from MAIL_FROM (to MAIL_FROM by default)
   python -m worker.selfcheck linear       read the authenticated viewer and configured team
   python -m worker.selfcheck twenty       verify authenticated read access to Twenty's people API
+  python -m worker.selfcheck langfuse     check health and read back one content-free OTLP span
   python -m worker.selfcheck llm [org_id]  a one-token call through Gateway.call_llm, purpose
                                            project.summary, the model of AI_PROJECT_SUMMARY_*
 Prints one line, never a value or a reply. Exit 0 = ok, 1 = failed, 3 = skipped (not configured).
@@ -81,6 +82,51 @@ async def check_smtp(to: str | None) -> str:
     return "test mail accepted by the SMTP server"
 
 
+def _send_span() -> str:
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+
+    # Use the worker's actual exporter configuration without instrumenting an AI call.
+    provider = TracerProvider(resource=Resource({"service.name": "worker"}))
+    provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(timeout=10)))
+    try:
+        with provider.get_tracer("worker").start_as_current_span("orgfold.selfcheck") as span:
+            return f"{span.get_span_context().trace_id:032x}"
+    finally:
+        provider.shutdown()
+
+
+async def check_langfuse() -> str:
+    import httpx2
+
+    base = f"{settings.LANGFUSE_HOST}/api/public"
+    if not (
+        settings.LANGFUSE_HOST
+        and settings.LANGFUSE_PUBLIC_KEY
+        and settings.LANGFUSE_SECRET_KEY
+        and f"{base}/otel/v1/traces" == settings.OTEL_TRACES_ENDPOINT
+    ):
+        raise CheckFailed("Check the Langfuse host, project keys and worker trace endpoint.")
+    auth = httpx2.BasicAuth(settings.LANGFUSE_PUBLIC_KEY, settings.LANGFUSE_SECRET_KEY)
+    async with httpx2.AsyncClient(timeout=10, follow_redirects=False) as http:
+        (await http.get(f"{base}/health")).raise_for_status()
+        trace_id = await asyncio.to_thread(_send_span)
+        # Ingestion is asynchronous. Retry only the read, never the submission.
+        for _ in range(30):
+            response = await http.get(
+                f"{base}/v2/observations",
+                params={"traceId": trace_id, "fields": "core", "limit": 1},
+                auth=auth,
+            )
+            response.raise_for_status()
+            if any(row.get("traceId") == trace_id for row in response.json()["data"]):
+                return "synthetic trace received"
+            await asyncio.sleep(1)
+    raise CheckFailed("Langfuse did not return the test trace. Check ingestion and project access.")
+
+
 async def check_llm(ai: Gateway, org_id: str, provider: str, model: str) -> str:
     from worker import prompts
     from worker.activities import SUMMARY_PROMPT, SUMMARY_PURPOSE
@@ -142,6 +188,8 @@ async def run(check: str, arg: str | None) -> str:
             await s3.close()
     if check == "smtp":
         return await check_smtp(arg)
+    if check == "langfuse":
+        return await check_langfuse()
     if check == "linear":
         import httpx2
 
@@ -194,7 +242,8 @@ async def run(check: str, arg: str | None) -> str:
         finally:
             await pool.close()
     raise SystemExit(
-        "usage: python -m worker.selfcheck s3 | smtp [to] | linear | twenty | llm [org_id]"
+        "usage: python -m worker.selfcheck s3 | smtp [to] | linear | twenty | langfuse "
+        "| llm [org_id]"
     )
 
 

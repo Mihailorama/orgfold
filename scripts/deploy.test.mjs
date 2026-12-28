@@ -599,6 +599,64 @@ esac`,
     /--force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana alertmanager/,
   );
 
+  // ORGFOLD-86: keep the trace destination, project credentials and tuning together on rollback.
+  target = join(root, 'tracing');
+  const traces = (mode, host) => `STACK_MODES=langfuse:${mode}
+COMPOSE_PROFILES=db,s3${mode === 'install' ? ',llmops' : ''}
+LANGFUSE_HOST=${host}
+LANGFUSE_PUBLIC_KEY=pk-lf-${mode}
+LANGFUSE_SECRET_KEY=sk-lf-${mode}
+OTEL_EXPORTER_OTLP_TRACES_HEADERS=manual
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://collector.example.test/v1/traces
+`;
+  const checkWorker = (mode, host) => {
+    const config = JSON.parse(
+      execFileSync(
+        'docker',
+        [
+          'compose',
+          '-f',
+          join(target, 'compose.yaml'),
+          '--env-file',
+          join(target, '.env'),
+          'config',
+          '--format',
+          'json',
+        ],
+        { encoding: 'utf8', env: { PATH: process.env.PATH, TEMPORAL_DB_PASSWORD: 'fixture-only' } },
+      ),
+    );
+    const worker = config.services.worker.environment;
+    assert.equal(worker.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, `${host}/api/public/otel/v1/traces`);
+    const basic = Buffer.from(`pk-lf-${mode}:sk-lf-${mode}`).toString('base64');
+    assert.equal(
+      worker.OTEL_EXPORTER_OTLP_TRACES_HEADERS,
+      `Authorization=Basic%20${basic},x-langfuse-ingestion-version=4`,
+    );
+    assert.equal(config.services.api.environment.OTEL_EXPORTER_OTLP_TRACES_HEADERS, undefined);
+  };
+  const localHost = 'http://langfuse-web:3000';
+  const externalHost = 'https://traces.example.test';
+  const tuning = 'infra/langfuse/clickhouse-low-memory.xml';
+  staffConfig = traces('install', localHost);
+  run('old.example.test', 'a', ['--version', 'v1', '--skip-backup']);
+  checkWorker('install', localHost);
+  assert.match(read('sites/llmops.caddy'), /reverse_proxy langfuse-web:3000/);
+  assert.equal(read(tuning), readFileSync(tuning, 'utf8'));
+  assert.match(read('infra/langfuse/clickhouse-low-memory-users.xml'), /<max_threads>/);
+  staffConfig = traces('connect', externalHost);
+  run('old.example.test', 'b', ['--version', 'v2', '--skip-backup', '--pending', id]);
+  checkWorker('connect', externalHost);
+  assert.throws(() => read('sites/llmops.caddy'), { code: 'ENOENT' });
+  rmSync(join(target, tuning));
+  run('old.example.test', 'a', ['--rollback']);
+  assert.equal(read(tuning), readFileSync(tuning, 'utf8'));
+  checkWorker('install', localHost);
+  staffConfig = 'STACK_MODES=langfuse:skip\nOTEL_EXPORTER_OTLP_TRACES_HEADERS=manual\n';
+  run('old.example.test', 'c', ['--version', 'v3', '--skip-backup']);
+  assert.match(read('secrets.env'), /^OTEL_EXPORTER_OTLP_TRACES_HEADERS=manual$/m);
+  assert.doesNotMatch(read('secrets.env'), /x-langfuse-ingestion-version/);
+
   // ORGFOLD-86: the first connection on a populated host must back up before migrating.
   target = join(root, 'add-backups');
   staffConfig = 'COMPOSE_PROFILES=db\n';

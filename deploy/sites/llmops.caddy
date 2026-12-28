@@ -1,0 +1,5 @@
+{$LANGFUSE_PUBLIC_URL} {
+	tls {$CADDY_TLS}
+	import strip_gate_cookie
+	reverse_proxy langfuse-web:3000
+}

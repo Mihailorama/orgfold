@@ -156,10 +156,14 @@ serves `S3_PUBLIC_ENDPOINT` for browser uploads, `deploy/sites/s3.caddy`), `anal
 `UMAMI_PUBLIC_URL`, its database created by the `umami-db` one-shot; `pnpm run infra` replaces
 its default admin password), `ops` (Temporal UI on
 `127.0.0.1:8233`, reach it with `ssh -L 8233:127.0.0.1:8233`). Deliveries that ban AGPL/SSPL
-containers set `REDIS_IMAGE=valkey/valkey:9.1-alpine`. Observability (`docker-compose.yml`
-profile) is not part of the production file yet, nor are Langfuse (`llmops`) and Chatwoot
-(`support`): run those separately or use their cloud offerings and set their URLs/keys; send OTLP to an existing collector with
-`OTEL_EXPORTER_OTLP_ENDPOINT` and errors to Sentry/GlitchTip with `SENTRY_DSN`.
+containers set `REDIS_IMAGE=valkey/valkey:9.1-alpine`. Use the `observability` profile or
+send OTLP to an existing collector with `OTEL_EXPORTER_OTLP_ENDPOINT` and errors to
+Sentry/GlitchTip with `SENTRY_DSN`. Run Chatwoot separately or connect its cloud service.
+
+[Langfuse setup](setup.md#llm-tracing-with-langfuse) adds `llmops` alongside `db,s3`.
+Deploy ships `infra/langfuse` and `deploy/sites/llmops.caddy` with the selected release.
+Connecting a project elsewhere leaves the profile off. Either mode routes worker traces to
+Langfuse while keeping metrics on the collector.
 
 The marketing layer ([docs/marketing.md](marketing.md), `marketing` profile) is not in the
 production file either, and deploys separately: the site (`apps/site`) is static, so build it

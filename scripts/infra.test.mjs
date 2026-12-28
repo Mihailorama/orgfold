@@ -733,6 +733,7 @@ test('the catalog covers every prod profile and example.env key', () => {
     'analytics',
     'ops',
     'observability',
+    'llmops',
     'pii',
     'llm-cli',
     'booking',
@@ -822,7 +823,7 @@ test('render: secrets generated once, kept, rotated on request; derived values f
   // the console's stack page reads how each component runs; every available one is listed
   assert.match(
     env.STACK_MODES,
-    /^core:install,postgres:install,s3:install,smtp:connect,.*crm:skip,wiki:skip$/,
+    /^core:install,postgres:install,s3:install,smtp:connect,.*crm:skip,wiki:skip,langfuse:skip$/,
   );
   assert.equal(env.DEPLOY_HOST, 'deploy@203.0.113.10');
   assert.match(env.BETTER_AUTH_SECRET, /^[0-9a-f]{64}$/);
@@ -869,7 +870,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip, langfuse skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
@@ -1059,6 +1060,111 @@ test('@apiKey follows the env names of config/ai-models.json', () => {
   const config = readFileSync(new URL('../infra/llm-cli/config.json', import.meta.url), 'utf8');
   for (const file of ['claude-1.token', 'codex-1.auth.json'])
     assert.ok(config.includes(file), file);
+});
+
+test('Langfuse is opt-in, provisions operator OIDC and keeps local keys separate from connections', () => {
+  const a = answers();
+  const initial = render(a, {}, { secrets }).env;
+  assert.equal(initial.LANGFUSE_HOST, undefined);
+  assert.ok(!initial.COMPOSE_PROFILES.includes('llmops'));
+  a.components.langfuse = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  assert.match(validateAnswers({ ...a, tls: 'internal' }).join(), /Langfuse sign-in/);
+  for (const id of ['postgres', 's3']) {
+    a.components[id].mode = 'connect';
+    assert.ok(validateAnswers(a).includes(`components.langfuse: install needs ${id} install`));
+    a.components[id].mode = 'install';
+  }
+  const out = render(a, initial, { secrets });
+  const installed = out.env;
+  assert.deepEqual([...out.missing, ...out.invalid], []);
+  assert.equal(installed.LANGFUSE_HOST, 'http://langfuse-web:3000');
+  assert.equal(
+    installed.SSO_LANGFUSE_REDIRECT_URIS,
+    'https://langfuse.app.example.com/api/auth/callback/custom',
+  );
+  assert.match(installed.LANGFUSE_PUBLIC_KEY, /^pk-lf-[a-f0-9]{32}$/);
+  assert.match(installed.LANGFUSE_SECRET_KEY, /^sk-lf-[a-f0-9]{64}$/);
+  assert.match(installed.LANGFUSE_ENCRYPTION_KEY, /^[a-f0-9]{64}$/);
+  assert.deepEqual(render(a, installed).env, installed);
+  const preview = plan({ a, current: initial, next: installed, ...out });
+  for (const key of out.generated) assert.ok(!preview.includes(installed[key]), key);
+  const compose = (env) =>
+    JSON.parse(
+      execFileSync('docker', ['compose', '-f', 'compose.prod.yaml', 'config', '--format', 'json'], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          ...env,
+          IMAGE_API: 'fixture',
+          IMAGE_WEB: 'fixture',
+          IMAGE_WORKER: 'fixture',
+        },
+      }),
+    ).services;
+  const services = compose(installed);
+  const web = services['langfuse-web'].environment;
+  assert.equal(web.NEXTAUTH_URL, services.caddy.environment.LANGFUSE_PUBLIC_URL);
+  assert.equal(web.AUTH_CUSTOM_ISSUER, 'https://app.example.com/api/auth');
+  assert.equal(web.AUTH_CUSTOM_CLIENT_SECRET, services.api.environment.SSO_LANGFUSE_SECRET);
+  assert.equal(web.AUTH_DISABLE_USERNAME_PASSWORD, 'true');
+  assert.equal(web.LANGFUSE_DEFAULT_ORG_ID, web.LANGFUSE_INIT_ORG_ID);
+  assert.equal(
+    web.LANGFUSE_INIT_PROJECT_SECRET_KEY,
+    services.worker.environment.LANGFUSE_SECRET_KEY,
+  );
+  assert.equal(services.worker.environment.POSTHOG_KEY, initial.POSTHOG_KEY);
+  assert.equal(services.api.environment.LANGFUSE_SECRET_KEY, undefined);
+  assert.equal(
+    web.DATABASE_URL,
+    `postgresql://langfuse:${services['langfuse-db'].environment.DB_PASSWORD}@postgres:5432/langfuse`,
+  );
+  assert.equal(web.REDIS_CONNECTION_STRING, 'redis://redis:6379/1');
+  assert.equal(web.LANGFUSE_S3_EVENT_UPLOAD_BUCKET, services['langfuse-s3'].environment.S3_BUCKET);
+  assert.equal(
+    services['langfuse-worker'].environment.CLICKHOUSE_PASSWORD,
+    services.clickhouse.environment.CLICKHOUSE_PASSWORD,
+  );
+  for (const name of ['langfuse-worker', 'langfuse-web', 'clickhouse']) {
+    assert.ok(!services[name].ports?.length);
+    assert.match(services[name].image, /@sha256:[a-f0-9]{64}$/);
+  }
+
+  const keys = { LANGFUSE_PUBLIC_KEY: 'pk-lf-fixture', LANGFUSE_SECRET_KEY: 'sk-lf-fixture' };
+  const ca = { mode: 'connect', LANGFUSE_HOST: 'https://traces.example.com' };
+  a.components.langfuse = ca;
+  assert.deepEqual(validateAnswers(a), []);
+  assert.deepEqual(render(a, installed).missing, Object.keys(keys));
+  const entered = {};
+  takeEntered(a, entered, { langfuse: { ...ca, ...keys } }, ['langfuse']);
+  assert.deepEqual(entered, keys);
+  assert.ok(!JSON.stringify(a).includes('lf-fixture'));
+  const connected = render(a, installed, { secrets: entered }).env;
+  assert.deepEqual(render(a, connected).env, connected);
+  assert.equal(connected.SSO_LANGFUSE_SECRET, undefined);
+  assert.equal(connected.LANGFUSE_PUBLIC_URL, undefined);
+  const external = compose(connected);
+  assert.equal(external.clickhouse, undefined);
+  assert.equal(external.worker.environment.LANGFUSE_SECRET_KEY, keys.LANGFUSE_SECRET_KEY);
+  ca.LANGFUSE_HOST = 'https://other.example.com';
+  assert.deepEqual(render(a, connected).missing, Object.keys(keys));
+  ca.LANGFUSE_HOST = 'http://other.example.com';
+  assert.match(validateAnswers(a).join(), /LANGFUSE_HOST/);
+  ca.LANGFUSE_SECRET_KEY = keys.LANGFUSE_SECRET_KEY;
+  assert.match(validateAnswers(a).join(), /LANGFUSE_SECRET_KEY: a secret/);
+  a.components.langfuse = { mode: 'skip' };
+  const skipped = render(a, connected).env;
+  assert.equal(skipped.LANGFUSE_SECRET_KEY, undefined);
+  assert.equal(skipped.LANGFUSE_HOST, undefined);
+  a.components.langfuse = { mode: 'install' };
+  const restored = render(a, skipped).env;
+  for (const key of [
+    'LANGFUSE_PUBLIC_KEY',
+    'LANGFUSE_SECRET_KEY',
+    'LANGFUSE_SALT',
+    'LANGFUSE_ENCRYPTION_KEY',
+  ])
+    assert.equal(restored[key], installed[key]);
 });
 
 test('Grafana setup registers its native OAuth callback and rotates only on request', () => {
@@ -1710,7 +1816,7 @@ test('a plan from the Stack page runs only approved, for the same stack, catalog
   for (const action of [
     { component: 'core', mode: 'skip' },
     { component: 'postgres', mode: 'connect' }, // the base changes only through infra itself
-    { component: 'langfuse', mode: 'install' }, // not available yet
+    { component: 'booking', mode: 'install' }, // not available yet
     { component: 'smtp', mode: 'skip' }, // base changes require infra
     { component: 'nope', mode: 'install' },
   ]) {

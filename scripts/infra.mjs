@@ -247,6 +247,9 @@ export function validateAnswers(a) {
         `${at}: the staff sign-in gate needs a publicly trusted HTTPS certificate`,
       );
     }
+    if (c.id === 'langfuse' && ca.mode === 'install') {
+      need(a.tls !== 'internal', 'Langfuse sign-in needs a publicly trusted HTTPS certificate.');
+    }
     for (const r of c.requires?.[ca.mode] ?? []) {
       const [id, mode] = r.split(':');
       need(modeOf(a, byId[id]) === mode, `${at}: ${ca.mode} needs ${id} ${mode}`);
@@ -286,6 +289,13 @@ function sameDbhubInstance(mode, url, current) {
   return Boolean(origin && origin === URL.parse(current.DBHUB_URL ?? '')?.origin);
 }
 
+function changedLangfuseHost(ca, current) {
+  return (
+    modesOf(current.STACK_MODES).langfuse !== 'connect' ||
+    ca.LANGFUSE_HOST !== current.LANGFUSE_HOST
+  );
+}
+
 function changedBackupHost(ca, current) {
   return (
     ca.BACKUP_S3_ENDPOINT !== current.BACKUP_S3_ENDPOINT ||
@@ -316,6 +326,14 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     const mode = modeOf(a, c);
     // ORGFOLD-98: leave manually managed overlays alone until the operator opts in.
     if (c.id === 'backups' && mode === 'skip' && modesOf(current.STACK_MODES).backups !== 'connect')
+      continue;
+    // Keep hand-managed worker credentials until the wizard takes over.
+    if (
+      c.id === 'langfuse' &&
+      mode === 'skip' &&
+      !a.components?.langfuse &&
+      !['install', 'connect'].includes(modesOf(current.STACK_MODES).langfuse)
+    )
       continue;
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
@@ -355,6 +373,7 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     }
     const settings =
       (c.id === 'backups' && changedBackupHost(ca, current)) ||
+      (c.id === 'langfuse' && changedLangfuseHost(ca, current)) ||
       (c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)) ||
       (c.id === 'dbhub' && !sameDbhubInstance(mode, ca.DBHUB_URL, current))
         ? {}
@@ -1029,6 +1048,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
         secrets[f.key] === undefined &&
         (!current[f.key] ||
           (c.id === 'backups' && changedBackupHost(ca, current)) ||
+          (c.id === 'langfuse' && changedLangfuseHost(ca, current)) ||
           (c.id === 'solidtime' && !sameSolidtimeInstance(ca.mode, ca.SOLIDTIME_URL, current)) ||
           (c.id === 'dbhub' && !sameDbhubInstance(ca.mode, ca.DBHUB_URL, current)) ||
           !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))

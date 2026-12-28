@@ -159,3 +159,16 @@ new instance 24 s (restore 14 s of it).
   a 24 GB box by memory, but Langfuse's own guidance is at least 4 cores / 16 GiB and it calls a
   single-container ClickHouse "development only"; at real traffic give it its own host. Whether
   the S tier runs it at all is an open owner decision (ADR 0009).
+
+  [Wizard setup](setup.md#llm-tracing-with-langfuse) budgets 1,946 MiB. The production
+  `llmops` profile uses a dedicated `langfuse` role and database on the stack's Postgres,
+  Redis database 1 and the `langfuse` bucket for events and media. The [backup overlay](backups.md)
+  covers Postgres and that bucket. Trace history lives on the separate `clickhousedata`
+  volume and needs its own backup. Keep the encrypted env with the salt, encryption key
+  and original project keys even when disabling the profile. Re-enabling reuses them.
+
+  For both install and connect, deploy derives the worker's trace endpoint and Basic auth
+  header from `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Local
+  ingestion stays on the Compose network. Only worker traces switch destinations. Metrics
+  and API traces still use the configured collector. Skipping restores any trace overrides
+  saved separately in the encrypted env. Browser feedback uses separate build settings.

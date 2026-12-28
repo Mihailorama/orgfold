@@ -30,12 +30,13 @@ def test_parse_plan_keeps_only_catalog_actions_that_change_something():
                 {"component": "crm", "mode": "install"},
                 {"component": "crm", "mode": "install"},  # duplicate
                 {"component": "vault", "mode": "install"},  # already so
+                {"component": "langfuse", "mode": "install"},
             ],
         }
     )
     assert parse_plan(f"```json\n{text}\n```", CATALOG, parse_modes(MODES)) == (
         "Plan.",
-        [{"component": "crm", "mode": "install"}],
+        [{"component": "crm", "mode": "install"}, {"component": "langfuse", "mode": "install"}],
     )
     assert parse_plan("no json", CATALOG, {}) is None
     assert parse_plan('{"actions": []}', CATALOG, {}) is None  # no reply
@@ -51,7 +52,7 @@ def test_parse_modes():
         {"component": "docmost", "mode": "install"},
         {"component": "core", "mode": "skip"},
         {"component": "postgres", "mode": "connect"},
-        {"component": "langfuse", "mode": "install"},
+        {"component": "booking", "mode": "install"},
         {"component": "crm", "mode": "unsupported"},
         {"component": "crm", "mode": "install"},  # conflicts with connect
     ],

@@ -185,7 +185,7 @@ const snapshots = `save_config() (
   umask 077
   archive=$1
   set -- compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh sites
-  for f in compose.backup.yaml infra/backup infra/otel infra/grafana ${paperclipFiles.join(' ')}; do
+  for f in compose.backup.yaml infra/backup infra/otel infra/grafana infra/langfuse ${paperclipFiles.join(' ')}; do
     if [ -e "$f" ]; then set -- "$@" "$f"; fi
   done
   tar --exclude='*.next' -cf "$archive.next" secrets.env release.env "$@"
@@ -219,7 +219,7 @@ restore_config() (
     rm -f compose.backup.yaml
     find infra/backup -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   fi
-  for dir in infra/otel infra/grafana; do
+  for dir in infra/otel infra/grafana infra/langfuse; do
     if [ -d "$from/$dir" ]; then
       mkdir -p "$dir"
       find "$dir" -depth -mindepth 1 -print | while IFS= read -r f; do
@@ -629,6 +629,16 @@ ${log('rollback')}`);
 }
 
 const profiles = cfg('COMPOSE_PROFILES', '').split(',');
+const modes = new Set((env.STACK_MODES ?? '').split(','));
+// Override only worker traces at deploy time. Skip restores any hand-set OTLP settings in SOPS.
+const langfuseTraces = {};
+if (modes.has('langfuse:install') || modes.has('langfuse:connect')) {
+  const { LANGFUSE_HOST: host, LANGFUSE_PUBLIC_KEY: pk, LANGFUSE_SECRET_KEY: sk } = env;
+  if (!host || !pk || !sk) die('Configure the Langfuse host and both project keys.');
+  const basic = Buffer.from(`${pk}:${sk}`).toString('base64');
+  langfuseTraces.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = `${host}/api/public/otel/v1/traces`;
+  langfuseTraces.OTEL_EXPORTER_OTLP_TRACES_HEADERS = `Authorization=Basic%20${basic},x-langfuse-ingestion-version=4`;
+}
 const installsPaperclip = profiles.includes('paperclip');
 if (
   cfg('COMPOSE_FILE', '')
@@ -682,10 +692,9 @@ const runtime = Object.assign(
   {},
   // Compose reads this dotenv file before interpolating the service's environment.
   Object.fromEntries(
-    Object.entries({ ...companyMail, ...paperclipStorage }).map(([key, value]) => [
-      key,
-      JSON.stringify(value.replaceAll('$', () => '$$')),
-    ]),
+    Object.entries({ ...companyMail, ...paperclipStorage, ...langfuseTraces }).map(
+      ([key, value]) => [key, JSON.stringify(value.replaceAll('$', () => '$$'))],
+    ),
   ),
   staff?.secrets,
   env.STAFF_AGENT_SEATS ? { STAFF_RUNTIME_OWNERS_VERSION: '1' } : {},
@@ -696,6 +705,7 @@ const replacedMailKeys = new Set([
   ...docmostMailKeys,
   ...Object.keys(companyMail),
   ...Object.keys(paperclipStorage),
+  ...Object.keys(langfuseTraces),
 ]);
 const withoutOldMail = revisionSecrets
   .split('\n')
@@ -737,23 +747,24 @@ if (profiles.includes('booking')) {
 }
 // Caddy sites of the enabled on-box profiles (deploy/sites/<profile>.caddy).
 // Read monitoring config from the pinned release, including its dashboard set.
-const monitoringDirs = [
-  'infra/otel',
-  'infra/grafana/dashboards',
-  'infra/grafana/provisioning/dashboards',
-];
+const monitoringDirs = [];
 if (profiles.includes('observability')) {
-  for (const dir of monitoringDirs) {
-    for (const name of releaseFiles(dir)) {
-      const file = `${dir}/${name}`;
-      FILES[file] = file;
-    }
-  }
+  monitoringDirs.push(
+    'infra/otel',
+    'infra/grafana/dashboards',
+    'infra/grafana/provisioning/dashboards',
+  );
   FILES['infra/grafana/datasources.prod.yaml'] = 'infra/grafana/datasources.prod.yaml';
+}
+if (profiles.includes('llmops')) monitoringDirs.push('infra/langfuse');
+for (const dir of monitoringDirs) {
+  for (const name of releaseFiles(dir)) {
+    const file = `${dir}/${name}`;
+    FILES[file] = file;
+  }
 }
 const availableSites = releaseFiles('deploy/sites');
 const deployComponents = JSON.parse(releaseFile('config/components.json')).components;
-const modes = new Set((env.STACK_MODES ?? '').split(','));
 const proxyProfiles = deployComponents
   .filter((c) => c.connectProxy && modes.has(`${c.id}:connect`))
   .map((c) => c.install.profile);
@@ -790,7 +801,7 @@ ${
 }
 trap 'exit 2' EXIT
 umask 022
-mkdir -p infra/backup/bin ${profiles.includes('observability') ? monitoringDirs.map(q).join(' ') : ''}
+mkdir -p infra/backup/bin ${monitoringDirs.map(q).join(' ')}
 ${Object.entries(FILES)
   .map(([to, from]) =>
     put(`${to}.next`, to === 'compose.yaml' && staff ? staff.compose : releaseFile(from)),

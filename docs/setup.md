@@ -106,6 +106,7 @@ on the server, **connect** one you already have, or **skip** it.
 | Backups   | -                                       | Private off-site S3 bucket for Postgres and files       | No automatic backups         |
 | Analytics | Umami (`analytics`), `umami.<domain>`   | PostHog key and host                                    | off                          |
 | LLM       | -                                       | Provider API, CLI subscription or separate GPU endpoint | AI features off              |
+| Langfuse  | `llmops` at `langfuse.<domain>`         | HTTPS address and both project keys                     | No Langfuse traces           |
 | Vault     | Vaultwarden (`vault`), `vault.<domain>` | Bitwarden Cloud or your Vaultwarden                     | -                            |
 | CRM       | Twenty (`crm`), `crm.<domain>`          | your Twenty: address and API key                        | no CRM                       |
 
@@ -116,6 +117,30 @@ the hostname, HTTPS port, region, bucket name, addressing style and two access k
 no manually configured overlay, setup warns and deploys with `--skip-backup`. For managed
 Postgres, configure recovery with your database provider.
 [ORGFOLD-86 · Off-site backups](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/)
+
+### LLM tracing with Langfuse
+
+Run `pnpm run infra -- add langfuse` after base setup. **Skip** is the default.
+
+**Install** needs local Postgres and SeaweedFS. Point `langfuse.<app domain>` at the server
+and use publicly trusted HTTPS for the app and Langfuse. Sign in through Orgfold as an
+operator with two-factor authentication. Setup creates the project and its keys automatically.
+Allow about 1.9 GiB of extra RAM in the plan. The three persistent services have a combined
+4 GiB ceiling. See [sizing and storage](STACK.md#llm-ops-tiers-adr-0009).
+
+**Connect** uses an existing project. Enter its HTTPS origin without a trailing slash,
+then its public and secret keys. Both keys stay out of the answers file. For unattended
+setup, supply `components.langfuse.mode=connect` and `components.langfuse.LANGFUSE_HOST`
+in the answers and pass `INFRA_LANGFUSE_PUBLIC_KEY` and `INFRA_LANGFUSE_SECRET_KEY` securely.
+Changing the origin requires both keys again.
+
+Both modes send worker traces to Langfuse. PostHog runs independently. When data must stay
+on the server, choose **Install** and leave PostHog off. Setup and `pnpm run infra -- verify`
+check `/api/public/health`, send one empty span named `orgfold.selfcheck` through the worker's
+OTLP exporter and look up its trace ID in the project. This check makes no model call.
+[🟡 P1 · ORGFOLD-86 · Langfuse setup](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/)
+
+### Application storage
 
 For managed **application S3**, enter the complete endpoint, including any path prefix, for example
 `https://storage.example.com/storage/v1/s3`. Enter the complete browser upload endpoint too.
@@ -187,8 +212,8 @@ from the deployed Orgfold page after the gateway reload.
 [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 
 See [config/components.json](../config/components.json) for other components.
-Entries marked `available: false` are still pending. The plan shows the RAM
-the choices reserve (`mem_limit` sums from [STACK.md](STACK.md)) against the server's RAM. The limits
+Entries marked `available: false` are still pending. The plan compares the choices with the
+server's RAM using `mem_limit` sums or measured usage for Langfuse ([STACK.md](STACK.md)). The limits
 are ceilings: idle use is about a third of them, so a sum above the server's RAM is a recommendation
 to grow, not a stop. Start on the server you have; when load or new components need more, resize it
 at your provider (the data stays on its disk) or run a heavy component (CRM, support) on a second
@@ -278,7 +303,8 @@ or resolve a conflict with Caddy on 80 or 443. See [server installation defaults
 7. **Verify**: the deploy's health probe through Caddy, then each component's check on the
    server: `python -m worker.selfcheck s3` (put/get/delete), `smtp` (one test mail to the sender
    address, only on the first run, when the SMTP settings change, or with `--mail`), `llm` (a one-token call through the AI gateway, logged in `ai_calls`), Postgres,
-   Umami and Vaultwarden health, and `pgbackrest check` for connected backups.
+   Umami and Vaultwarden health, Langfuse health and a synthetic trace, and
+   `pgbackrest check` for connected backups.
    `pnpm run infra -- verify` runs them again any time. The LLM
    check needs an organization (the call is billed to it): sign up, then
    `pnpm run infra -- verify --org <organization id>`.
@@ -300,7 +326,8 @@ pnpm run infra -- plan                             # what a run would change; to
 
 `--rotate` accepts only keys the server applies again (`install.rotate` in the catalog):
 `BETTER_AUTH_SECRET`, `DATABASE_URL` (the migration sets the role's password), `VAULT_DB_PASSWORD`
-and `UMAMI_DB_PASSWORD` (their one-shots set it), `UMAMI_APP_SECRET`. It refuses the rest:
+and `UMAMI_DB_PASSWORD` (their one-shots set it), `UMAMI_APP_SECRET`, `LANGFUSE_DB_PASSWORD`,
+`SSO_LANGFUSE_SECRET` and `LANGFUSE_NEXTAUTH_SECRET`. It refuses the rest:
 `POSTGRES_PASSWORD` (Postgres keeps its first password: `ALTER ROLE postgres` first, then edit the
 env with `sops edit`), `UMAMI_ADMIN_PASSWORD` (change it in Umami), `WEBHOOK_ENCRYPTION_KEYS`
 (add a key in front instead, docs/public-api.md), the S3 keys. Settings you added by hand
