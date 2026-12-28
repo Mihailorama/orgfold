@@ -165,9 +165,29 @@ test('Stack prepares plans and provides setup instructions for the active organi
     has: page.locator(`#connect-${id}-POSTHOG_KEY`),
   });
   await card.getByLabel(/PostHog project API key/).fill('phc_e2e');
+  const planUrl = `/api/admin/stack/plans/${id}`;
+  const saving = page.waitForResponse(`**${planUrl}/connect/analytics`);
   await card.getByRole('button', { name: 'Save' }).click();
+  const { revision } = await (await saving).json();
   const actions = page.getByRole('list', { name: 'Actions' }).filter({ has: card });
   await expect(actions.getByText('Ready to connect')).toBeVisible();
+
+  // Change the saved plan outside this page after the operator has reviewed it.
+  const origin = new URL(page.url()).origin;
+  const edited = await page.request.put(`${planUrl}/connect/analytics`, {
+    headers: { origin },
+    data: { values: { POSTHOG_KEY: 'phc_other' } },
+  });
+  expect(edited.ok()).toBe(true);
+  const approving = page.waitForResponse(`**${planUrl}/approve`);
+  const item = page.getByRole('listitem').filter({ has: page.locator(`#stack-plan-${id}`) });
+  await item.getByRole('button', { name: 'Approve plan' }).click();
+  const approval = await approving;
+  expect(approval.request().postDataJSON()).toEqual({ revision });
+  expect(approval.status()).toBe(409);
+  await expect(
+    page.getByText('The plan changed. Reload the page and review it again.'),
+  ).toBeVisible();
 
   // A response from a dismissed dialog must leave a newly opened dialog in place.
   const planPath = '**/api/admin/stack/plans';
@@ -231,7 +251,6 @@ test('Stack prepares plans and provides setup instructions for the active organi
   await expect(page.getByRole('dialog', { name: 'Connect n8n' })).toBeVisible();
 
   // Simulate the previous organization and membership arriving after the session switched.
-  const origin = new URL(page.url()).origin;
   const previousOrg = await page.request.get('/api/auth/organization/get-full-organization');
   const previousMember = await page.request.get('/api/auth/organization/get-active-member');
   expect(previousOrg.ok()).toBe(true);

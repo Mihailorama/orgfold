@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { oauthRefreshToken, schema, stackPlans, staffToolGrants, user } from '@app/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -154,8 +155,10 @@ async function loadSolidtimeReport() {
   return report;
 }
 
+const PlanRevision = z.hex().length(64);
 const Plan = z.object({
   id: z.string(),
+  revision: PlanRevision,
   request: z.string(),
   status: z.enum(['drafting', 'ready', 'failed', 'off', 'approved', 'applying', 'applied']),
   reply: z.string().nullable(),
@@ -167,17 +170,27 @@ const Plan = z.object({
   appliedAt: z.string().nullable(),
 });
 type PlanRow = typeof stackPlans.$inferSelect;
-const toPlan = (p: PlanRow): z.infer<typeof Plan> => ({
-  id: p.id,
-  request: p.request,
-  status: p.applyRunId ? 'applying' : (p.status as z.infer<typeof Plan>['status']),
-  reply: p.reply,
-  actions: toActions(p.actions ?? [], p.connect ?? {}),
-  current: p.stackVersion === stackVersion(),
-  createdAt: iso(p.createdAt) ?? '',
-  approvedAt: iso(p.approvedAt),
-  appliedAt: iso(p.appliedAt),
-});
+const toPlan = (p: PlanRow): z.infer<typeof Plan> => {
+  const actions = toActions(p.actions ?? [], p.connect ?? {});
+  // Bind the displayed defaults and the stored ciphertext. Different keys can share a hint.
+  const revision = createHash('sha256')
+    .update(
+      JSON.stringify([p.id, p.stackVersion, p.status, p.request, p.reply, actions, p.connect]),
+    )
+    .digest('hex');
+  return {
+    id: p.id,
+    revision,
+    request: p.request,
+    status: p.applyRunId ? 'applying' : (p.status as z.infer<typeof Plan>['status']),
+    reply: p.reply,
+    actions,
+    current: p.stackVersion === stackVersion(),
+    createdAt: iso(p.createdAt) ?? '',
+    approvedAt: iso(p.approvedAt),
+    appliedAt: iso(p.appliedAt),
+  };
+};
 
 /** STACK_MODES=postgres:install,smtp:connect,... (written by scripts/infra.mjs). */
 export function parseModes(raw: string | undefined) {
@@ -623,7 +636,8 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         tags: ['admin'],
         hide: true,
         params: Id,
-        response: { 200: Plan, 401: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+        body: z.object({ revision: PlanRevision }),
+        response: { 200: Plan, 400: ErrorBody, 401: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
     async (req) => {
@@ -640,17 +654,18 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           .where(eq(stackPlans.id, req.params.id))
           .for('update');
         if (!plan) throw httpError(404, 'no such plan');
-        if (
-          plan.stackVersion !== stackVersion() ||
-          (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION)
-        ) {
+        const reviewed = toPlan(plan);
+        if (!reviewed.current || (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION)) {
           throw httpError(409, 'the stack changed since this plan was made: ask again');
         }
         if (plan.status !== 'ready' || !plan.actions?.length) {
           throw httpError(409, 'only a ready plan with actions can be approved');
         }
+        if (req.body.revision !== reviewed.revision) {
+          throw httpError(409, 'The plan changed. Reload the page and review it again.');
+        }
         const connect = structuredClone(plan.connect ?? {});
-        for (const action of toActions(plan.actions, connect)) {
+        for (const action of reviewed.actions) {
           for (const field of action.fields) {
             if (field.entered !== null) continue;
             if (field.default === null || field.secret || field.default.includes('{')) {

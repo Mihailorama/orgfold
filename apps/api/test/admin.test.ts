@@ -493,10 +493,11 @@ describe('stack (docs/admin.md "Stack")', () => {
     ).toBe(403);
     const made = await post(op, '/api/admin/stack/plans', { request: 'We need a CRM' });
     expect(made.statusCode).toBe(201);
-    const plan = made.json() as { id: string; status: string; current: boolean };
+    const plan = made.json() as { id: string; revision: string };
     expect(plan).toMatchObject({ status: 'drafting', current: true, actions: [] });
-    const approve = (browser = op) => post(browser, `/api/admin/stack/plans/${plan.id}/approve`);
-    expect((await approve()).statusCode).toBe(409); // still drafting
+    const approve = (revision: string, browser = op) =>
+      post(browser, `/api/admin/stack/plans/${plan.id}/approve`, { revision });
+    expect((await approve(plan.revision)).statusCode).toBe(409); // still drafting
 
     // What the worker writes (services/worker-py/tests/test_stack.py covers the agent).
     const ready = (stackVersion = process.env.STACK_MODES ?? '') =>
@@ -504,28 +505,34 @@ describe('stack (docs/admin.md "Stack")', () => {
         .update(stackPlans)
         .set({ status: 'ready', actions: [{ component: 'crm', mode: 'install' }], stackVersion })
         .where(eq(stackPlans.id, plan.id));
+    const plans = async () =>
+      (await get(op, '/api/admin/stack/plans')).json<{ id: string; revision: string }[]>();
+    const review = async () => (await plans()).find((p) => p.id === plan.id)!.revision;
     await ready('core:install');
-    expect((await approve()).json()).toEqual({
+    const previous = await review();
+    expect((await approve(previous)).json()).toEqual({
       error: 'the stack changed since this plan was made: ask again',
     });
+    // Same actions re-planned for the current stack still need a new review.
     await ready();
+    expect((await approve(previous)).statusCode).toBe(409);
+    const revision = await review();
     const signedIn = (at: Date) =>
       db.update(session).set({ createdAt: at }).where(eq(session.userId, op.id));
     await signedIn(new Date(Date.now() - 20 * 60_000));
-    expect((await approve()).statusCode).toBe(401);
+    expect((await approve(revision)).statusCode).toBe(401);
     await signedIn(new Date());
     // Both sessions are fresh, but only one completed the second step.
     expect((await get(beforeEnrolment, '/api/admin/me')).statusCode).toBe(200);
-    const unverified = await approve(beforeEnrolment);
+    const unverified = await approve(revision, beforeEnrolment);
     expect(unverified.statusCode).toBe(401);
     expect(unverified.json()).toEqual({
       error: 'approving needs a recent sign-in: sign in again, then approve',
     });
-    const ok = await approve();
+    const ok = await approve(revision);
     expect(ok.json()).toMatchObject({ status: 'approved', current: true });
-    expect((await approve()).statusCode).toBe(409); // once
-    const list = (await get(op, '/api/admin/stack/plans')).json() as { id: string }[];
-    expect(list[0]?.id).toBe(plan.id);
+    expect((await approve(revision)).statusCode).toBe(409); // once
+    expect((await plans())[0]?.id).toBe(plan.id);
     const rows = await withOperatorRead(db, (tx) =>
       tx.select().from(auditLog).where(eq(auditLog.target, plan.id)),
     );
@@ -603,22 +610,41 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(same.statusCode).toBe(409);
   });
 
+  it('rejects approval after another session replaces a key with the same visible suffix', async () => {
+    const made = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'connect' });
+    const path = `/api/admin/stack/plans/${made.json().id}`;
+    const save = (browser: Browser, key: string) =>
+      call(browser, 'PUT', `${path}/connect/crm`, {
+        values: { TWENTY_API_URL: 'https://crm.example.com', TWENTY_API_KEY: key },
+      });
+    const reviewed = await save(op, 'local-dev-first-key');
+    const changed = await save(beforeEnrolment, 'local-dev-other-key');
+    expect(reviewed.statusCode).toBe(200);
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json().actions).toEqual(reviewed.json().actions);
+    const approve = (revision: string) => post(op, `${path}/approve`, { revision });
+    const stale = await approve(reviewed.json().revision);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error).toMatch(/plan changed/i);
+    expect((await post(op, `${path}/approve`)).statusCode).toBe(400);
+    expect((await approve(changed.json().revision)).json()).toMatchObject({ status: 'approved' });
+  });
+
   it('claims an approved plan once across CLI processes and locks its connection fields', async () => {
     const made = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'connect' });
     expect(made.statusCode).toBe(201);
     const plan = made.json() as { id: string };
     const enter = (values: object) =>
       call(op, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/crm`, { values });
-    expect(
-      (
-        await enter({
-          TWENTY_API_URL: 'https://crm.example.com',
-          TWENTY_API_KEY: 'local-dev-twenty-key',
-        })
-      ).statusCode,
-    ).toBe(200);
-    // Changed after approval: approved again before it can run.
-    await db.update(stackPlans).set({ status: 'approved' }).where(eq(stackPlans.id, plan.id));
+    const saved = await enter({
+      TWENTY_API_URL: 'https://crm.example.com',
+      TWENTY_API_KEY: 'local-dev-twenty-key',
+    });
+    expect(saved.statusCode).toBe(200);
+    const approval = await post(op, `/api/admin/stack/plans/${plan.id}/approve`, {
+      revision: saved.json().revision,
+    });
+    expect(approval.statusCode).toBe(200);
     const cli = stackCli;
     const approved = await cli('get', plan.id);
     const otherId = randomUUID();
@@ -670,7 +696,9 @@ describe('stack (docs/admin.md "Stack")', () => {
       payload: { values: { POSTHOG_KEY: 'phc_fixture_test_key' } },
     });
     expect(input.statusCode, input.body).toBe(200);
-    const approved = await post(op, `/api/admin/stack/plans/${id}/approve`);
+    const approved = await post(op, `/api/admin/stack/plans/${id}/approve`, {
+      revision: input.json().revision,
+    });
     expect(approved.statusCode, approved.body).toBe(200);
     const [stored] = await db.select().from(stackPlans).where(eq(stackPlans.id, id));
     expect(stored?.connect?.analytics?.POSTHOG_HOST).toEqual({ value: 'https://eu.i.posthog.com' });

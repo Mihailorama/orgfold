@@ -62,6 +62,7 @@ type Component = {
 type Offer = { name: string; url: string; free: string; checked: string };
 type Plan = {
   id: string;
+  revision: string;
   request: string;
   status: 'drafting' | 'ready' | 'failed' | 'off' | 'approved' | 'applying' | 'applied';
   reply: string | null;
@@ -1139,7 +1140,7 @@ function PlanSection({
           <ul className="divide-y" aria-label="Plans">
             {plans.data.map((p) => (
               <PlanItem
-                key={p.id}
+                key={`${p.id}:${p.status === 'ready' && p.current}`}
                 plan={p}
                 byId={byId}
                 shouldFocus={p.id === focusedPlan}
@@ -1154,7 +1155,7 @@ function PlanSection({
 }
 
 function PlanItem({
-  plan,
+  plan: latest,
   byId,
   shouldFocus,
   onDone,
@@ -1165,13 +1166,20 @@ function PlanItem({
   onDone: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
+  // Poll for status changes without swapping a ready plan under the operator's cursor.
+  const [review, setReview] = useState(latest);
+  const plan = latest.status === 'ready' && latest.current ? review : latest;
   const title = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (shouldFocus) title.current?.focus();
   }, [shouldFocus]);
   const [stale, setStale] = useState(false);
   const approve = useMutation({
-    mutationFn: () => api<Plan>(`/api/admin/stack/plans/${plan.id}/approve`, { method: 'POST' }),
+    mutationFn: (revision: string) =>
+      api<Plan>(`/api/admin/stack/plans/${plan.id}/approve`, {
+        method: 'POST',
+        json: { revision },
+      }),
     onSuccess: onDone,
     onError: (e) => (e.message === NOT_FRESH ? setStale(true) : toast.error(e.message)),
   });
@@ -1202,7 +1210,10 @@ function PlanItem({
               c={byId.get(a.component)}
               planId={plan.id}
               editable={open && plan.current}
-              onDone={onDone}
+              onDone={(saved) => {
+                setReview(saved);
+                return onDone();
+              }}
             />
           ))}
         </ol>
@@ -1213,7 +1224,11 @@ function PlanItem({
         </p>
       )}
       {plan.status === 'ready' && plan.current && plan.actions.length > 0 && (
-        <Button size="sm" onClick={() => approve.mutate()} disabled={approve.isPending}>
+        <Button
+          size="sm"
+          onClick={() => approve.mutate(plan.revision)}
+          disabled={approve.isPending}
+        >
           Approve plan
         </Button>
       )}
@@ -1263,7 +1278,7 @@ function ActionCard({
   c: Component | undefined;
   planId: string;
   editable: boolean;
-  onDone: () => Promise<unknown>;
+  onDone: (saved: Plan) => Promise<unknown>;
 }) {
   const title = c?.title ?? action.component;
   const missing = action.fields.filter((f) => !f.entered && !f.default).length;
@@ -1306,7 +1321,7 @@ function ConnectForm({
   action: Plan['actions'][number];
   title: string;
   planId: string;
-  onDone: () => Promise<unknown>;
+  onDone: (saved: Plan) => Promise<unknown>;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const save = useMutation({
@@ -1315,9 +1330,9 @@ function ConnectForm({
         method: 'PUT',
         json: { values: Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim())) },
       }),
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       setValues({});
-      await onDone();
+      await onDone(saved);
       toast('Saved. Keys are encrypted and never shown again.');
     },
     onError: (e) => toast.error(e.message),
