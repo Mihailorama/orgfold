@@ -105,7 +105,7 @@ on the server, **connect** one you already have, or **skip** it.
 | S3        | SeaweedFS (`s3` profile), `s3.<domain>` | endpoint, bucket, keys (AWS, R2, ...)                   | -                            |
 | SMTP      | -                                       | `SMTP_URL`, verified sender                             | First sign-in via setup link |
 | Backups   | -                                       | Private off-site S3 bucket for Postgres and files       | No automatic backups         |
-| Support   | Chatwoot CE at `support.<domain>`        | Chatwoot HTTPS address, agent token and webhook secret | Skip the service desk        |
+| Support   | Chatwoot CE at `support.<domain>`       | Chatwoot HTTPS address, agent token and webhook secret  | Skip the service desk        |
 | Analytics | Umami (`analytics`), `umami.<domain>`   | PostHog key and host                                    | off                          |
 | LLM       | -                                       | Provider API, CLI subscription or separate GPU endpoint | AI features off              |
 | Vault     | Vaultwarden (`vault`), `vault.<domain>` | Bitwarden Cloud or your Vaultwarden                     | -                            |

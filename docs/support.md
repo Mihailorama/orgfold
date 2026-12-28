@@ -27,14 +27,14 @@ tracker item closed or released ──webhook──> POST /api/hooks/{plane,gith
   -> private note in every linked conversation (+ optional customer message)
 ```
 
-| Piece                  | Where                                                          |
-| ---------------------- | -------------------------------------------------------------- |
-| Help menu + widget     | `apps/web/src/lib/support.ts`, `HelpMenu` in `pages/shell.tsx` |
-| Widget identity (HMAC) | `GET /api/support/identity` (`apps/api/src/routes/support.ts`) |
-| Webhook receivers      | `POST /api/hooks/chatwoot`, `/plane`, `/github` (same file)    |
-| Triage + return path   | `services/worker-py/worker/support.py`, `workflows.py`         |
-| Tracker (one client)   | `services/worker-py/worker/tracker.py`                         |
-| Prompts (versioned)    | `prompts/support.triage/system.v1.md`, `duplicate.v1.md`       |
+| Piece                  | Where                                                             |
+| ---------------------- | ----------------------------------------------------------------- |
+| Help menu + widget     | `apps/web/src/lib/support.ts`, `HelpMenu` in `pages/shell.tsx`    |
+| Widget identity (HMAC) | `GET /api/support/identity` (`apps/api/src/routes/support.ts`)    |
+| Webhook receivers      | `POST /api/hooks/chatwoot`, `/plane`, `/github` (same file)       |
+| Triage + return path   | `services/worker-py/worker/support.py`, `workflows.py`            |
+| Tracker (one client)   | `services/worker-py/worker/tracker.py`                            |
+| Prompts (versioned)    | `prompts/support.triage/system.v1.md`, `duplicate.v1.md`          |
 | Containers             | `support` profile in `compose.prod.yaml` and `docker-compose.yml` |
 
 ## Production setup
