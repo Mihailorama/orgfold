@@ -9,7 +9,7 @@ export type Skill = {
   href: string;
 };
 
-const repo = 'https://github.com/Mihailorama/saas-agent-starter/blob/main';
+const repo = 'https://github.com/Mihailorama/orgfold/blob/main';
 
 /** Ours: `.claude/commands/<name>.md`, MIT-0 like the rest of the repository. */
 export const ownSkills: Skill[] = [

@@ -15,7 +15,7 @@ const siteUrl = new URL(env.SITE_URL || 'http://localhost:4321');
 /** Path the site is served under: "/" on its own host, "/repo/" on GitHub Pages. */
 export const base = siteUrl.pathname.replace(/\/?$/, '/');
 
-const repo = 'https://github.com/Mihailorama/saas-agent-starter';
+const repo = 'https://github.com/Mihailorama/orgfold';
 /** "Booking a demo" page (same env as the app, docs/crm.md), behind the `booking` flag. */
 const booking =
   isEnabled('booking') && env.VITE_BOOKING_ORIGIN && env.VITE_BOOKING_LINK
@@ -23,10 +23,10 @@ const booking =
     : undefined;
 
 export const site = {
-  /** Brand on the page. The repository and packages keep their names until the rename. */
+  /** Brand on the page. */
   name: 'Orgfold',
-  /** The repository's current name, for schema.org alternateName and llms.txt. */
-  repoName: 'saas-agent-starter',
+  /** The repository's current name, for schema.org alternateName. */
+  repoName: 'orgfold',
   tagline: 'an agentic organization in a box',
   description:
     'Orgfold is an open-source agentic organization in a box: sign-in, billing, CRM, support, analytics, an AI gateway and deploys, built for coding agents.',
@@ -69,7 +69,7 @@ export const site = {
     /** Publisher shown in the footer and schema.org; set SITE_ORG_NAME for your product. */
     name: env.SITE_ORG_NAME || 'Orgfold',
     /** Profiles that identify the publisher (LinkedIn, GitHub, X...): schema.org sameAs. */
-    sameAs: ['https://github.com/Mihailorama/saas-agent-starter'] as string[],
+    sameAs: [repo],
   },
 };
 

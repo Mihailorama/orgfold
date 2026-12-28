@@ -9,7 +9,7 @@ new.
 ## Once: add the starter as a remote
 
 ```sh
-git remote add starter https://github.com/Mihailorama/saas-agent-starter.git
+git remote add starter https://github.com/Mihailorama/orgfold.git
 git fetch starter --tags
 ```
 
