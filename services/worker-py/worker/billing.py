@@ -363,9 +363,9 @@ class BillingEvent:
     periodStart: str | None = None
     periodEnd: str | None = None
     cancelAtPeriodEnd: bool | None = None
-    amount: int | None = None  # payment.succeeded: minor units
+    amount: int | None = None  # receipt in minor units, never the pack grant
     invoiceId: str | None = None
-    referrerOrgId: str | None = None  # referral.converted (docs/growth.md)
+    referrerOrgId: str | None = None  # older referral workflow histories
     seats: int | None = None
     contractRef: str | None = None
 

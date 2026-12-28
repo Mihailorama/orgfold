@@ -53,6 +53,7 @@ def purchase(org: str) -> BillingEvent:
         contour="en",
         eventId=f"cs_{uuid.uuid4().hex}",
         type="credits.purchased",
+        amount=1190,  # receipt including tax, the grant must still be the plan's 1000
         orgId=org,
         occurredAt=datetime.now(UTC).isoformat(),
         planId="prepaid",

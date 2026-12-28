@@ -44,7 +44,7 @@
       "expires": "2027-05-31"
     },
     "referrals": {
-      "description": "Referral links (settings page, `?ref=` on sign-up) with a first-payment discount for the referred organization and a reward for the referrer (docs/growth.md). With DUB_API_KEY, Dub Partners runs them.",
+      "description": "Referral links (settings page, `?ref=` on sign-up) with in-app rewards for both organizations on the first payment (docs/growth.md). With DUB_API_KEY, Dub Partners runs them.",
       "owner": "@mihailorama",
       "default": false,
       "expires": "2027-05-31"

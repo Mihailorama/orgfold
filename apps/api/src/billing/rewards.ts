@@ -42,6 +42,7 @@ export const TRIGGERS = [
   'org.profile_completed',
   'invitation.accepted',
   'referral.converted',
+  'referral.welcome',
 ] as const;
 export type Trigger = (typeof TRIGGERS)[number];
 const Rule = z
@@ -61,9 +62,9 @@ export const RewardsConfig = z
   .object({
     version: z.number().int(),
     rules: z.array(Rule),
-    /** Referrals (docs/growth.md): the referred customer's discount and a fraud guard. */
+    /** Referrals (docs/growth.md): optional checkout discount and fraud guard. */
     referral: z
-      .object({ couponId: z.string().min(1), blockSameEmailDomain: z.boolean() })
+      .object({ couponId: z.string().min(1).optional(), blockSameEmailDomain: z.boolean() })
       .optional(),
   })
   .refine((c) => new Set(c.rules.map((r) => r.id)).size === c.rules.length, 'duplicate rule id');

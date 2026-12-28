@@ -28,15 +28,21 @@ export function dub() {
     /** The signup, attributed to the click Dub put in `?dub_id=`; the org is Dub's customer. */
     trackLead: (clickId: string, orgId: string) =>
       call('/track/lead', { clickId, eventName: 'Sign up', customerExternalId: orgId }),
-    trackSale: (s: { orgId: string; amount: number; currency: string; invoiceId?: string }) =>
+    trackSale: (s: {
+      orgId: string;
+      amount: number;
+      currency: string;
+      provider: string;
+      invoiceId: string;
+    }) =>
       call('/track/sale', {
         customerExternalId: s.orgId,
         amount: s.amount,
         currency: s.currency.toLowerCase(),
         eventName: 'Invoice paid',
         leadEventName: 'Sign up',
-        paymentProcessor: 'stripe',
-        invoiceId: s.invoiceId ?? null,
+        paymentProcessor: s.provider === 'stripe' ? 'stripe' : 'custom',
+        invoiceId: s.invoiceId,
       }),
   };
 }

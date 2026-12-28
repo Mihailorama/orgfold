@@ -152,7 +152,9 @@ instead of a checkout. Seats and projects beyond the plan: "Adjust limits" in th
 - `{"model": "contract", "provider": "manual"}`: invoiced outside any payment provider (your
   accounting, bank transfer). The operator sets it on the organization page in the console
   (`PUT /api/admin/orgs/:id/contract`: plan, currency, contract reference, period; reason
-  required; audit row `operator.contract.set`). It is refused (409) while the organization has an
+  required; audit row `operator.contract.set`). For [referrals](growth.md#referrals), an operator
+  can confirm an invoice payment with `paidAmount` in major units of the contract currency.
+  Leave it out for an unpaid contract. The request is refused (409) while the organization has an
   active or past-due subscription with another provider, so nobody is billed twice. In the same
   transaction the console starts `ContractPeriodWorkflow` (`billing-contract-<org>-<period end>`),
   a durable Temporal timer; if Temporal is down nothing is saved. At the period end the
