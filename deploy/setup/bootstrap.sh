@@ -50,8 +50,11 @@ firewall_ports() {
         sub(/^.*:/, "", port)
         rule = port "/" proto
         if (!docker) print "  listener " rule " (" addr ")"
-        # Loopback stays local. Never suggest a public allow rule for it.
-        if (addr ~ /^(127\.|\[::1\](:|%))/) return 0
+        # DHCP clients, loopback and link-local sockets need no public allow rule.
+        if (!docker && (rule == "68/udp" || rule == "546/udp")) return 0
+        sub(/%[^]:]+/, "", addr)
+        if (addr ~ /^(127\.|169\.254\.|\[::1\]:)/) return 0
+        if (tolower(addr) ~ /^\[?fe[89ab][0-9a-f]:/) return 0
         if (rule in defaults || (!docker && rule in host)) return 0
         seen[rule] = 1
         if (!(rule in approved)) missing[rule] = 1

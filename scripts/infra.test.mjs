@@ -1160,6 +1160,39 @@ const firewall = (vars = {}) =>
     },
   });
 
+test('bootstrap accepts a fresh Ubuntu 24.04 server without extra public ports', () => {
+  const result = firewall({
+    SSHD_DUMP: 'port 22',
+    SOCKET_LISTEN: 'Listen=[::]:22 (Stream)',
+    SS_LISTEN: `udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*
+udp UNCONN 0 0 127.0.0.54:53 0.0.0.0:*
+udp UNCONN 0 0 127.0.0.1:323 0.0.0.0:*
+udp UNCONN 0 0 [::1]:323 [::]:*
+udp UNCONN 0 0 0.0.0.0%eth0:68 0.0.0.0:*
+udp UNCONN 0 0 [fe80::1%eth0]:546 [::]:*
+tcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*
+tcp LISTEN 0 4096 127.0.0.54:53 0.0.0.0:*
+tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*
+tcp LISTEN 0 4096 [::]:22 [::]:*`,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), '22/tcp 80/tcp 443/tcp 443/udp');
+});
+
+test('bootstrap ignores DHCP and link-local listeners but checks interface-bound services', () => {
+  const SS_LISTEN = `udp UNCONN 0 0 0.0.0.0:68 0.0.0.0:*
+udp UNCONN 0 0 [::]:546 [::]:*
+tcp LISTEN 0 128 169.254.1.2%eth0:8080 0.0.0.0:*
+tcp LISTEN 0 128 [febf::1%eth0]:8080 [::]:*`;
+  const local = firewall({ SS_LISTEN });
+  assert.equal(local.status, 0, local.stderr);
+  const scoped = firewall({
+    SS_LISTEN: `${SS_LISTEN}\ntcp LISTEN 0 128 0.0.0.0%eth0:68 0.0.0.0:*`,
+  });
+  assert.notEqual(scoped.status, 0);
+  assert.match(scoped.stderr, /Needs approval: 68\/tcp/);
+});
+
 test('bootstrap stops before ufw unless every extra listener is approved by port and protocol', () => {
   const SS_LISTEN = `udp UNCONN 0 0 0.0.0.0:51820 0.0.0.0:*
 udp UNCONN 0 0 [::]:51820 [::]:*
