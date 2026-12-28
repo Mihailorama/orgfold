@@ -149,6 +149,10 @@ const backupKeys = {
   BACKUP_S3_ACCESS_KEY_ID: 'local-dev-repository-id',
   BACKUP_S3_SECRET_ACCESS_KEY: 'local-dev-repository-key',
 };
+const stripeKeys = {
+  STRIPE_SECRET_KEY: 'sk_test_local_fixture',
+  STRIPE_WEBHOOK_SECRET: 'whsec_local_fixture',
+};
 
 test('ORGFOLD-162: DBHub owns a separate reader, copy and bearer token across install/connect', () => {
   const component = catalog.find(({ id }) => id === 'dbhub');
@@ -553,6 +557,9 @@ case "$command" in
   *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
   *'backup pgbackrest check'*) echo check-backup >> "$ORGFOLD_TEST_DIR/trace";;
+  *'api/src api node --input-type=module-typescript'*)
+    cmp - apps/api/src/billing-selfcheck.ts
+    echo check-billing >> "$ORGFOLD_TEST_DIR/trace";;
   *'tar -'*'-C "$scratch"'*) sh -c "$command";;
   *'sh -s')
     script=$(cat)
@@ -599,7 +606,7 @@ esac`,
       ],
       {
         encoding: 'utf8',
-        input: Object.entries(backupKeys)
+        input: Object.entries({ ...backupKeys, ...stripeKeys })
           .map(([k, v]) => `${k}=${v}\n`)
           .join(''),
         env: {
@@ -670,8 +677,10 @@ esac`,
   assert.match(repeated.stderr, /no backups configured .*--skip-backup/);
   assert.match(stage, /backup skipped \(--skip-backup\)/);
   assert.ok(!trace().includes('check-backup'));
+  assert.ok(!trace().includes('check-billing'));
   assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
   setup.components.backups = backups;
+  setup.components.billing = { mode: 'connect', BILLING_CONTOUR: 'en' };
   writeFileSync(answersFile, JSON.stringify(setup));
   writeFileSync(join(dir, 'remote-scripts'), '');
   const changedBuildArgs = apply('pass', false, 'https://new.example.test');
@@ -679,9 +688,14 @@ esac`,
   const connected = readFileSync(join(dir, 'remote-scripts'), 'utf8');
   assert.doesNotMatch(connected + changedBuildArgs.stderr, /--skip-backup/);
   assert.match(connected, /backup\.sh diff/);
-  assert.deepEqual(trace().slice(-3), ['check-backup', 'verify', 'accept']);
+  assert.deepEqual(trace().slice(-4), ['check-backup', 'verify', 'check-billing', 'accept']);
   assert.match(readFileSync(envFile, 'utf8'), /^COMPOSE_FILE=compose.yaml:compose.backup.yaml$/m);
-  for (const value of Object.values(backupKeys))
+  assert.ok(
+    changedBuildArgs.stdout.includes(
+      `Stripe webhook: https://${a.domain}/api/billing/webhooks/stripe`,
+    ),
+  );
+  for (const value of Object.values({ ...backupKeys, ...stripeKeys }))
     assert.ok(
       !(
         changedBuildArgs.stdout +
@@ -822,7 +836,7 @@ test('render: secrets generated once, kept, rotated on request; derived values f
   // the console's stack page reads how each component runs; every available one is listed
   assert.match(
     env.STACK_MODES,
-    /^core:install,postgres:install,s3:install,smtp:connect,.*crm:skip,wiki:skip$/,
+    /^core:install,postgres:install,s3:install,smtp:connect,.*crm:skip,wiki:skip,billing:skip$/,
   );
   assert.equal(env.DEPLOY_HOST, 'deploy@203.0.113.10');
   assert.match(env.BETTER_AUTH_SECRET, /^[0-9a-f]{64}$/);
@@ -869,7 +883,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip, billing skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
@@ -1399,6 +1413,103 @@ esac
     readFileSync(probeFile, 'utf8'),
     readFileSync('apps/api/src/tawk-selfcheck.ts', 'utf8'),
   );
+});
+
+test('ORGFOLD-167: setup asks for Stripe secrets only on the Stripe contour', () => {
+  const component = catalog.find((c) => c.id === 'billing');
+  assert.equal(component.group, 'base');
+  assert.equal(component.plan, false);
+  assert.deepEqual(component.modes, ['skip', 'connect']);
+  assert.deepEqual(Object.keys(component.providers), ['stripe', 'manual']);
+  const a = answers();
+  const legacy = { BILLING_CONTOUR: 'custom', ...stripeKeys };
+  const skipped = render(a, legacy, { secrets }).env;
+  for (const [k, v] of Object.entries(legacy)) assert.equal(skipped[k], v);
+
+  const billing = { mode: 'connect' };
+  a.components.billing = billing;
+  const prompts = connectionFields(component, billing);
+  assert.equal(prompts.next().value.key, 'BILLING_CONTOUR');
+  billing.BILLING_CONTOUR = 'en';
+  assert.deepEqual(
+    [...prompts].filter((f) => f.secret).map((f) => f.key),
+    Object.keys(stripeKeys),
+  );
+  assert.deepEqual(validateAnswers(a), []);
+  assert.deepEqual(render(a, {}, { secrets }).missing, Object.keys(stripeKeys));
+  const out = render(a, {}, { secrets: { ...secrets, ...stripeKeys } });
+  assert.deepEqual(out.invalid, []);
+  assert.equal(out.env.BILLING_CONTOUR, 'en');
+  const again = render(a, out.env);
+  const review = installationReview({ a, current: {}, next: out.env });
+  assert.ok(review.includes('Billing (Stripe)'));
+  const printed =
+    review + plan({ a, current: {}, next: out.env, ...out }) + summary(a, out.env, 'v1');
+  for (const [key, value] of Object.entries(stripeKeys)) {
+    assert.equal(again.env[key], value);
+    assert.ok(!printed.includes(value));
+    assert.deepEqual(render(a, out.env, { secrets: { [key]: '' } }).invalid, [key]);
+  }
+  const disabled = render(answers(), out.env).env;
+  assert.equal(disabled.BILLING_CONTOUR, undefined);
+  billing.BILLING_CONTOUR = 'manual';
+  assert.deepEqual(validateAnswers(a), []);
+  assert.deepEqual(
+    [...connectionFields(component, billing)].map((f) => f.key),
+    ['BILLING_CONTOUR'],
+  );
+  const manual = render(a, out.env, { secrets: stripeKeys });
+  assert.deepEqual(manual.missing, []);
+  assert.equal(manual.env.BILLING_CONTOUR, 'manual');
+  assert.doesNotMatch(summary(a, manual.env, 'v1'), /webhooks\/stripe/);
+  for (const key of Object.keys(stripeKeys)) {
+    assert.equal(disabled[key], undefined);
+    assert.equal(manual.env[key], undefined);
+  }
+  for (const mode of ['connect', 'skip']) {
+    a.components.billing = { ...billing, mode, ...stripeKeys };
+    for (const key of Object.keys(stripeKeys))
+      assert.ok(validateAnswers(a).some((error) => error.includes(key)));
+  }
+  a.components.billing = { mode: 'connect', BILLING_CONTOUR: 'unknown' };
+  assert.match(validateAnswers(a).join(), /BILLING_CONTOUR/);
+});
+
+test('ORGFOLD-167: verify reads Stripe prices and signs a no-op webhook without leaking errors', () => {
+  const probe = readFileSync('apps/api/src/billing-selfcheck.ts', 'utf8');
+  const fixture = `
+    import { stripeProvider } from './billing/stripe.ts';
+    const adapter = stripeProvider({
+      contour: 'en', secretKey: 'sk_test_local_fixture', webhookSecret: 'whsec_local_fixture',
+    });
+    globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      if (req.method === 'GET' && req.url === 'https://api.stripe.com/v1/prices?limit=1') {
+        if (req.headers.get('authorization') !== 'Bearer sk_test_local_fixture')
+          return Response.json({ error: { message: 'private error' } }, { status: 401 });
+        return Response.json({ object: 'list', data: [] });
+      }
+      if (req.method !== 'POST' || req.url !== 'http://127.0.0.1:3000/api/billing/webhooks/stripe')
+        throw new Error('unexpected request');
+      const events = await adapter.webhook({ body: await req.text(), headers: Object.fromEntries(req.headers) });
+      return Response.json({ received: events.length });
+    };
+  `;
+  const run = (env) => {
+    const result = spawnSync(process.execPath, ['--input-type=module-typescript'], {
+      cwd: 'apps/api/src',
+      input: fixture + probe,
+      encoding: 'utf8',
+      env,
+    });
+    assert.equal(result.stdout + result.stderr, '');
+    return result.status;
+  };
+  const stripe = { BILLING_CONTOUR: 'en', ...stripeKeys };
+  assert.equal(run(stripe), 0);
+  assert.equal(run({ ...stripe, STRIPE_SECRET_KEY: 'sk_test_invalid' }), 1);
+  assert.equal(run({ ...stripe, STRIPE_WEBHOOK_SECRET: 'whsec_invalid' }), 1);
+  assert.equal(run({ BILLING_CONTOUR: 'manual' }), 0);
 });
 
 test('ORGFOLD-86: the wizard connects off-site S3 and preserves the repository key', () => {

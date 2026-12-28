@@ -48,6 +48,13 @@ const read = (f) => readFileSync(join(ROOT, f), 'utf8');
 export const catalog = JSON.parse(read('config/components.json')).components;
 const byId = Object.fromEntries(catalog.map((c) => [c.id, c]));
 const models = JSON.parse(read('config/ai-models.json'));
+const billingContours = JSON.parse(read('config/plans.json')).contours;
+const billingProvider = (ca) => billingContours[ca?.BILLING_CONTOUR]?.provider;
+const billingLabels = byId.billing.providers;
+function stripeWebhook(a, env) {
+  const port = env.HTTPS_PORT || '443';
+  return `Stripe webhook: https://${a.domain}${port === '443' ? '' : `:${port}`}/api/billing/webhooks/stripe`;
+}
 const UPSTREAM = 'ghcr.io/mihailorama/orgfold'; // until a fork has its own release (the repo was saas-agent-starter up to v0.2.0)
 const SOPS_PLACEHOLDER = 'age1replace-with-your-public-key';
 const LABEL = {
@@ -124,8 +131,12 @@ export const modeOf = (a, c) =>
 const runsLocally = (c, mode) => mode === 'install' || (c.id === 'backups' && mode === 'connect');
 const hasBackups = (env) => env.COMPOSE_FILE?.split(':').includes('compose.backup.yaml');
 
-/** Allowed values of the LLM fields, from config/ai-models.json. */
+/** Select only providers and models configured in this checkout. */
 function choices(key, ca) {
+  if (key === 'BILLING_CONTOUR')
+    return Object.keys(billingLabels).flatMap((provider) =>
+      Object.keys(billingContours).filter((id) => billingContours[id].provider === provider),
+    );
   if (key === 'AI_CONTOUR') return Object.keys(models.contours);
   const rows = (models.contours[ca.AI_CONTOUR] ?? []).filter((r) => {
     const p = models.providers[r.provider];
@@ -166,11 +177,16 @@ export function expandField(f, ca) {
     ...('apiKeyEnv' in p ? [{ ...f, key: `${env}_API_KEY` }] : []),
   ];
 }
-// ORGFOLD-142: @apiKey depends on the provider selected earlier in the same wizard.
-export function* connectionFields(c, ca) {
+// Keep inactive provider secrets out of answers and remove them when changing providers.
+function* fields(c, ca = {}) {
   for (const field of c.connect ?? []) yield* expandField(field, ca);
 }
-const fields = (c, ca) => connectionFields(c, ca ?? {});
+// ORGFOLD-142: @apiKey depends on the provider selected earlier in the same wizard.
+export function* connectionFields(c, ca) {
+  for (const f of fields(c, ca)) {
+    if (!f.provider || f.provider === billingProvider(ca)) yield f;
+  }
+}
 
 export function validateAnswers(a) {
   const errors = [];
@@ -314,8 +330,12 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   const profiles = [];
   for (const c of catalog) {
     const mode = modeOf(a, c);
-    // ORGFOLD-98: leave manually managed overlays alone until the operator opts in.
-    if (c.id === 'backups' && mode === 'skip' && modesOf(current.STACK_MODES).backups !== 'connect')
+    // Leave pre-wizard backup and billing settings alone until the operator opts in.
+    if (
+      ['backups', 'billing'].includes(c.id) &&
+      mode === 'skip' &&
+      modesOf(current.STACK_MODES)[c.id] !== 'connect'
+    )
       continue;
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
@@ -362,7 +382,7 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     // Settings of the component set by hand (`keys`, e.g. VAULT_ADMIN_TOKEN) stay while it is on.
     if (mode !== 'skip') for (const k of c.keys ?? []) if (k in settings) env[k] = settings[k];
     if (mode !== 'connect') continue;
-    for (const f of fields(c, ca)) {
+    for (const f of connectionFields(c, ca)) {
       if (f.answerOnly) continue;
       let v = f.secret
         ? (secrets[f.key] ?? settings[f.key])
@@ -607,7 +627,11 @@ export function installationReview({ a, current, next, serverMiB, serverVcpus, d
   const installed = components
     .filter((c) => modeOf(a, c) === 'install')
     .map((c) => (c.id === 'core' ? 'Orgfold web app and background services' : c.title));
-  const connected = components.filter((c) => modeOf(a, c) === 'connect').map((c) => c.title);
+  const connected = components
+    .filter((c) => modeOf(a, c) === 'connect')
+    .map((c) =>
+      c.id === 'billing' ? `${c.title} (${billingLabels[billingProvider(next)]})` : c.title,
+    );
   const previous = modesOf(current.STACK_MODES);
   const removed = components
     .filter((c) => previous[c.id] && previous[c.id] !== 'skip' && modeOf(a, c) === 'skip')
@@ -927,7 +951,9 @@ function verify(a, env, { org, mail }) {
   let failed = 0;
   for (const [id, cmd] of checks) {
     // An approved component plan keeps its existing API image. Send the probe from this checkout.
-    const input = id === 'tawk' ? read('apps/api/src/tawk-selfcheck.ts') : undefined;
+    const input = ['tawk', 'billing'].includes(id)
+      ? read(`apps/api/src/${id}-selfcheck.ts`)
+      : undefined;
     const r = at(cmd, input);
     const last = `${r.stdout}${r.stderr}`.trim().split('\n').at(-1)?.slice(0, 160) ?? '';
     const state = r.status === 0 ? 'ok' : r.status === 3 && id !== 'smtp' ? 'skipped' : 'FAILED';
@@ -1008,7 +1034,13 @@ async function ask(a, current, secrets, only, approvedPlan) {
     for (const f of connectionFields(c, ca)) {
       if (!f.secret) {
         const list = choices(f.key, ca);
-        const label = (value) => ({ value, label: PROVIDER_LABEL[value] ?? value });
+        const label = (value) => ({
+          value,
+          label:
+            f.key === 'BILLING_CONTOUR'
+              ? billingLabels[billingContours[value].provider]
+              : (PROVIDER_LABEL[value] ?? value),
+        });
         const initial = ca[f.key] ?? f.default?.replace(/\{(\w+)\}/g, (_, k) => ca[k] ?? '');
         ca[f.key] = list
           ? ok(
@@ -1025,6 +1057,8 @@ async function ask(a, current, secrets, only, approvedPlan) {
               initial,
               f.validate,
             );
+        if (f.key === 'BILLING_CONTOUR' && billingProvider(ca) === 'stripe')
+          p.log.info(stripeWebhook(a, current));
       } else if (
         secrets[f.key] === undefined &&
         (!current[f.key] ||
@@ -1638,6 +1672,12 @@ async function main() {
 export function summary(a, env, release) {
   const by = { install: [], connect: [], skip: [] };
   for (const c of catalog.filter((c) => c.available !== false)) {
+    if (c.id === 'billing' && modeOf(a, c) === 'connect') {
+      const provider = billingProvider(a.components.billing);
+      by.connect.push(`  ${c.id.padEnd(10)} ${billingLabels[provider]}`);
+      if (provider === 'stripe') by.connect.push(`  ${stripeWebhook(a, env)}`);
+      continue;
+    }
     const where = c.id === 'core' ? `https://${a.domain} (${release})` : env[c.install?.site];
     by[modeOf(a, c)]?.push(`  ${c.id.padEnd(10)} ${c.description}${where ? `: ${where}` : ''}`);
   }
