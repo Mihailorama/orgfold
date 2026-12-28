@@ -370,7 +370,7 @@
       "tier": "optional",
       "group": "base",
       "plan": false,
-      "ask": "Set up off-site backups?",
+      "ask": "Set up off-site backups? (recommended)",
       "description": "Postgres and files in a separate S3 bucket",
       "modes": ["skip", "connect"],
       "labels": { "skip": "Skip off-site backups", "connect": "Connect an existing bucket" },
