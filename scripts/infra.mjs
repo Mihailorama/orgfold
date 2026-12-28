@@ -176,6 +176,16 @@ export function validateAnswers(a) {
   need(/^[\w.-]+$/.test(a.server?.host ?? ''), 'server.host: an IP, host name or ssh alias');
   need(name.test(a.server?.admin ?? ''), 'server.admin: root, or a user with passwordless sudo');
   need(name.test(a.server?.user ?? ''), 'server.user: name of the deploy user');
+  const keep = a.server?.keepPorts;
+  need(
+    keep === undefined ||
+      keep === '' ||
+      (typeof keep === 'string' &&
+        keep
+          .split(' ')
+          .every((p) => /^[1-9]\d{0,4}\/(tcp|udp)$/.test(p) && Number.parseInt(p, 10) <= 65535)),
+    'server.keepPorts: space-separated public ports, e.g. 51820/udp 8443/tcp',
+  );
   need(name.test(a.project ?? ''), 'project: compose project name');
   need(/^([a-z0-9-]+\.)*[a-z0-9-]+$/i.test(a.domain ?? ''), 'domain: e.g. app.example.com');
   need(a.tls === 'internal' || /^[^@\s]+@[^@\s]+$/.test(a.tls ?? ''), 'tls: e-mail or internal');
@@ -504,6 +514,7 @@ export function plan({
   );
   return [
     `Plan for ${a.env}: ${a.server.user}@${a.server.host}, https://${a.domain}, ${a.images.repo} ${release ?? a.images.version}${a.images.version === 'latest' ? ' (latest)' : ''}`,
+    ...(a.server.keepPorts ? [`  Extra public ports: ${a.server.keepPorts}`] : []),
     `  components: ${catalog
       .filter((c) => c.available !== false)
       .map((c) => `${c.id} ${modeOf(a, c)}`)
@@ -600,6 +611,7 @@ export function installationReview({ a, current, next, serverMiB, serverVcpus, d
       : ['Your email provider will send sign-in codes and team invitations.']),
     'Setup configures the firewall for SSH and web traffic. It disables SSH',
     'password sign-in after it verifies that your key works.',
+    ...(a.server.keepPorts ? [`Extra public ports: ${a.server.keepPorts}`] : []),
     ...(dnsWarning
       ? ['This private address needs name resolution or a tunnel on devices that use it.']
       : []),
@@ -752,7 +764,7 @@ async function bootstrap(a, env, interactive) {
   const port = /^port (\d+)$/m.exec(sshG(a.server.host))?.[1] ?? '';
   const step = (name, approved = '') => {
     const sh = a.server.admin === 'root' ? 'sh -s' : 'sudo -n sh -s';
-    const vars = `STEP=${name}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nCLIENT_SSH_PORT=${q(port)}\nPROVIDER_AGENTS_APPROVED=${q(approved)}\nDOCKER_PUBLIC_GUARD=${q(read('deploy/setup/docker-public-guard.sh'))}\nDOCKER_PUBLIC_GUARD_DOCKER=${q(read('deploy/setup/docker-public-guard.conf'))}\n`;
+    const vars = `STEP=${name}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nCLIENT_SSH_PORT=${q(port)}\nKEEP_PORTS=${q(a.server.keepPorts ?? '')}\nPROVIDER_AGENTS_APPROVED=${q(approved)}\nDOCKER_PUBLIC_GUARD=${q(read('deploy/setup/docker-public-guard.sh'))}\nDOCKER_PUBLIC_GUARD_DOCKER=${q(read('deploy/setup/docker-public-guard.conf'))}\n`;
     const r = ssh(admin, sh, { input: vars + read('deploy/setup/bootstrap.sh') });
     if (r.status !== 0) die(`bootstrap (${name}) failed on ${admin}; fix it and run again`);
   };
@@ -1318,6 +1330,7 @@ async function main() {
     images: { repo: UPSTREAM, version: process.env.ORGFOLD_SETUP_RELEASE ?? 'latest' },
     components: {},
   };
+  if (a.server && process.env.KEEP_PORTS !== undefined) a.server.keepPorts = process.env.KEEP_PORTS;
   // An answers file may leave the images out: the newest upstream release (docs/setup.md).
   a.images = { repo: UPSTREAM, version: 'latest', ...a.images };
   const envFile = process.env.DEPLOY_ENV_FILE ?? `deploy/env/${a.env}.enc.env`;

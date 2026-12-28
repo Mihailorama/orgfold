@@ -1145,6 +1145,84 @@ test("bootstrap keeps every SSH port open: the client's, sshd -T, ListenAddress,
   assert.equal(ports({ CLIENT_SSH_PORT: '', SSHD_DUMP: '', SOCKET_LISTEN: '' }), ''); // ufw stays off
 });
 
+const firewall = (vars = {}) =>
+  spawnSync('sh', ['deploy/setup/bootstrap.sh'], {
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      STEP: 'firewall',
+      DEPLOY_PATH: '/opt/app',
+      SSHD_DUMP: 'port 2222',
+      SOCKET_LISTEN: 'Listen=[::]:2022 (Stream)',
+      SS_LISTEN: 'tcp LISTEN 0 128 *:2222 *:*',
+      DOCKER_PS: '',
+      ...vars,
+    },
+  });
+
+test('bootstrap stops before ufw unless every extra listener is approved by port and protocol', () => {
+  const SS_LISTEN = `udp UNCONN 0 0 0.0.0.0:51820 0.0.0.0:*
+udp UNCONN 0 0 [::]:51820 [::]:*
+tcp LISTEN 0 128 [::]:8443 [::]:*`;
+  for (const KEEP_PORTS of ['', '8443/tcp', '51820/tcp 8443/tcp']) {
+    const stopped = firewall({ SS_LISTEN, KEEP_PORTS });
+    assert.notEqual(stopped.status, 0);
+    assert.equal(stopped.stdout, '');
+    assert.match(stopped.stderr, /51820\/udp/);
+    assert.match(stopped.stderr, /8443\/tcp/);
+    assert.match(stopped.stderr, /KEEP_PORTS/);
+  }
+  const approved = { SS_LISTEN, KEEP_PORTS: '51820/udp 8443/tcp' };
+  const result = firewall(approved);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), '2022/tcp 2222/tcp 80/tcp 443/tcp 443/udp 51820/udp 8443/tcp');
+  assert.equal(firewall(approved).stdout, result.stdout);
+  assert.notEqual(
+    firewall({ ...approved, SS_LISTEN: `${SS_LISTEN}\nudp UNCONN 0 0 *:8443 *:*` }).status,
+    0,
+  );
+});
+
+test('bootstrap checks running containers even without a host socket and recognizes its own stack', () => {
+  const DOCKER_PS = 'other-site|0.0.0.0:8443->443/tcp, [::]:8443->443/tcp|/opt/other';
+  const stopped = firewall({ DOCKER_PS });
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /other-site.*8443/);
+  assert.equal(firewall({ DOCKER_PS, KEEP_PORTS: '8443/tcp' }).status, 0);
+  assert.notEqual(firewall({ DOCKER_PS: 'other-worker||' }).status, 0);
+  const rerun = firewall({
+    SS_LISTEN: `tcp LISTEN 0 128 [::]:2022 [::]:*
+tcp LISTEN 0 128 *:80 *:*
+tcp LISTEN 0 128 *:443 *:*
+udp UNCONN 0 0 *:443 *:*
+udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*
+tcp LISTEN 0 128 [::1]:5432 [::]:*`,
+    DOCKER_PS: 'app-api-1|3000/tcp|/opt/app\napp-caddy-1|0.0.0.0:80->80/tcp|/opt/app',
+  });
+  assert.equal(rerun.status, 0, rerun.stderr);
+  assert.equal(rerun.stdout.trim(), '2022/tcp 2222/tcp 80/tcp 443/tcp 443/udp');
+});
+
+test('bootstrap and the wizard validate keepPorts before changing the firewall', () => {
+  const a = answers();
+  a.server.keepPorts = '51820/udp 8443/tcp';
+  assert.deepEqual(validateAnswers(a), []);
+  const out = render(a);
+  assert.match(installationReview({ a, current: {}, next: out.env }), /51820\/udp 8443\/tcp/);
+  assert.match(plan({ a, current: {}, next: out.env, ...out }), /51820\/udp 8443\/tcp/);
+  for (const bad of ['0/tcp', '65536/udp', '22', '1:2/tcp', '443/tcp\nany', '*', '123/sctp']) {
+    a.server.keepPorts = bad;
+    assert.match(validateAnswers(a).join('\n'), /keepPorts/);
+    const invalid = firewall({ KEEP_PORTS: bad });
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /Invalid KEEP_PORTS/);
+  }
+  const stale = firewall({ KEEP_PORTS: '8888/tcp' });
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stderr, /No extra listener or publication for 8888\/tcp/);
+  assert.notEqual(firewall({ SSHD_DUMP: '', SOCKET_LISTEN: '', KEEP_PORTS: '2222/tcp' }).status, 0);
+});
+
 test('a missing env file never mints new live secrets', () => {
   const at = { envExists: false, envFile: 'deploy/env/production.enc.env' };
   assert.equal(freshEnvError({ ...at, savedAnswers: false, serverHasEnv: false }), undefined); // first run
