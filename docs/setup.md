@@ -83,7 +83,8 @@ Setup asks only for the base. Add other components later from Stack or with
    `internal` for an intranet that trusts Caddy's local CA.
 5. Postgres and S3 (install on the server or connect yours). Connect mail now or choose
    **Do it later** and use the one-time owner setup link. With Postgres on the server, you can
-   also connect [off-site backups](backups.md#connect-a-bucket-in-setup). Enter secrets in hidden fields.
+   also connect [off-site backups](backups.md#connect-a-bucket-in-setup) and install Chatwoot.
+   You can connect an existing desk with either database choice. Enter secrets in hidden fields.
 6. For a new interactive setup, the default is to build API, worker and web images from the
    checkout's committed Git revision on the target server (ORGFOLD-134). Commit product
    changes before setup. The installer transfers the committed source over SSH and records
@@ -104,6 +105,7 @@ on the server, **connect** one you already have, or **skip** it.
 | S3        | SeaweedFS (`s3` profile), `s3.<domain>` | endpoint, bucket, keys (AWS, R2, ...)                   | -                            |
 | SMTP      | -                                       | `SMTP_URL`, verified sender                             | First sign-in via setup link |
 | Backups   | -                                       | Private off-site S3 bucket for Postgres and files       | No automatic backups         |
+| Support   | Chatwoot CE at `support.<domain>`        | Chatwoot HTTPS address, agent token and webhook secret | Skip the service desk        |
 | Analytics | Umami (`analytics`), `umami.<domain>`   | PostHog key and host                                    | off                          |
 | LLM       | -                                       | Provider API, CLI subscription or separate GPU endpoint | AI features off              |
 | Vault     | Vaultwarden (`vault`), `vault.<domain>` | Bitwarden Cloud or your Vaultwarden                     | -                            |
@@ -116,6 +118,15 @@ the hostname, HTTPS port, region, bucket name, addressing style and two access k
 no manually configured overlay, setup warns and deploys with `--skip-backup`. For managed
 Postgres, configure recovery with your database provider.
 [ORGFOLD-86 · Off-site backups](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/)
+
+For **Service desk (Chatwoot)**, choose install or connect during setup or run
+`pnpm run infra -- add support` later. Setup defaults to skip. The wizard manages these
+credentials outside Stack plans. Install requires the on-server Postgres, DNS for
+`support.<domain>` and 2,048 MiB for Rails and Sidekiq. Allow for a Postgres restart when
+enabling pgvector. With managed S3, provision a private bucket for the desk first.
+Follow [first-admin setup and webhook wiring](support.md#production-setup) before sending
+traffic to the desk. Use the same guide to connect an existing desk.
+[🟡 P1 · ORGFOLD-166 · Service desk setup](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-166/)
 
 For managed **application S3**, enter the complete endpoint, including any path prefix, for example
 `https://storage.example.com/storage/v1/s3`. Enter the complete browser upload endpoint too.
@@ -271,14 +282,15 @@ or resolve a conflict with Caddy on 80 or 443. See [server installation defaults
    API), then the after-deploy steps: Umami's default `admin`/`umami` login is replaced by
    `UMAMI_ADMIN_PASSWORD`; until then its site answers 503 (`sites/umami.ready` opens it).
 6. **Vault**: with the vault installed or connected and `node scripts/vault.mjs status` unlocked,
-   generated values except the backup passphrase go to the item `app/<env>` (`put`, or `replace` after a
+   generated values except the backup passphrase and Chatwoot secrets go to the item `app/<env>` (`put`, or `replace` after a
    rotation). You approve each in your terminal; values travel on stdin only. The answers file
    keeps a fingerprint per saved key (`vaultPushed`, a truncated SHA-256, never a value), so a
    run that stopped early saves the rest next time.
 7. **Verify**: the deploy's health probe through Caddy, then each component's check on the
    server: `python -m worker.selfcheck s3` (put/get/delete), `smtp` (one test mail to the sender
    address, only on the first run, when the SMTP settings change, or with `--mail`), `llm` (a one-token call through the AI gateway, logged in `ai_calls`), Postgres,
-   Umami and Vaultwarden health, and `pgbackrest check` for connected backups.
+   Umami and Vaultwarden health, Chatwoot's `/api` database and queue status, and
+   `pgbackrest check` for connected backups.
    `pnpm run infra -- verify` runs them again any time. The LLM
    check needs an organization (the call is billed to it): sign up, then
    `pnpm run infra -- verify --org <organization id>`.
@@ -299,8 +311,8 @@ pnpm run infra -- plan                             # what a run would change; to
 ```
 
 `--rotate` accepts only keys the server applies again (`install.rotate` in the catalog):
-`BETTER_AUTH_SECRET`, `DATABASE_URL` (the migration sets the role's password), `VAULT_DB_PASSWORD`
-and `UMAMI_DB_PASSWORD` (their one-shots set it), `UMAMI_APP_SECRET`. It refuses the rest:
+`BETTER_AUTH_SECRET`, `DATABASE_URL` (the migration sets the role's password), `VAULT_DB_PASSWORD`,
+`CHATWOOT_DB_PASSWORD` and `UMAMI_DB_PASSWORD` (their one-shots set it), `UMAMI_APP_SECRET`. It refuses the rest:
 `POSTGRES_PASSWORD` (Postgres keeps its first password: `ALTER ROLE postgres` first, then edit the
 env with `sops edit`), `UMAMI_ADMIN_PASSWORD` (change it in Umami), `WEBHOOK_ENCRYPTION_KEYS`
 (add a key in front instead, docs/public-api.md), the S3 keys. Settings you added by hand

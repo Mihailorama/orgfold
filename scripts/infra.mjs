@@ -228,6 +228,10 @@ export function validateAnswers(a) {
       continue;
     }
     const at = `components.${c.id}`;
+    if (c.id === 'support') {
+      for (const key of c.keys.filter((k) => /TOKEN|PASSWORD/.test(k)))
+        need(ca[key] === undefined, `${at}.${key}: a secret, never in answers`);
+    }
     for (const [key, template] of Object.entries(c.install?.env ?? {})) {
       if (/\{(?:hex:\d+|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY)\}/.test(template))
         need(ca[key] === undefined, `${at}.${key}: a secret, never in answers`);
@@ -286,6 +290,19 @@ function sameDbhubInstance(mode, url, current) {
   return Boolean(origin && origin === URL.parse(current.DBHUB_URL ?? '')?.origin);
 }
 
+function changedDesk(ca, current) {
+  const previous = modesOf(current.STACK_MODES).support;
+  if (ca.mode === 'install')
+    return (
+      previous === 'connect' ||
+      (current.CHATWOOT_URL && current.CHATWOOT_URL !== byId.support.install.env.CHATWOOT_URL)
+    );
+  return (
+    previous !== 'connect' ||
+    URL.parse(ca.CHATWOOT_PUBLIC_URL)?.origin !== URL.parse(current.CHATWOOT_PUBLIC_URL)?.origin
+  );
+}
+
 function changedBackupHost(ca, current) {
   return (
     ca.BACKUP_S3_ENDPOINT !== current.BACKUP_S3_ENDPOINT ||
@@ -317,6 +334,12 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     // ORGFOLD-98: leave manually managed overlays alone until the operator opts in.
     if (c.id === 'backups' && mode === 'skip' && modesOf(current.STACK_MODES).backups !== 'connect')
       continue;
+    // Keep an existing manually connected desk until setup takes ownership.
+    if (c.id === 'support') {
+      if (mode === 'skip' && !['install', 'connect'].includes(modesOf(current.STACK_MODES).support))
+        continue;
+      owned.add('VITE_CHATWOOT_BASE_URL').add('SUPPORT_ORIGINS');
+    }
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
     for (const f of fields(c, ca)) owned.add(f.key);
@@ -355,18 +378,24 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     }
     const settings =
       (c.id === 'backups' && changedBackupHost(ca, current)) ||
+      (c.id === 'support' && changedDesk(ca, current)) ||
       (c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)) ||
       (c.id === 'dbhub' && !sameDbhubInstance(mode, ca.DBHUB_URL, current))
         ? {}
         : current;
     // Settings of the component set by hand (`keys`, e.g. VAULT_ADMIN_TOKEN) stay while it is on.
     if (mode !== 'skip') for (const k of c.keys ?? []) if (k in settings) env[k] = settings[k];
-    if (mode !== 'connect') continue;
+    // The new desk issues agent and webhook secrets only after first-admin setup.
+    const newDesk = c.id === 'support' && mode === 'install';
+    if (newDesk && current.CHATWOOT_STORAGE_BUCKET)
+      env.CHATWOOT_STORAGE_BUCKET = current.CHATWOOT_STORAGE_BUCKET;
+    if (mode !== 'connect' && !newDesk) continue;
     for (const f of fields(c, ca)) {
-      if (f.answerOnly) continue;
+      if (f.answerOnly || (newDesk && !f.secret)) continue;
       let v = f.secret
         ? (secrets[f.key] ?? settings[f.key])
         : (ca[f.key] ?? (f.default === undefined ? undefined : expand(f.default)));
+      if (newDesk && !v) continue;
       if (c.id === 's3' && f.key === 'S3_PUBLIC_ORIGIN') {
         // A managed S3 endpoint can include a path. CSP needs its origin, while the signer
         // must still receive the full endpoint. Keep accepting existing answers files.
@@ -385,6 +414,16 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
       )
         invalid.push(f.key);
       else env[f.key] = v;
+    }
+  }
+  if (modeOf(a, byId.support) !== 'skip' && env.CHATWOOT_PUBLIC_URL) {
+    const url = URL.parse(env.CHATWOOT_PUBLIC_URL);
+    if (!url) invalid.push('CHATWOOT_PUBLIC_URL');
+    else {
+      env.CHATWOOT_PUBLIC_URL = url.origin;
+      env.CHATWOOT_URL ??= url.origin;
+      env.VITE_CHATWOOT_BASE_URL = url.origin;
+      env.SUPPORT_ORIGINS = url.origin;
     }
   }
   // A model set here (`add llm`, --yes) also runs the stack console's agent, when the registry
@@ -945,7 +984,10 @@ export const fingerprint = (v) => createHash('sha256').update(v).digest('hex').s
 function vaultPush(a, env, generated) {
   a.vaultPushed ??= {};
   const pending = generated.filter(
-    (k) => k !== 'BACKUP_ENCRYPTION_PASSPHRASE' && a.vaultPushed[k] !== fingerprint(env[k]),
+    (k) =>
+      k !== 'BACKUP_ENCRYPTION_PASSPHRASE' &&
+      !k.startsWith('CHATWOOT_') &&
+      a.vaultPushed[k] !== fingerprint(env[k]),
   );
   if (!pending.length) return;
   if (spawnSync('node', ['scripts/vault.mjs', 'status'], { stdio: 'ignore' }).status !== 0) {
@@ -1029,6 +1071,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
         secrets[f.key] === undefined &&
         (!current[f.key] ||
           (c.id === 'backups' && changedBackupHost(ca, current)) ||
+          (c.id === 'support' && changedDesk(ca, current)) ||
           (c.id === 'solidtime' && !sameSolidtimeInstance(ca.mode, ca.SOLIDTIME_URL, current)) ||
           (c.id === 'dbhub' && !sameDbhubInstance(ca.mode, ca.DBHUB_URL, current)) ||
           !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))

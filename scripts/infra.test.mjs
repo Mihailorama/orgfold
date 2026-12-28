@@ -736,6 +736,7 @@ test('the catalog covers every prod profile and example.env key', () => {
     'pii',
     'llm-cli',
     'booking',
+    'support',
     'crm',
     'gate',
     'openhands',
@@ -869,7 +870,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, support skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
@@ -1401,6 +1402,129 @@ esac
   );
 });
 
+test('ORGFOLD-166: setup installs Chatwoot and keeps credentials scoped to one desk', () => {
+  const support = catalog.find((c) => c.id === 'support');
+  assert.equal(support.group, 'base');
+  assert.equal(support.plan, false);
+  assert.equal(support.modes[0], 'skip');
+  assert.equal(spawnSync('sh', ['-n', '-c', support.verify]).status, 0);
+  const a = answers();
+  a.components.support = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const first = render(a, {}, { secrets });
+  assert.deepEqual(first.missing, []);
+  const { env } = first;
+  assert.match(env.COMPOSE_PROFILES, /\bsupport\b/);
+  assert.equal(env.CHATWOOT_URL, 'http://chatwoot:3000');
+  assert.equal(env.CHATWOOT_PUBLIC_URL, 'https://support.app.example.com');
+  assert.match(env.CHATWOOT_DB_PASSWORD, /^[a-f0-9]{48}$/);
+  assert.match(env.CHATWOOT_SECRET_KEY_BASE, /^[a-f0-9]{128}$/);
+  assert.deepEqual(render(a, env, { previous: a }).env, env);
+  const tokens = { CHATWOOT_WEBHOOK_SECRET: 'local-dev-hook', CHATWOOT_API_TOKEN: 'local-dev-bot' };
+  const wired = render(a, env, { secrets: tokens });
+  const text = plan({ a, current: env, next: wired.env, ...wired });
+  for (const key of ['CHATWOOT_DB_PASSWORD', 'CHATWOOT_SECRET_KEY_BASE', ...Object.keys(tokens)]) {
+    assert.ok(!text.includes(wired.env[key]));
+    a.components.support[key] = wired.env[key];
+    assert.match(validateAnswers(a).join(' '), /secret, never in answers/);
+    delete a.components.support[key];
+  }
+  const skipped = render(answers(), wired.env).env;
+  assert.equal(skipped.CHATWOOT_API_TOKEN, undefined);
+  assert.equal(skipped.SUPPORT_ORIGINS, undefined);
+  assert.equal(render(a, skipped).env.CHATWOOT_SECRET_KEY_BASE, env.CHATWOOT_SECRET_KEY_BASE);
+  a.components.postgres.mode = 'connect';
+  assert.match(validateAnswers(a).join(' '), /support: install needs postgres install/);
+  a.components.postgres.mode = 'install';
+  a.components.support = { mode: 'connect', CHATWOOT_PUBLIC_URL: 'https://desk.example.com/' };
+  assert.deepEqual(validateAnswers(a), []);
+  assert.deepEqual(render(a, wired.env).missing.sort(), Object.keys(tokens).sort());
+  const connected = render(a, wired.env, { secrets: tokens }).env;
+  assert.doesNotMatch(connected.COMPOSE_PROFILES, /support/);
+  assert.equal(connected.CHATWOOT_URL, 'https://desk.example.com');
+  assert.equal(connected.SUPPORT_ORIGINS, connected.CHATWOOT_URL);
+  assert.equal(connected.VITE_CHATWOOT_BASE_URL, connected.CHATWOOT_URL);
+  assert.deepEqual(render(a, connected).env, connected);
+  a.components.support.CHATWOOT_PUBLIC_URL = 'https://other.example.com';
+  assert.deepEqual(render(a, connected).missing.sort(), Object.keys(tokens).sort());
+  a.components.support.CHATWOOT_PUBLIC_URL = 'https://user@other.example.com';
+  assert.match(validateAnswers(a).join(' '), /CHATWOOT_PUBLIC_URL/);
+});
+
+test('ORGFOLD-166: Rails and Sidekiq share storage, signed hooks reach the API and replies use the public URL', () => {
+  const a = answers();
+  a.components.support = { mode: 'install' };
+  const current = {
+    CHATWOOT_API_TOKEN: 'local-dev-agent',
+    CHATWOOT_WEBHOOK_SECRET: 'local-dev-webhook',
+    CHATWOOT_HMAC_TOKEN: 'local-dev-widget',
+    PLANE_API_TOKEN: 'local-dev-tracker',
+    PLANE_PROJECT_ID: 'project',
+    PLANE_WEBHOOK_SECRET: 'local-dev-plane',
+    GITHUB_WEBHOOK_SECRET: 'local-dev-github',
+  };
+  const { env } = render(a, current, { secrets });
+  const { services } = JSON.parse(
+    execFileSync(
+      'docker',
+      ['compose', '-f', 'compose.prod.yaml', '--profile', 'support', 'config', '--format', 'json'],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          ...env,
+          IMAGE_API: 'fixture',
+          IMAGE_WEB: 'fixture',
+          IMAGE_WORKER: 'fixture',
+        },
+      },
+    ),
+  );
+  const db = services['chatwoot-db'];
+  assert.equal(db.environment.DB_NAME, 'chatwoot');
+  assert.equal(db.environment.DB_PASSWORD, env.CHATWOOT_DB_PASSWORD);
+  const prepare = services['chatwoot-prepare'];
+  assert.equal(prepare.depends_on['chatwoot-db'].condition, 'service_completed_successfully');
+  assert.equal(prepare.depends_on['chatwoot-storage'].condition, 'service_completed_successfully');
+  assert.equal(services['chatwoot-storage'].environment.S3_BUCKET, 'chatwoot');
+  assert.equal(services['chatwoot-storage'].environment.DATABASE_URL, '');
+  assert.equal(prepare.command.at(-1), 'db:chatwoot_prepare');
+  for (const name of ['chatwoot', 'chatwoot-sidekiq']) {
+    const service = services[name];
+    assert.equal(
+      service.depends_on['chatwoot-prepare'].condition,
+      'service_completed_successfully',
+    );
+    assert.match(service.image, /^chatwoot\/chatwoot:v[\d.]+-ce@sha256:[a-f0-9]{64}$/);
+    assert.equal(service.image, prepare.image);
+    assert.equal(service.environment.POSTGRES_USERNAME, 'chatwoot');
+    assert.equal(service.environment.POSTGRES_PASSWORD, db.environment.DB_PASSWORD);
+    assert.equal(service.environment.REDIS_URL, 'redis://redis:6379/2');
+    assert.equal(service.environment.STORAGE_BUCKET_NAME, 'chatwoot');
+    assert.equal(service.environment.STORAGE_ENDPOINT, env.S3_ENDPOINT);
+    assert.equal(service.environment.STORAGE_SECRET_ACCESS_KEY, env.S3_SECRET_ACCESS_KEY);
+    assert.equal(service.volumes[0].target, '/app/config/initializers/storage_proxy.rb');
+    assert.equal(service.volumes[0].read_only, true);
+    assert.equal(service.environment.FRONTEND_URL, env.CHATWOOT_PUBLIC_URL);
+    assert.equal(service.ports, undefined);
+  }
+  for (const key of [
+    'CHATWOOT_WEBHOOK_SECRET',
+    'CHATWOOT_HMAC_TOKEN',
+    'PLANE_WEBHOOK_SECRET',
+    'PLANE_PROJECT_ID',
+    'GITHUB_WEBHOOK_SECRET',
+  ])
+    assert.equal(services.api.environment[key], current[key]);
+  assert.equal(services.api.environment.CHATWOOT_API_TOKEN, undefined);
+  for (const key of ['CHATWOOT_API_TOKEN', 'PLANE_API_TOKEN', 'PLANE_PROJECT_ID'])
+    assert.equal(services.worker.environment[key], current[key]);
+  assert.equal(services.worker.environment.CHATWOOT_URL, 'http://chatwoot:3000');
+  assert.equal(services.worker.environment.CHATWOOT_PUBLIC_URL, env.CHATWOOT_PUBLIC_URL);
+  assert.equal(services.caddy.environment.CHATWOOT_PUBLIC_URL, env.CHATWOOT_PUBLIC_URL);
+  assert.equal(services.web.environment.SUPPORT_ORIGINS, env.CHATWOOT_PUBLIC_URL);
+});
+
 test('ORGFOLD-86: the wizard connects off-site S3 and preserves the repository key', () => {
   const a = answers();
   const component = catalog.find((c) => c.id === 'backups');
@@ -1461,6 +1585,7 @@ test('ORGFOLD-86: the wizard connects off-site S3 and preserves the repository k
 
 test('ORGFOLD-86: production Compose uses separate repository and application buckets', () => {
   const a = answers();
+  a.components.support = { mode: 'install' };
   a.components.backups = { ...backups, BACKUP_S3_URI_STYLE: 'host' };
   a.components.s3 = {
     mode: 'connect',
@@ -1470,7 +1595,7 @@ test('ORGFOLD-86: production Compose uses separate repository and application bu
   };
   const { env } = render(
     a,
-    { AI_CONTENT_BUCKET: 'custom-ai' },
+    { AI_CONTENT_BUCKET: 'custom-ai', CHATWOOT_STORAGE_BUCKET: 'custom-desk' },
     {
       secrets: {
         ...secrets,
@@ -1514,6 +1639,10 @@ test('ORGFOLD-86: production Compose uses separate repository and application bu
   assert.equal(sidecar.BACKUP_APP_S3_ENDPOINT, 'https://s3.eu-west-1.amazonaws.com');
   assert.equal(sidecar.BACKUP_APP_S3_ACCESS_KEY_ID, 'local-dev-source-id');
   assert.match(sidecar.BACKUP_APP_BUCKETS, /^custom-files custom-ai /);
+  assert.match(sidecar.BACKUP_APP_BUCKETS, / custom-desk /);
+  assert.equal(services.chatwoot.environment.STORAGE_BUCKET_NAME, 'custom-desk');
+  assert.equal(services['chatwoot-storage'].environment.S3_BUCKET, 'custom-desk');
+  assert.equal(services.chatwoot.environment.STORAGE_ENDPOINT, sidecar.BACKUP_APP_S3_ENDPOINT);
   const crypt = spawnSync(
     'sh',
     [

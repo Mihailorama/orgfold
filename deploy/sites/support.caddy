@@ -1,0 +1,7 @@
+{$CHATWOOT_PUBLIC_URL} {
+	tls {$CADDY_TLS}
+	import strip_gate_cookie
+	# Only the operator's SSH tunnel may reach first-admin setup (docs/support.md).
+	respond /installation/* 403
+	reverse_proxy chatwoot:3000
+}
