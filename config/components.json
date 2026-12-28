@@ -368,25 +368,75 @@
       "id": "backups",
       "title": "Backups",
       "tier": "optional",
-      "description": "pgBackRest backups to an off-site S3 (docs/backups.md)",
-      "modes": ["connect", "skip"],
-      "available": false,
-      "keys": [
-        "COMPOSE_FILE",
-        "BACKUP_S3_ENDPOINT",
-        "BACKUP_S3_REGION",
-        "BACKUP_S3_BUCKET",
-        "BACKUP_S3_URI_STYLE",
-        "BACKUP_S3_HTTPS_PORT",
-        "BACKUP_S3_CA_FILE",
-        "BACKUP_S3_ACCESS_KEY_ID",
-        "BACKUP_S3_SECRET_ACCESS_KEY",
-        "BACKUP_ENCRYPTION_PASSPHRASE",
-        "BACKUP_S3_LOCAL",
-        "BACKUP_APP_S3_ENDPOINT",
-        "BACKUP_APP_S3_ACCESS_KEY_ID",
-        "BACKUP_APP_S3_SECRET_ACCESS_KEY"
-      ]
+      "group": "base",
+      "plan": false,
+      "ask": "Set up off-site backups? (recommended)",
+      "description": "Postgres and files in a separate S3 bucket",
+      "modes": ["skip", "connect"],
+      "labels": { "skip": "Skip off-site backups", "connect": "Connect an existing bucket" },
+      "requires": { "connect": ["postgres:install"] },
+      "install": {
+        "ramMiB": 320,
+        "env": {
+          "COMPOSE_FILE": "compose.yaml:compose.backup.yaml",
+          "BACKUP_S3_LOCAL": "0",
+          "BACKUP_S3_CA_FILE": "/etc/ssl/certs/ca-certificates.crt",
+          "BACKUP_ENCRYPTION_PASSPHRASE": "{hex:32}",
+          "BACKUP_APP_S3_ENDPOINT": "{S3_ENDPOINT}",
+          "BACKUP_APP_S3_REGION": "{S3_REGION}",
+          "BACKUP_APP_S3_ACCESS_KEY_ID": "{S3_ACCESS_KEY_ID}",
+          "BACKUP_APP_S3_SECRET_ACCESS_KEY": "{S3_SECRET_ACCESS_KEY}"
+        },
+        "retain": ["BACKUP_ENCRYPTION_PASSPHRASE"]
+      },
+      "connect": [
+        {
+          "key": "BACKUP_S3_ENDPOINT",
+          "prompt": "Backup S3 hostname without https:// or a path",
+          "secret": false,
+          "validate": "^[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+$"
+        },
+        {
+          "key": "BACKUP_S3_HTTPS_PORT",
+          "prompt": "HTTPS port",
+          "secret": false,
+          "default": "443",
+          "validate": "^(?:[1-9]\\d{0,3}|[1-5]\\d{4}|6[0-4]\\d{3}|65[0-4]\\d{2}|655[0-2]\\d|6553[0-5])$"
+        },
+        {
+          "key": "BACKUP_S3_REGION",
+          "prompt": "Backup bucket region",
+          "secret": false,
+          "default": "us-east-1",
+          "validate": "^[a-zA-Z0-9-]+$"
+        },
+        {
+          "key": "BACKUP_S3_BUCKET",
+          "prompt": "Private bucket dedicated to this installation",
+          "secret": false,
+          "validate": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+        },
+        {
+          "key": "BACKUP_S3_URI_STYLE",
+          "prompt": "Bucket addressing style (host for AWS, path for most other providers)",
+          "secret": false,
+          "default": "path",
+          "validate": "^(host|path)$"
+        },
+        {
+          "key": "BACKUP_S3_ACCESS_KEY_ID",
+          "prompt": "Backup access key ID",
+          "secret": true,
+          "validate": "^[^$\\s'\"\\\\]+$"
+        },
+        {
+          "key": "BACKUP_S3_SECRET_ACCESS_KEY",
+          "prompt": "Backup secret access key",
+          "secret": true,
+          "validate": "^[^$\\s'\"\\\\]+$"
+        }
+      ],
+      "verify": "docker compose exec -T backup pgbackrest check >/dev/null 2>&1 || exit 1"
     },
     {
       "id": "ops",

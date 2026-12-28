@@ -19,7 +19,16 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   executable('sops', 'for arg do input=$arg; done; cat "$input"');
   executable(
     'docker',
-    `case "$1 $2" in
+    `case "$*" in
+  'compose ps -q --status running backup') if [ -f running-backup ]; then echo running; fi;;
+  'compose build backup') grep -qx 'COMPOSE_FILE=compose.yaml:compose.backup.yaml' .env;;
+  'compose up '*pushgateway' backup') echo start >> backup.log; touch running-backup;;
+  'compose exec -T backup /backup/bin/backup.sh diff')
+    echo diff >> backup.log
+    test "$DEPLOY_TEST_MIGRATE" != fail-backup;;
+  'compose run --rm -T migrate') echo migrate >> backup.log;;
+esac
+case "$1 $2" in
   'compose -f') case "$*" in
     *'STAFF_ACCESS_CONTRACT'*) test "$DEPLOY_TEST_MIGRATE" != old-staff-api;;
   esac;;
@@ -583,12 +592,39 @@ esac`,
     read('infra/grafana/dashboards/api.json'),
     readFileSync('infra/grafana/dashboards/api.json', 'utf8'),
   );
-  assert.equal(
-    statSync(join(target, 'infra/grafana/dashboards/api.json')).mode & 0o777,
-    statSync('infra/grafana/dashboards/api.json').mode & 0o777,
-  );
+  // Staging uses umask 022 regardless of the developer's checkout permissions.
+  assert.equal(statSync(join(target, 'infra/grafana/dashboards/api.json')).mode & 0o777, 0o644);
   assert.match(
     read('compose-up.log'),
     /--force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana alertmanager/,
   );
+
+  // ORGFOLD-86: the first connection on a populated host must back up before migrating.
+  target = join(root, 'add-backups');
+  staffConfig = 'COMPOSE_PROFILES=db\n';
+  run('old.example.test', 'a', ['--version', 'v1', '--skip-backup']);
+  staffConfig +=
+    'STACK_MODES=postgres:install,backups:connect\nCOMPOSE_FILE=compose.yaml:compose.backup.yaml\n';
+  run('old.example.test', 'b', ['--version', 'v2']);
+  assert.equal(read('backup.log'), 'migrate\nstart\ndiff\nmigrate\n');
+  const failureBeforeMigration = deploy(
+    'old.example.test',
+    'c',
+    ['--version', 'v3'],
+    'fail-backup',
+  );
+  assert.match(failureBeforeMigration.stderr, /pre-migration backup failed/);
+  rmSync(join(target, 'running-backup'));
+  const stopped = deploy('old.example.test', 'c', ['--version', 'v3']);
+  assert.match(stopped.stderr, /no running backup sidecar/);
+  assert.equal(read('backup.log'), 'migrate\nstart\ndiff\nmigrate\ndiff\n');
+
+  run('old.example.test', 'a', ['--rollback']);
+  const firstFailure = deploy('old.example.test', 'b', ['--version', 'v2'], 'fail-backup');
+  assert.notEqual(firstFailure.status, 0);
+  assert.match(read('backup.log'), /start\ndiff\n$/);
+  target = join(root, 'fresh-backups');
+  run('old.example.test', 'a', ['--version', 'v1']);
+  assert.equal(read('backup.log'), 'migrate\n');
+  assert.doesNotMatch(read('deploy.log'), /backup skipped/);
 });

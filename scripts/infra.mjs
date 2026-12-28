@@ -120,6 +120,10 @@ const llmCliTag = (project, source) =>
 export const modeOf = (a, c) =>
   c.modes.length === 1 ? c.modes[0] : (a.components?.[c.id]?.mode ?? 'skip');
 
+// Connecting a backup bucket also installs the local scheduler and Pushgateway.
+const runsLocally = (c, mode) => mode === 'install' || (c.id === 'backups' && mode === 'connect');
+const hasBackups = (env) => env.COMPOSE_FILE?.split(':').includes('compose.backup.yaml');
+
 /** Allowed values of the LLM fields, from config/ai-models.json. */
 function choices(key, ca) {
   if (key === 'AI_CONTOUR') return Object.keys(models.contours);
@@ -225,7 +229,7 @@ export function validateAnswers(a) {
     }
     const at = `components.${c.id}`;
     for (const [key, template] of Object.entries(c.install?.env ?? {})) {
-      if (/\{hex:\d+\}/.test(template))
+      if (/\{(?:hex:\d+|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY)\}/.test(template))
         need(ca[key] === undefined, `${at}.${key}: a secret, never in answers`);
     }
     if (!c.modes.includes(ca.mode)) {
@@ -282,6 +286,13 @@ function sameDbhubInstance(mode, url, current) {
   return Boolean(origin && origin === URL.parse(current.DBHUB_URL ?? '')?.origin);
 }
 
+function changedBackupHost(ca, current) {
+  return (
+    ca.BACKUP_S3_ENDPOINT !== current.BACKUP_S3_ENDPOINT ||
+    String(ca.BACKUP_S3_HTTPS_PORT ?? '443') !== current.BACKUP_S3_HTTPS_PORT
+  );
+}
+
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
 export function render(a, current = {}, { rotate = [], secrets = {}, previous, source } = {}) {
   const vars = {
@@ -302,16 +313,17 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   const owned = new Set();
   const profiles = [];
   for (const c of catalog) {
-    // ORGFOLD-98: the backup overlay is configured outside the wizard. Keep its settings.
-    if (c.id === 'backups') continue;
     const mode = modeOf(a, c);
+    // ORGFOLD-98: leave manually managed overlays alone until the operator opts in.
+    if (c.id === 'backups' && mode === 'skip' && modesOf(current.STACK_MODES).backups !== 'connect')
+      continue;
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
     for (const f of fields(c, ca)) owned.add(f.key);
     if (mode === 'connect' && c.connectProxy) {
       env[c.install.site] = expand(c.install.env[c.install.site]);
     }
-    if (mode === 'install' && c.install) {
+    if (runsLocally(c, mode) && c.install) {
       if (c.install.profile) profiles.push(c.install.profile);
       // A value generated while this component was installed survives re-runs.
       const keep = !previous || modeOf(previous, c) === 'install';
@@ -327,7 +339,22 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
       // Retained keys unlock data on disk after disabling and re-enabling a component.
       for (const k of c.install?.retain ?? []) if (current[k]) env[k] = current[k];
     }
+    if (c.id === 'backups') {
+      if (current.COMPOSE_FILE) {
+        const files = current.COMPOSE_FILE.split(':').filter(
+          (file) => file !== 'compose.backup.yaml',
+        );
+        if (mode === 'connect') files.splice(1, 0, 'compose.backup.yaml');
+        if (files.length > 1 || files[0] !== 'compose.yaml') env.COMPOSE_FILE = files.join(':');
+      }
+      if (mode === 'connect') {
+        if (hasBackups(current) && !current.BACKUP_ENCRYPTION_PASSPHRASE)
+          invalid.push('BACKUP_ENCRYPTION_PASSPHRASE');
+        env.BACKUP_APP_S3_ENDPOINT ||= `https://s3.${env.S3_REGION}.amazonaws.com`;
+      }
+    }
     const settings =
+      (c.id === 'backups' && changedBackupHost(ca, current)) ||
       (c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)) ||
       (c.id === 'dbhub' && !sameDbhubInstance(mode, ca.DBHUB_URL, current))
         ? {}
@@ -472,8 +499,10 @@ export function freshEnvError({ envExists, savedAnswers, serverHasEnv, envFile }
 }
 
 const ramOf = (a) =>
-  catalog.reduce((sum, c) => sum + (modeOf(a, c) === 'install' ? (c.install?.ramMiB ?? 0) : 0), 0) +
-  byId['llm-cli'].install.ramMiB; // always on: subscription sign-ins (render)
+  catalog.reduce(
+    (sum, c) => sum + (runsLocally(c, modeOf(a, c)) ? (c.install?.ramMiB ?? 0) : 0),
+    0,
+  ) + byId['llm-cli'].install.ramMiB; // always on: subscription sign-ins (render)
 
 function configuredStaffSeats(env) {
   if (!env.STAFF_AGENT_DOMAIN || !env.STAFF_AGENT_SEATS) return 0;
@@ -915,7 +944,9 @@ export const fingerprint = (v) => createHash('sha256').update(v).digest('hex').s
 /** Generated values not yet in the vault item app/<env>; a.vaultPushed keeps fingerprints only. */
 function vaultPush(a, env, generated) {
   a.vaultPushed ??= {};
-  const pending = generated.filter((k) => a.vaultPushed[k] !== fingerprint(env[k]));
+  const pending = generated.filter(
+    (k) => k !== 'BACKUP_ENCRYPTION_PASSPHRASE' && a.vaultPushed[k] !== fingerprint(env[k]),
+  );
   if (!pending.length) return;
   if (spawnSync('node', ['scripts/vault.mjs', 'status'], { stdio: 'ignore' }).status !== 0) {
     console.log(`  vault: not unlocked (node scripts/vault.mjs unlock); ${pending.length} values
@@ -997,6 +1028,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
       } else if (
         secrets[f.key] === undefined &&
         (!current[f.key] ||
+          (c.id === 'backups' && changedBackupHost(ca, current)) ||
           (c.id === 'solidtime' && !sameSolidtimeInstance(ca.mode, ca.SOLIDTIME_URL, current)) ||
           (c.id === 'dbhub' && !sameDbhubInstance(ca.mode, ca.DBHUB_URL, current)) ||
           !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))
@@ -1109,6 +1141,8 @@ async function ask(a, current, secrets, only, approvedPlan) {
       p.log.info('Orgfold will set up the database and file storage on your server.');
     }
     for (const c of askable.filter((c) => c.group === 'base')) {
+      if (c.id === 'backups' && modeOf(a, byId.postgres) !== 'install' && modeOf(a, c) === 'skip')
+        continue;
       if (automatic.has(c.id)) a.components[c.id] = { mode: 'install' };
       else await component(c);
     }
@@ -1259,12 +1293,7 @@ function runBackup(cmd, envFile) {
   const host = process.env.DEPLOY_HOST ?? current.DEPLOY_HOST;
   const project = process.env.COMPOSE_PROJECT_NAME ?? current.COMPOSE_PROJECT_NAME;
   const path = process.env.DEPLOY_PATH ?? current.DEPLOY_PATH ?? (project && `/opt/${project}`);
-  if (
-    !current.COMPOSE_FILE?.split(':').includes('compose.backup.yaml') ||
-    !host ||
-    !project ||
-    !path
-  ) {
+  if (!hasBackups(current) || !host || !project || !path) {
     die('configure the backup overlay on this installation first (docs/backups.md)');
   }
   const exec = `docker compose --env-file .env --project-name ${q(project)} exec -T backup`;
@@ -1517,7 +1546,7 @@ async function main() {
     if (!planId) await bootstrap(a, out.env, interactive);
     if (!releaseToKeep && out.env.COMPOSE_PROFILES.split(',').includes('llm-cli'))
       llmCli(out.env, source);
-    const backups = (out.env.COMPOSE_FILE ?? '').includes('compose.backup.yaml');
+    const backups = hasBackups(out.env);
     if (!backups) console.warn('  warning: no backups configured (docs/backups.md): --skip-backup');
     const runDeploy = (args) =>
       spawnSync('node', ['scripts/deploy.mjs', a.env, ...args], {

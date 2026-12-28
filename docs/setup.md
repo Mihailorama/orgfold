@@ -82,7 +82,8 @@ Setup asks only for the base. Add other components later from Stack or with
    the server's public IPv4. For a domain you control, enter the email for public TLS or choose
    `internal` for an intranet that trusts Caddy's local CA.
 5. Postgres and S3 (install on the server or connect yours). Connect mail now or choose
-   **Do it later** and use the one-time owner setup link. Secrets are entered in hidden fields.
+   **Do it later** and use the one-time owner setup link. With Postgres on the server, you can
+   also connect [off-site backups](backups.md#connect-a-bucket-in-setup). Enter secrets in hidden fields.
 6. For a new interactive setup, the default is to build API, worker and web images from the
    checkout's committed Git revision on the target server (ORGFOLD-134). Commit product
    changes before setup. The installer transfers the committed source over SSH and records
@@ -102,12 +103,21 @@ on the server, **connect** one you already have, or **skip** it.
 | Postgres  | Postgres 17 (`db` profile)              | owner URL, app URL, Temporal's role                     | -                            |
 | S3        | SeaweedFS (`s3` profile), `s3.<domain>` | endpoint, bucket, keys (AWS, R2, ...)                   | -                            |
 | SMTP      | -                                       | `SMTP_URL`, verified sender                             | First sign-in via setup link |
+| Backups   | -                                       | Private off-site S3 bucket for Postgres and files       | No automatic backups         |
 | Analytics | Umami (`analytics`), `umami.<domain>`   | PostHog key and host                                    | off                          |
 | LLM       | -                                       | Provider API, CLI subscription or separate GPU endpoint | AI features off              |
 | Vault     | Vaultwarden (`vault`), `vault.<domain>` | Bitwarden Cloud or your Vaultwarden                     | -                            |
 | CRM       | Twenty (`crm`), `crm.<domain>`          | your Twenty: address and API key                        | no CRM                       |
 
-For managed S3, enter the complete endpoint, including any path prefix, for example
+For **backups**, choose **Connect an existing bucket** during setup or run
+`pnpm run infra -- add backups` later. Use a separate bucket on another host. Setup asks for
+the hostname, HTTPS port, region, bucket name, addressing style and two access keys. It reserves
+320 MiB on the server for the scheduler and Pushgateway. With **Skip off-site backups** and
+no manually configured overlay, setup warns and deploys with `--skip-backup`. For managed
+Postgres, configure recovery with your database provider.
+[ORGFOLD-86 · Off-site backups](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/)
+
+For managed **application S3**, enter the complete endpoint, including any path prefix, for example
 `https://storage.example.com/storage/v1/s3`. Enter the complete browser upload endpoint too.
 The browser origin is derived automatically. Allow the app origin in the storage service's CORS
 configuration and make the configured attachments and AI content buckets available to the service
@@ -176,9 +186,8 @@ Keep the existing storage proxy and its signing headers in place. Verify an uplo
 from the deployed Orgfold page after the gateway reload.
 [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
 
-Everything else (backups to off-site S3, Temporal UI, PII redaction, booking, Chatwoot,
-Stripe, Langfuse, error tracking) is listed in [config/components.json](../config/components.json)
-and comes later through `pnpm run infra -- add <component>` (docs/TODO.md). The plan shows the RAM
+See [config/components.json](../config/components.json) for other components.
+Entries marked `available: false` are still pending. The plan shows the RAM
 the choices reserve (`mem_limit` sums from [STACK.md](STACK.md)) against the server's RAM. The limits
 are ceilings: idle use is about a third of them, so a sum above the server's RAM is a recommendation
 to grow, not a stop. Start on the server you have; when load or new components need more, resize it
@@ -262,14 +271,15 @@ or resolve a conflict with Caddy on 80 or 443. See [server installation defaults
    API), then the after-deploy steps: Umami's default `admin`/`umami` login is replaced by
    `UMAMI_ADMIN_PASSWORD`; until then its site answers 503 (`sites/umami.ready` opens it).
 6. **Vault**: with the vault installed or connected and `node scripts/vault.mjs status` unlocked,
-   generated values not saved there yet go to the item `app/<env>` (`put`, or `replace` after a
+   generated values except the backup passphrase go to the item `app/<env>` (`put`, or `replace` after a
    rotation). You approve each in your terminal; values travel on stdin only. The answers file
    keeps a fingerprint per saved key (`vaultPushed`, a truncated SHA-256, never a value), so a
    run that stopped early saves the rest next time.
 7. **Verify**: the deploy's health probe through Caddy, then each component's check on the
    server: `python -m worker.selfcheck s3` (put/get/delete), `smtp` (one test mail to the sender
    address, only on the first run, when the SMTP settings change, or with `--mail`), `llm` (a one-token call through the AI gateway, logged in `ai_calls`), Postgres,
-   Umami and Vaultwarden health. `pnpm run infra -- verify` runs them again any time. The LLM
+   Umami and Vaultwarden health, and `pgbackrest check` for connected backups.
+   `pnpm run infra -- verify` runs them again any time. The LLM
    check needs an organization (the call is billed to it): sign up, then
    `pnpm run infra -- verify --org <organization id>`.
 

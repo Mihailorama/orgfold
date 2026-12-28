@@ -6,12 +6,15 @@
 # Wait for a writable primary (after an in-place restore it first replays WAL).
 until [ "$(src_psql -d postgres -c "select pg_is_in_recovery()" 2>/dev/null)" = f ]; do sleep 2; done
 
-# The bucket must exist. Creating it is best effort (real S3: create it yourself, see docs).
-region=$PGBACKREST_REPO1_S3_REGION
-code=$(curl -sS -o /dev/null -w '%{http_code}' ${PGBACKREST_REPO1_STORAGE_CA_FILE:+--cacert "$PGBACKREST_REPO1_STORAGE_CA_FILE"} \
-  --aws-sigv4 "aws:amz:$region:s3" --user "$PGBACKREST_REPO1_S3_KEY:$PGBACKREST_REPO1_S3_KEY_SECRET" \
-  -X PUT "https://$PGBACKREST_REPO1_S3_ENDPOINT:$PGBACKREST_REPO1_STORAGE_PORT/$PGBACKREST_REPO1_S3_BUCKET" || true)
-log "create bucket $PGBACKREST_REPO1_S3_BUCKET: HTTP $code (409/403 are fine if it already exists)"
+# Only the development stand-in needs a bucket created. Off-site credentials are bucket-scoped.
+if [ "${BACKUP_S3_LOCAL:-1}" = 1 ]; then
+  region=$PGBACKREST_REPO1_S3_REGION
+  code=$(printf 'user = "%s:%s"\n' "$PGBACKREST_REPO1_S3_KEY" "$PGBACKREST_REPO1_S3_KEY_SECRET" |
+    curl -K - -sS -o /dev/null -w '%{http_code}' ${PGBACKREST_REPO1_STORAGE_CA_FILE:+--cacert "$PGBACKREST_REPO1_STORAGE_CA_FILE"} \
+      --aws-sigv4 "aws:amz:$region:s3" \
+      -X PUT "https://$PGBACKREST_REPO1_S3_ENDPOINT:$PGBACKREST_REPO1_STORAGE_PORT/$PGBACKREST_REPO1_S3_BUCKET" || true)
+  log "create bucket $PGBACKREST_REPO1_S3_BUCKET: HTTP $code (409/403 are fine if it already exists)"
+fi
 
 pgbackrest stanza-create
 touch "$PGBACKREST_PG1_PATH/.pgbackrest-ready" # starts WAL archiving (compose.backup.yaml)

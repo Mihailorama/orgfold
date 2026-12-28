@@ -274,8 +274,12 @@ BACKUP_APP_S3_ACCESS_KEY_ID=...
 BACKUP_APP_S3_SECRET_ACCESS_KEY=...
 ```
 
-The server builds the backup image (`infra/backup/`, shipped with the release) on the first
-`up`. Every later deploy runs `docker compose exec backup /backup/bin/backup.sh diff` on the
+The server builds the backup image from `infra/backup/`, shipped with the release.
+When [setup connects the first bucket](backups.md#connect-a-bucket-in-setup) to an existing
+installation, it activates the overlay, restarts Postgres with archiving enabled and waits for
+the sidecar before taking the pre-migration backup. Failure at this point stops migration
+with the candidate configuration on the server. Use the rollback procedure in section 4.
+Every later deploy runs `docker compose exec backup /backup/bin/backup.sh diff` on the
 server between staging and migrating. If the sidecar is not running or the backup fails, the
 deploy stops with nothing changed. The first deploy to an empty server skips it (nothing to back
 up yet).

@@ -36,8 +36,8 @@ rclone_env() {
     RCLONE_CONFIG_VAULT_TYPE=crypt \
     RCLONE_CONFIG_VAULT_REMOTE="repo:$PGBACKREST_REPO1_S3_BUCKET/objects"
   # Client-side encryption (NaCl secretbox) with the same passphrase as the pgBackRest repo.
-  RCLONE_CONFIG_VAULT_PASSWORD=$(rclone obscure "$PGBACKREST_REPO1_CIPHER_PASS")
-  RCLONE_CONFIG_VAULT_PASSWORD2=$(rclone obscure "salt:$PGBACKREST_REPO1_CIPHER_PASS")
+  RCLONE_CONFIG_VAULT_PASSWORD=$(printf '%s\n' "$PGBACKREST_REPO1_CIPHER_PASS" | rclone obscure -)
+  RCLONE_CONFIG_VAULT_PASSWORD2=$(printf 'salt:%s\n' "$PGBACKREST_REPO1_CIPHER_PASS" | rclone obscure -)
   export RCLONE_CONFIG_VAULT_PASSWORD RCLONE_CONFIG_VAULT_PASSWORD2
   [ -z "$ca" ] || export RCLONE_CA_CERT="$ca"
 }
