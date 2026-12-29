@@ -5,7 +5,16 @@
 # Edited? `pnpm run deploy` copies it and reloads Caddy without dropping connections.
 
 {
-	https_port {$HTTPS_PORT:443}
+	# Caddy treats its HTTPS listener as the default port and omits it from automatic redirects.
+	https_port {$CADDY_HTTPS_PORT:443}
+	auto_https disable_redirects
+}
+
+# ORGFOLD-144: use the published port for the app and every imported site.
+http:// {
+	@custom expression `{$HTTPS_PORT:443} != 443`
+	redir @custom https://{host}:{$HTTPS_PORT:443}{uri} 308
+	redir https://{host}{uri} 308
 }
 
 (strip_gate_cookie) {
