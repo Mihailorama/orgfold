@@ -162,7 +162,11 @@ step "security headers through Caddy"
 curl -fsS -o /dev/null -D - --cacert "$server/.caddy-root.crt" \
   --resolve "app.localhost:$HTTPS_PORT:127.0.0.1" "https://app.localhost:$HTTPS_PORT/" |
   grep -i -E '^(HTTP/|strict-transport|content-security|x-content-type|referrer-policy|server|alt-svc)'
-curl -fsS -o /dev/null -w 'http -> %{http_code} %{redirect_url}\n' \
-  --resolve "app.localhost:$HTTP_PORT:127.0.0.1" "http://app.localhost:$HTTP_PORT/"
+origin=https://app.localhost
+if [ "$HTTPS_PORT" != 443 ]; then origin+=":$HTTPS_PORT"; fi
+uri='/api/auth/ok?check=redirect'
+redirect=$(curl -fsS -o /dev/null -w '%{http_code} %header{location}' \
+  --resolve "app.localhost:$HTTP_PORT:127.0.0.1" "http://app.localhost:$HTTP_PORT$uri")
+expect_eq "$redirect" "308 $origin$uri" "HTTP redirect"
 echo
 echo "REHEARSAL PASSED"
