@@ -1,8 +1,8 @@
 {
   "description": "stack.plan: golden set (synthetic requests, no customer data)",
   "gate": {
-    "prompt": { "id": "stack.plan/system", "version": 1 },
-    "judge": { "id": "judge/stack.plan", "version": 1 },
+    "prompt": { "id": "stack.plan/system", "version": 2 },
+    "judge": { "id": "judge/stack.plan", "version": 2 },
     "purpose": "stack.plan",
     "minScore": 0.85,
     "requiredMetrics": ["plan_contract"]
