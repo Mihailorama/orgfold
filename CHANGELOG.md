@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.5.0](https://github.com/Mihailorama/orgfold/compare/v0.4.0...v0.5.0) (2026-12-31)
+
+
+### Features
+
+* add Paperclip agent teams behind staff sign-in ([#156](https://github.com/Mihailorama/orgfold/issues/156)) ([cdff886](https://github.com/Mihailorama/orgfold/commit/cdff8861c5541b182894252405720cfca0258e1b))
+* add T3 Code, Paseo, bb and Orca to the Stack console ([#157](https://github.com/Mihailorama/orgfold/issues/157)) ([2a80aa9](https://github.com/Mihailorama/orgfold/commit/2a80aa935d37652d0ef554b51f55d205f3e8d8c0))
+* install Orgfold from a Mac, give staff isolated agent workspaces with scoped access, and connect more company tools from Stack ([#151](https://github.com/Mihailorama/orgfold/issues/151)) ([c3dd476](https://github.com/Mihailorama/orgfold/commit/c3dd476cbd013e6bc9a0a801fb069e6e2abad634))
+* **observability:** route Prometheus alerts through Alertmanager ([#174](https://github.com/Mihailorama/orgfold/issues/174)) ([e78902e](https://github.com/Mihailorama/orgfold/commit/e78902eaa6b1ad92ae5cb89f9b8b49009cf0da1e))
+* plan what the stack agent can cover and explain the rest in plain words ([#186](https://github.com/Mihailorama/orgfold/issues/186)) ([e343ccc](https://github.com/Mihailorama/orgfold/commit/e343ccc8a710d001fa6a20413ef7188a56510568))
+* query an approved analytics copy with DBHub ([a73a3da](https://github.com/Mihailorama/orgfold/commit/a73a3da093369806312cff3c1b836a91fbb78b26))
+* **setup:** offer off-site backups in the setup wizard ([#176](https://github.com/Mihailorama/orgfold/issues/176)) ([da6f48c](https://github.com/Mihailorama/orgfold/commit/da6f48c8352c58cedaf5b78fdf3eaca0a38abd54))
+* **sso:** manage per-tool staff access in Stack ([#150](https://github.com/Mihailorama/orgfold/issues/150)) ([7743384](https://github.com/Mihailorama/orgfold/commit/77433848148238bdaf13f53d807e39ba739f71b1))
+* **sso:** wire Grafana and Temporal UI into staff setup ([#149](https://github.com/Mihailorama/orgfold/issues/149)) ([22f204a](https://github.com/Mihailorama/orgfold/commit/22f204a3579afaea0534387702e801773901b651))
+
+
+### Fixes
+
+* **deploy:** keep the configured HTTPS port in HTTP redirects ([#187](https://github.com/Mihailorama/orgfold/issues/187)) ([a612a61](https://github.com/Mihailorama/orgfold/commit/a612a611ca61ed75c7423b15c08548a1615d01a0))
+* **deps:** update domutils to clear dependency checks ([#167](https://github.com/Mihailorama/orgfold/issues/167)) ([413d186](https://github.com/Mihailorama/orgfold/commit/413d1869ec40c4b47b1f5ea78a4aa125b9a36593))
+* protect new installations from exposed container ports ([#166](https://github.com/Mihailorama/orgfold/issues/166)) ([603f2f1](https://github.com/Mihailorama/orgfold/commit/603f2f1659df6d80b746fa59b47d29dbc99894ef))
+* **setup:** stop before the firewall blocks existing services ([#172](https://github.com/Mihailorama/orgfold/issues/172)) ([32a07fe](https://github.com/Mihailorama/orgfold/commit/32a07fe48cf4ea4736c48839071841ce78c88374))
+* **stack:** require recent two-factor verification to approve a plan ([#178](https://github.com/Mihailorama/orgfold/issues/178)) ([3e8ce7a](https://github.com/Mihailorama/orgfold/commit/3e8ce7addae0a92bf7fd4cc073c6552e97776d94))
+
 ## [0.4.0](https://github.com/Mihailorama/orgfold/compare/v0.3.0...v0.4.0) (2026-11-23)
 
 
