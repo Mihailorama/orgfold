@@ -27,6 +27,9 @@ async function enableTotp(page: Page) {
   await page.getByRole('button', { name: 'Done' }).click();
 }
 
+// Pages poll, so a request may still be inside a route.fetch() when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 test('owner setup opens security and the stack without creating an organization', async ({
   page,
 }) => {
