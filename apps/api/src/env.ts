@@ -214,6 +214,11 @@ const schema = z
 
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {
+  // The host preflight may report key names only, never the rejected values.
+  if (process.argv.includes('--check-settings')) {
+    process.stdout.write(parsed.error.issues.map((issue) => issue.path[0]).join('\n') + '\n');
+    process.exit(1);
+  }
   console.error(`Invalid environment:\n${z.prettifyError(parsed.error)}`);
   process.exit(1);
 }

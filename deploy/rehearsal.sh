@@ -13,7 +13,7 @@ HTTP_PORT=${HTTP_PORT:-28080}
 HTTPS_PORT=${HTTPS_PORT:-28443}
 PUSHGATEWAY_PORT=${PUSHGATEWAY_PORT:-28091} # backup overlay (loopback)
 PROJECT=${PROJECT:-saas-deploy-rehearsal}
-REPO=localhost/$PROJECT
+REPO=localhost:28501/$PROJECT
 for p in "$HTTP_PORT" "$HTTPS_PORT" "$PUSHGATEWAY_PORT"; do
   if [ -n "$(ss -ltnH "sport = :$p")" ]; then echo "port $p is in use: abort" >&2; exit 1; fi
 done
@@ -22,6 +22,7 @@ work=$(mktemp -d)
 server=$work/server
 cleanup() {
   local rc=$?
+  if [ -f "$work/registry" ]; then docker rm -f "$(cat "$work/registry")" >/dev/null || true; fi
   [ "$rc" = 0 ] || [ ! -f "$server/.env" ] || (cd "$server" && docker compose logs --tail 40) || true
   [ "${KEEP:-}" = 1 ] && { echo "kept: $server (docker compose down -v there)"; return; }
   if [ -f "$server/.env" ]; then (cd "$server" && docker compose down -v --remove-orphans -t 5) || true; fi
@@ -63,6 +64,9 @@ kv DEPLOY_PATH "$server"
 kv IMAGE_REPO "$REPO"
 kv COMPOSE_PROJECT_NAME "$PROJECT"
 kv COMPOSE_PROFILES db,s3
+kv STACK_MODES core:install,postgres:install,s3:install,smtp:skip
+kv S3_BUCKET attachments
+kv FLAGS_ON console-update
 kv COMPOSE_FILE compose.yaml:compose.backup.yaml
 kv PUSHGATEWAY_PORT "$PUSHGATEWAY_PORT"
 kv APP_DOMAIN app.localhost
@@ -169,4 +173,71 @@ redirect=$(curl -fsS -o /dev/null -w '%{http_code} %header{location}' \
   --resolve "app.localhost:$HTTP_PORT:127.0.0.1" "http://app.localhost:$HTTP_PORT$uri")
 expect_eq "$redirect" "308 $origin$uri" "HTTP redirect"
 echo
+step "console updates against isolated release tags and an on-runner registry"
+docker run -d -p 127.0.0.1:28501:5000 registry:2 > "$work/registry"
+git init -q --bare "$work/upstream"
+publish_fixture() {
+  local name tag=$1 base=$2
+  git --git-dir="$work/upstream" fetch -q --depth=1 "$PWD" "HEAD:refs/tags/$tag"
+  for name in api web worker; do
+    if [ "$tag" = v1.2.0 ] && [ "$name" = web ]; then
+      # Keep the container alive without a listener. The real Compose health check must fail.
+      printf 'FROM %s\nCMD ["sleep", "600"]\n' "$REPO/web:$base" | docker build -q -t "$REPO/web:$tag" - >/dev/null
+    else
+      docker tag "$REPO/$name:$base" "$REPO/$name:$tag"
+    fi
+    docker push -q "$REPO/$name:$tag" >/dev/null
+  done
+}
+publish_fixture v1.0.0 v1
+pin() { docker image inspect --format '{{index .RepoDigests 0}}' "$REPO/$1:v1.0.0"; }
+IMAGE_API=$(pin api) IMAGE_WEB=$(pin web) IMAGE_WORKER=$(pin worker) node scripts/deploy.mjs rehearsal --version v1.0.0
+# API integration tests exercise operator sign-in and the audited POST. Seed its output here.
+sql "insert into \"user\" (id,name,email) values ('fixture','Fixture','operator@example.com')"
+cat > "$work/tick.mjs" <<TICK
+import { update } from '$PWD/scripts/console-update.mjs';
+process.chdir('$server');
+await update({registry:'$REPO',repository:'$work/upstream'});
+TICK
+tick() { node "$work/tick.mjs"; }
+approve() {
+  tick
+  expect_eq "$(sql "select report->'offer'->>'version' from stack_update")" "$1" "host offer"
+  sql "update stack_update set phase='waiting',approved_by='fixture',result=null"
+}
+result() {
+  expect_eq "$(sql "select result->>'status' from stack_update where phase is null")" "$1" "terminal status"
+  expect_eq "$(in_server docker compose exec -T api printenv STACK_RELEASE_VERSION)" v1.1.0 "verified release"
+  expect_eq "$(sql "select name from \"user\" where id='fixture'")" Fixture "pre-update data"
+  probe
+}
+publish_fixture v1.1.0 v2
+approve v1.1.0
+tick
+result done
+publish_fixture v1.2.0 v2
+approve v1.2.0
+tick
+result rolled-back
+
+step "kill the host updater during the health probe and restart it"
+publish_fixture v1.3.0 v2
+approve v1.3.0
+mkdir "$work/interrupt"
+cat > "$work/interrupt/curl" <<'PROBE'
+#!/bin/sh
+touch .probe-started
+sleep 120
+PROBE
+chmod +x "$work/interrupt/curl"
+PATH="$work/interrupt:$PATH" setsid node "$work/tick.mjs" &
+pid=$!
+until [ -f "$server/.probe-started" ]; do kill -0 "$pid"; sleep 1; done
+kill -KILL -- "-$pid"
+wait "$pid" || true
+before=$(diffs)
+tick
+result rolled-back
+tick
+expect_eq "$(diffs)" "$before" "interrupted approval was not repeated"
 echo "REHEARSAL PASSED"

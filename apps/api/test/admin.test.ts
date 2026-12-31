@@ -12,6 +12,7 @@ import {
   rewardGrants,
   session,
   stackPlans,
+  stackUpdate,
   user as users,
   withOperatorRead,
   withOrg,
@@ -484,6 +485,92 @@ describe('stack (docs/admin.md "Stack")', () => {
       env.STACK_MODES = prevModes;
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('binds one console update to the live stack, reviewed release and recent two-factor sign-in', async () => {
+    const path = '/api/admin/stack/update';
+    const old = env.STACK_CONFIG_REVISION;
+    const stack = 'a'.repeat(64);
+    const version = 'v1.10.0';
+    const digest = `sha256:${'b'.repeat(64)}`;
+    const offer = {
+      id: randomUUID(),
+      from: 'v1.9.9',
+      version,
+      stack,
+      commit: 'f'.repeat(40),
+      manifest: 'c'.repeat(64),
+      images: { api: digest, worker: digest, web: digest },
+    };
+    const approve = (change = {}, browser = op) => post(browser, path, { ...offer, ...change });
+    const age = (createdAt: Date) =>
+      db.update(session).set({ createdAt }).where(eq(session.userId, op.id));
+    const fetchReleases = vi.fn(async () =>
+      Response.json([{ tag_name: version, body: '<script>untrusted</script>' }]),
+    );
+    try {
+      expect((await approve()).statusCode).toBe(404);
+      env.FLAGS_ON.push('console-update');
+      env.STACK_CONFIG_REVISION = stack;
+      vi.stubEnv('STACK_RELEASE_VERSION', offer.from);
+      vi.stubEnv('STACK_BACKUPS_ENABLED', '1');
+      vi.stubGlobal('fetch', fetchReleases);
+      expect((await get(op, path)).json().reason).toBe('absent');
+      await db.insert(stackUpdate).values({ report: { offer, reason: null, missing: [] } });
+      expect((await get(op, path)).json()).toMatchObject({
+        offer,
+        latest: { version, notes: '<script>untrusted</script>' },
+      });
+      expect((await approve({}, owner)).statusCode).toBe(403);
+      expect((await approve({}, beforeEnrolment)).statusCode).toBe(401);
+      await age(new Date(Date.now() - 20 * 60_000));
+      expect((await approve()).statusCode).toBe(401);
+      await age(new Date());
+      for (const change of [
+        { id: randomUUID() },
+        { version: 'v2.0.0' },
+        { stack: 'b'.repeat(64) },
+        { images: { ...offer.images, worker: `sha256:${'c'.repeat(64)}` } },
+      ])
+        expect((await approve(change)).statusCode).toBe(409);
+      env.STACK_CONFIG_REVISION = 'd'.repeat(64);
+      expect((await approve()).statusCode).toBe(409);
+      env.STACK_CONFIG_REVISION = stack;
+      const id = randomUUID();
+      await db.insert(stackPlans).values({
+        id,
+        request: 'update test',
+        stackVersion: stack,
+        applyRunId: randomUUID(),
+        status: 'approved',
+      });
+      try {
+        expect((await get(op, path)).json().reason).toBe('busy');
+        expect((await approve()).statusCode).toBe(409);
+      } finally {
+        await db.delete(stackPlans).where(eq(stackPlans.id, id));
+      }
+      fetchReleases.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      expect((await approve()).statusCode).toBe(409);
+      expect((await approve()).statusCode).toBe(202);
+      expect((await approve()).statusCode).toBe(409);
+      const rows = await withOperatorRead(db, (tx) =>
+        tx
+          .select()
+          .from(auditLog)
+          .where(like(auditLog.target, `%${offer.id}%`)),
+      );
+      expect(rows.map((r) => [r.action, r.actorId])).toEqual([
+        ['operator.stack_update.approved', op.id],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      env.STACK_CONFIG_REVISION = old;
+      env.FLAGS_ON.pop();
+      await age(new Date());
+      await db.delete(stackUpdate);
     }
   });
 

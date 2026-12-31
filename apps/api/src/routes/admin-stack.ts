@@ -34,10 +34,11 @@ import {
   iso,
   requireOperator,
 } from './admin-common.ts';
+import { adminUpdateRoutes } from './admin-update.ts';
 
 /**
  * The company's stack in the operator console (docs/admin.md "Stack"): every component of
- * config/components.json with how it runs here and whether it answers now. Read only: changes
+ * config/components.json with how it runs here and whether it answers now. Component changes
  * go through `pnpm run infra` on the admin's machine, which also writes STACK_MODES.
  */
 
@@ -114,6 +115,7 @@ const Stack = z.object({
     paymentsConnected: z.boolean(),
   }),
   reported: z.boolean(),
+  consoleUpdate: z.literal(true).optional(),
   releaseVersion: ReleaseVersion.nullable(),
   backupsConfigured: z.boolean(),
   checkedAt: z.string(),
@@ -234,6 +236,7 @@ function check(redis: Redis, id: string, mode: string | null, url: string | null
 
 export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (app, { redis }) => {
   app.setErrorHandler(errorHandler);
+  await app.register(adminUpdateRoutes);
   const access = { preHandler: requireOperator, schema: { tags: ['admin'], hide: true } };
   const ToolRole = z.enum(STAFF_TOOL_ROLES);
   app.get(
@@ -343,7 +346,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       preHandler: requireOperator,
       schema: { tags: ['admin'], hide: true, response: { 200: Stack } },
     },
-    async () => {
+    async (req) => {
       const modes = parseModes(env.STACK_MODES);
       const version = process.env.STACK_RELEASE_VERSION;
       const release =
@@ -391,6 +394,9 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           paymentsConnected: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
         },
         reported: modes.size > 0,
+        ...((await isEnabled('console-update', { userId: req.operator.id })) && {
+          consoleUpdate: true as const,
+        }),
         releaseVersion: ReleaseVersion.safeParse(release).data ?? null,
         backupsConfigured: process.env.STACK_BACKUPS_ENABLED === '1',
         checkedAt: new Date().toISOString(),

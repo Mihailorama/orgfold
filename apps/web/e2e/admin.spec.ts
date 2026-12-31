@@ -299,6 +299,7 @@ test('Stack prepares plans and provides setup instructions for the active organi
   await expect(backups).toHaveCount(0);
 
   // The installed wiki has a separate first-owner step. An external wiki has its own setup.
+  let consoleUpdate = false;
   let wikiMode: 'install' | 'connect' = 'install';
   await page.route('**/api/admin/stack', async (route) => {
     const response = await route.fetch();
@@ -308,7 +309,13 @@ test('Stack prepares plans and provides setup instructions for the active organi
     );
     await route.fulfill({
       response,
-      json: { ...stack, components, backupsConfigured: true, releaseVersion: 'v1.2.3-preview' },
+      json: {
+        ...stack,
+        components,
+        consoleUpdate,
+        backupsConfigured: true,
+        releaseVersion: consoleUpdate ? 'v1.9.9' : 'v1.2.3-preview',
+      },
     });
   });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -360,4 +367,40 @@ test('Stack prepares plans and provides setup instructions for the active organi
   });
   await expect(wikiLabel.locator('..').getByText('Connected', { exact: true })).toBeVisible();
   await expect(setup).toHaveCount(0);
+
+  consoleUpdate = true;
+  const offer = {
+    id: randomUUID(),
+    from: 'v1.9.9',
+    version: 'v1.10.0',
+    stack: 'b'.repeat(64),
+    manifest: 'a'.repeat(64),
+    commit: 'c'.repeat(40),
+    images: { api: `sha256:${'1'.repeat(64)}` },
+  };
+  let approved = false;
+  await page.route('**/api/admin/stack/update', async (route) => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual(offer);
+      approved = true;
+      return route.fulfill({ status: 202, json: { status: 'waiting' } });
+    }
+    await route.fulfill({
+      json: {
+        latest: { version: offer.version, notes: '<img src=x onerror=alert(1)>' },
+        offer: approved ? null : offer,
+        phase: approved ? 'waiting' : null,
+        target: offer.version,
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(release.getByText('<img src=x onerror=alert(1)>')).toBeVisible();
+  await expect(release.locator('img')).toHaveCount(0);
+  await release.getByText('Image digests and stack revision').click();
+  await expectAccessibleInBothThemes(page, 'admin-stack-release');
+  await release.getByRole('button', { name: 'Update to v1.10.0' }).click();
+  await page.getByRole('button', { name: 'Approve update' }).click();
+  await expect(release.getByText(/Waiting for the host updater/)).toBeVisible();
 });

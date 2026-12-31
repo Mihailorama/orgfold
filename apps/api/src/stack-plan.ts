@@ -1,8 +1,8 @@
 // `pnpm run infra -- apply <id>` reads an approved plan through this over SSH (docs/admin.md
 // "Plan a change"): `docker compose exec -T api node apps/api/src/stack-plan.ts get|claim|release|applied <id>`.
-// SSH to the server is the authorization; the server never applies a plan itself.
+// SSH to the server is the authorization; the host updater handles only releases (ADR 0034).
 import { createHash } from 'node:crypto';
-import { stackPlans } from '@app/db';
+import { stackPlans, stackUpdate } from '@app/db';
 import { and, eq } from 'drizzle-orm';
 import { db, pool } from './db.ts';
 import { env, stackVersion } from './env.ts';
@@ -70,6 +70,8 @@ const plan = await db
     if (cmd === 'get') return row;
     if (row?.status !== 'approved') return;
     if (cmd === 'claim') {
+      const [update] = await tx.select().from(stackUpdate).for('update');
+      if (update?.phase) return;
       if (
         row.applyRunId ||
         (env.NODE_ENV === 'production' && !env.STACK_CONFIG_REVISION) ||

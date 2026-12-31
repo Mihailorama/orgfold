@@ -39,6 +39,8 @@ import {
   solidtimeMail,
   solidtimeMailKeys,
 } from './company-mail.mjs';
+import { componentChecks } from './component-checks.mjs';
+import { mayDeploy } from './console-update.mjs';
 import { latestRelease } from './registry.mjs';
 import { stackConfigRevision } from './stack-revision.mjs';
 import { STAFF_WORKSPACE_MIB } from './staff-deploy.mjs';
@@ -839,6 +841,44 @@ Orgfold will add your public key for future connections.`);
   }
 }
 
+function installUpdater(a, env) {
+  if (
+    !/^[a-z_][a-z0-9_-]*$/.test(a.project) ||
+    !/^[a-z_][a-z0-9_-]*$/.test(a.server.user) ||
+    !/^[a-z_][a-z0-9_-]*$/.test(a.server.admin) ||
+    !/^[\w.-]+$/.test(a.server.host) ||
+    env.DEPLOY_PATH !== `/opt/${a.project}` ||
+    env.DEPLOY_HOST !== `${a.server.user}@${a.server.host}`
+  )
+    die('updater installation requires matching setup answers and deployment target');
+  const files = [
+    'console-update',
+    'component-checks',
+    'deploy',
+    'company-mail',
+    'registry',
+    'stack-revision',
+    'staff-deploy',
+  ];
+  const bundle = execFileSync('tar', [
+    '-cf',
+    '-',
+    '-C',
+    join(ROOT, 'scripts'),
+    ...files.map((name) => `${name}.mjs`),
+    '-C',
+    join(ROOT, 'deploy/setup'),
+    'upstream.json',
+  ]);
+  const vars = `PROJECT=${q(a.project)}\nDEPLOY_USER=${q(a.server.user)}\nDEPLOY_PATH=${q(env.DEPLOY_PATH)}\nBUNDLE=${q(bundle.toString('base64'))}\n`;
+  const result = ssh(
+    `${a.server.admin}@${a.server.host}`,
+    a.server.admin === 'root' ? 'sh -s' : 'sudo -n sh -s',
+    { input: vars + read('deploy/setup/install-updater.sh') },
+  );
+  if (result.status !== 0) die('updater installation failed. Check the bootstrap host and retry.');
+}
+
 function serverCapacity(a, env) {
   const admin = `${a.server.admin}@${a.server.host}`;
   for (const dest of new Set([env.DEPLOY_HOST, admin])) {
@@ -915,14 +955,9 @@ function verify(a, env, { org, mail }) {
       `curl -fsS -o /dev/null --max-time 10 ${ca} --resolve ${q(`${a.domain}:${port}:127.0.0.1`)} https://${a.domain}:${port}/api/auth/ok`,
     ],
   ];
-  for (const c of catalog) {
-    const mode = modeOf(a, c);
-    const cmd =
-      typeof c.verify === 'string' ? (mode === 'skip' ? null : c.verify) : c.verify?.[mode];
-    if (!cmd) continue;
-    if (c.id === 'smtp' && !mail)
-      console.log('  skipped smtp       no test mail (--mail sends one)');
-    else checks.push([c.id, c.id === 'llm' && org ? `${cmd} ${q(org)}` : cmd]);
+  for (const [id, cmd] of componentChecks(catalog, (c) => modeOf(a, c))) {
+    if (id === 'smtp' && !mail) console.log('  skipped smtp       no test mail (--mail sends one)');
+    else checks.push([id, id === 'llm' && org ? `${cmd} ${q(org)}` : cmd]);
   }
   let failed = 0;
   for (const [id, cmd] of checks) {
@@ -1375,6 +1410,11 @@ async function main() {
     if (err) die(err);
   }
   const current = decrypt(envFile);
+  if (argv.includes('--install-updater')) {
+    if (cmd !== 'setup' || dry || !saved)
+      die('use infra -- <environment> --install-updater with saved answers');
+    return installUpdater(a, current);
+  }
   if (cmd === 'verify')
     return verify(a, current, { org: opt('--org'), mail: argv.includes('--mail') });
   if (cmd === 'init-wiki') {
@@ -1497,6 +1537,28 @@ async function main() {
     (a.images.version === 'latest'
       ? await latestRelease(a.images.repo).catch((err) => die(err.message))
       : a.images.version);
+  // Check again under the deploy lock in case the timer wins after this read.
+  let consoleVersion = '';
+  if (current.DEPLOY_HOST && !releaseToKeep) {
+    const remote = ssh(
+      out.env.DEPLOY_HOST,
+      `cd ${q(out.env.DEPLOY_PATH)} && if grep -qx CONSOLE_RELEASE=1 release.env 2>/dev/null; then sed -n 's/^RELEASE_VERSION=//p' release.env; fi`,
+      { capture: true },
+    );
+    if (remote.status !== 0) die('cannot check the installed console release');
+    consoleVersion = remote.stdout.trim();
+    if (
+      consoleVersion &&
+      (a.images.repo !== UPSTREAM ||
+        ['IMAGE_API', 'IMAGE_WORKER', 'IMAGE_WEB', 'IMAGE_CALDIY'].some(
+          (key) => process.env[key],
+        ) ||
+        !mayDeploy(consoleVersion, release))
+    )
+      die(
+        `the console installed ${consoleVersion}. Update the checkout and saved image version before running setup.`,
+      );
+  }
   const capacity = serverCapacity(a, out.env);
   if (interactive && cmd === 'setup') {
     console.log(
@@ -1561,6 +1623,7 @@ async function main() {
       '--version',
       release,
       '--component-setup',
+      ...(!releaseToKeep ? ['--expect-console', consoleVersion] : []),
       ...(source ? ['--source', source] : []),
       '--pending',
       attempt,

@@ -1,6 +1,12 @@
 {
   "$comment": "Feature flag catalog (docs/feature-flags.md). Every isEnabled('<name>') / useFlag('<name>') / is_enabled(\"<name>\") call in apps/web, apps/api and services/worker-py must use a name listed here; `pnpm check:flags` enforces it and warns once `expires` has passed. Entry: description (what the flag gates, user-visible terms), owner (GitHub handle or team that removes it), default (value when PostHog is not configured or does not know the flag), expires (YYYY-MM-DD: full rollout done and flag removed from code and catalog by then). Example: \"new-project-form\": { \"description\": \"Two-step project creation form.\", \"owner\": \"@example\", \"default\": false, \"expires\": \"2027-03-31\" }",
   "flags": {
+    "console-update": {
+      "description": "Operators can approve newer official releases for verified installations with backups and the host updater.",
+      "owner": "@Mihailorama",
+      "default": false,
+      "expires": "2027-06-30"
+    },
     "staff-tool-access": {
       "description": "Operators grant individual staff access to connected tools in Stack. Disabled keeps tool sign-in operator-only. Saved grants can still be removed.",
       "owner": "@Mihailorama",

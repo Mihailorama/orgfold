@@ -30,7 +30,7 @@
 - Human oversight: an operator approves the plan with a sign-in of the last 10 minutes (email
   code and TOTP); `pnpm run infra -- apply <id>` on their machine checks it again (approved, same
   `STACK_MODES`, catalog actions only), shows the infrastructure plan and asks before it runs it
-  once. The server never applies a plan itself.
+  once. Only the management CLI applies component plans. The host timer in ADR 0034 can update official releases only.
 - Known limitations and failure modes: a plan that does more or less than asked, a wrong memory
   figure in the reply, a missed dependency (infra's own validation refuses an install whose
   `requires` is not met). Only the infra CLI reads total server RAM and

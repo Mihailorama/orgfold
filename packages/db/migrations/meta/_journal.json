@@ -162,6 +162,13 @@
       "when": 1797663900421,
       "tag": "0022_staff_tool_access",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798738159999,
+      "tag": "0023_stack_update",
+      "breakpoints": true
     }
   ]
 }

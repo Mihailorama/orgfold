@@ -212,6 +212,25 @@ Values for these env files come from the vault, not from a chat or a scratch fil
 scripts/vault.mjs get <item> <field> --stdout | jq -Rs . | sops set --value-stdin
 deploy/env/production.enc.env '["<KEY>"]'` (sops 3.10+, docs/secrets.md "Vault to deploy").
 
+### Console approval and recovery
+
+[Install the host updater](setup.md#console-updates) to allow an operator to approve a
+newer official release. The host uses this same deployment path under `.deploy.lock`.
+It compares the live files with the verified snapshot, resolves both releases, checks
+the target catalog and required Compose variables, then validates the staged API and
+worker settings before backup. Supply any missing keys through the management checkout.
+The host refuses contract migrations because restoring old binaries may then be unsafe.
+
+The timer runs the normal health probe and the configured component checks (as in
+`infra verify` without test mail). Failure restores the previous snapshot and repeats
+verification. Database changes and user writes remain in place. The timer records its
+attempt in `.console-journal` before staging. A restart during activation restores the
+previous snapshot. A restart after acceptance only records the outcome. If both releases
+fail, stop and inspect the service and `release.pending`. Preserve the journal and snapshots.
+If the API is down the timer can report the result only when the API returns. Correct the
+underlying problem, use `pnpm run deploy -- <environment> --rollback` from the management
+machine and run `pnpm run infra -- verify <environment>` before any further changes.
+
 ### GitHub Actions (optional)
 
 The `deploy` job of the `Release images` workflow is inert until you opt in:
@@ -250,6 +269,9 @@ in any file without that marker. Reviewer checklist for a PR that touches
 - [ ] `--rollback` to the previous release still works on the new schema.
 
 ## 6. Backups before migrations
+
+Console updates always require the backup overlay, running sidecar and successful
+pre-migration differential backup. Only the manual deploy path accepts `--skip-backup`.
 
 Backups are the overlay `compose.backup.yaml` (pgBackRest WAL archiving + scheduled backups,
 encrypted copy of the app buckets, weekly restore check; [docs/backups.md](backups.md)). The

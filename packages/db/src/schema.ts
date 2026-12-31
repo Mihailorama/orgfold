@@ -524,6 +524,20 @@ export const telegramSupportLinks = pgTable('telegram_support_links', {
   usedAt: timestamp('used_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// One installation-wide approval slot, shared with the host timer (ADR 0034).
+export const stackUpdate = pgTable(
+  'stack_update',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    report: jsonb('report'),
+    reportedAt: timestamp('reported_at', { withTimezone: true }).notNull().defaultNow(),
+    approvedBy: text('approved_by').references(() => user.id, { onDelete: 'set null' }),
+    phase: text('phase'),
+    result: jsonb('result'),
+  },
+  (t) => [check('one_stack_update', sql`${t.singleton}`)],
+);
+
 /**
  * Stack console plans (docs/admin.md "Plan a change"): an operator's request, the agent's plan
  * made only of catalog actions (config/components.json), and its approval. Not tenant-scoped:

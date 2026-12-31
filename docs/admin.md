@@ -76,7 +76,7 @@ the account's role to `user`.
   [ORGFOLD-99](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-99/)
   How each component
   runs comes from `STACK_MODES`, which `pnpm run infra` writes (no secrets); a server set up
-  before it was added shows a note to run setup (which also deploys the newest release). The page changes nothing on the servers:
+  before it was added shows a note to run setup (which also deploys the newest release). Component changes still need setup on the management machine.
   "Add" and "Change" offer each mode as a button ("Install on this server", "Connect the existing
   one", "Remove from the stack"), which makes a ready plan of that one action without the agent
   (like a marketplace's Install), and the `pnpm run infra -- add <id>` command as the other way
@@ -88,6 +88,12 @@ the account's role to `user`.
   CI-managed deployments. During an unsuccessful
   activation, the running release can differ from the last verified release. Use
   `pnpm run deploy -- <environment> --status` and the [deployment runbook](deploy.md) to recover.
+  With `console-update` enabled, operators also see the newest stable release and its notes
+  as plain text. Expand the digests, review the installation and confirm the exact update
+  with the same recent two-factor sign-in as a plan. The audit action is
+  `operator.stack_update.approved`. A changed release or configuration needs a new review.
+  The page polls for progress and the final outcome. After a restart reopen Stack to resume.
+  A lookup failure leaves the command path available. See [setup](setup.md#console-updates).
 - **Stack, Backups** lists SSH commands for installations that use the backup overlay.
   Run `pnpm run infra -- backup [environment]` from the management checkout to back up Postgres
   and copy application objects. Run `pnpm run infra -- verify-backup [environment]` to restore
@@ -96,8 +102,7 @@ the account's role to `user`.
 - **Stack, Plan a change**: the operator writes what the company needs; the planning agent
   (purpose `stack.plan`, docs/ai/stack.plan.md, worker/stack.py) answers with a reply and a plan
   made only of catalog actions (a component and one of its modes) outside the base: the app, the
-  database, S3 and mail change only through `pnpm run infra`. Nothing changes
-  on the servers from the page. To approve a plan, the operator must have signed in within
+  database, S3 and mail change only through `pnpm run infra`. Approving a component plan leaves the server unchanged. To approve a plan, the operator must have signed in within
   the last 10 minutes and completed the second step in that session with an authenticator
   or backup code. If a trusted device skips that step, sign in with an email code in a
   private window and open Stack there. Approval checks that the installed configuration

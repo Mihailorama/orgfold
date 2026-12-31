@@ -12,7 +12,7 @@
 // Design and server layout: docs/deploy.md, ADR 0016.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +34,9 @@ const at = args.indexOf('--version');
 const version = at > 0 ? args[at + 1] : undefined;
 const source = args.includes('--source') ? (args[args.indexOf('--source') + 1] ?? '') : undefined;
 const attempt = (flag) => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?? '') : undefined);
+// The local timer passes its already locked fd and independently resolved inputs.
+const hostUpdate = args.includes('--host-update');
+const expectedConsole = attempt('--expect-console');
 const pending = attempt('--pending');
 const accept = attempt('--accept');
 const expectedStack = attempt('--expect-stack-version');
@@ -61,14 +64,31 @@ if (mode === 'deploy' && !version && !process.env.IMAGE_API) die(USAGE);
 
 // --- configuration: the decrypted env file (process env wins for the DEPLOY_* target keys) ---
 const file = process.env.DEPLOY_ENV_FILE ?? `deploy/env/${envName}.enc.env`;
-const secrets = execFileSync(
-  'sops',
-  ['decrypt', '--input-type', 'dotenv', '--output-type', 'dotenv', file],
-  {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  },
-);
+if (
+  hostUpdate &&
+  (process.env.DEPLOY_HOST !== 'local' ||
+    !process.env.DEPLOY_PATH ||
+    args.includes('--skip-backup') ||
+    source ||
+    existingRelease ||
+    (mode === 'deploy' &&
+      (!pending ||
+        !expectedStack ||
+        !/^([a-f0-9]{40})$/.test(process.env.ORGFOLD_HOST_COMMIT ?? ''))))
+)
+  die(USAGE);
+const secrets = hostUpdate
+  ? mode === 'rollback'
+    ? execFileSync(
+        'tar',
+        ['-xOf', join(process.env.DEPLOY_PATH, 'release.prev.tar'), 'secrets.env'],
+        { encoding: 'utf8' },
+      )
+    : readFileSync(join(process.env.DEPLOY_PATH, 'secrets.env'), 'utf8')
+  : execFileSync('sops', ['decrypt', '--input-type', 'dotenv', '--output-type', 'dotenv', file], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
 const env = Object.fromEntries(
   secrets.split('\n').flatMap((l) => {
     const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(l);
@@ -123,7 +143,9 @@ const put = (name, content) =>
   `printf %s ${q(Buffer.from(content).toString('base64'))} | base64 -d > ${q(name)}`;
 const installerCommit =
   mode === 'deploy'
-    ? (source ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim())
+    ? (hostUpdate && process.env.ORGFOLD_HOST_COMMIT) ||
+      source ||
+      execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
     : undefined;
 const releaseFile = (path) =>
   installerCommit
@@ -136,7 +158,7 @@ const releaseFiles = (dir) =>
       })
         .split('\0')
         .filter(Boolean)
-    : readdirSync(dir);
+    : [];
 const paperclipFiles = ['paperclip-agent.mjs', 'paperclip-s3.py'];
 const deployFiles = releaseFiles('deploy');
 const FILES = {
@@ -167,7 +189,7 @@ cd ${q(dir)}
 `;
 const locked = `trap 'exit 2' EXIT
 ${head}umask 077
-exec 9>.deploy.lock
+${hostUpdate ? 'exec 9>&3' : 'exec 9>.deploy.lock'}
 flock -n -E 5 9 || {
   status=$?
   if [ "$status" -eq 5 ]; then
@@ -178,6 +200,15 @@ flock -n -E 5 9 || {
   exit 2
 }
 trap - EXIT
+${
+  hostUpdate
+    ? ''
+    : `if [ -f .console-journal ] && ! grep -qx "rollback failed" release.pending 2>/dev/null; then echo "Console update recovery in progress" >&2; exit 5; fi
+if [ -f .console-installed ] && [ ! -f release.pending ]; then
+  response=$(printf '%s' '{"action":"deploy"}' | docker compose exec -T api node apps/api/src/stack-update.ts 2>/dev/null || true)
+  if [ "$response" = '{"busy":true}' ]; then echo "Console update already approved" >&2; exit 5; fi
+fi`
+}
 `;
 // ORGFOLD-98: keep a private snapshot of the manifest and matching runtime configuration.
 // Preserve the live file and directory inodes for Compose bind mounts.
@@ -579,7 +610,10 @@ function run(script, { status = false } = {}) {
     host === 'local'
       ? ['sh', ['-s']]
       : ['ssh', [...sshConfig, '-o', 'BatchMode=yes', host, 'sh -s']];
-  const code = spawnSync(...sh, { input: script, stdio: ['pipe', 'inherit', 'inherit'] }).status;
+  const code = spawnSync(...sh, {
+    input: script,
+    stdio: hostUpdate ? ['pipe', 'ignore', 'ignore', 3] : ['pipe', 'inherit', 'inherit'],
+  }).status;
   return status ? code : code === 0;
 }
 
@@ -704,11 +738,13 @@ const withoutOldMail = revisionSecrets
 const baseSecrets = staff
   ? withoutOldMail.replace(/^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.*\n?/gm, '')
   : withoutOldMail;
-const targetSecrets = Object.keys(runtime).length
-  ? `${baseSecrets.trimEnd()}\n${Object.entries(runtime)
-      .map(([k, v]) => `${k}=${v}`)
-      .join('\n')}\n`
-  : baseSecrets;
+const targetSecrets = hostUpdate
+  ? secrets
+  : Object.keys(runtime).length
+    ? `${baseSecrets.trimEnd()}\n${Object.entries(runtime)
+        .map(([k, v]) => `${k}=${v}`)
+        .join('\n')}\n`
+    : baseSecrets;
 let images;
 try {
   images = existingRelease
@@ -770,7 +806,7 @@ const componentSetup = args.includes('--component-setup')
   : '';
 const release = `${Object.entries(images)
   .map(([k, v]) => `IMAGE_${k.toUpperCase()}=${v}`)
-  .join('\n')}\nRELEASE_VERSION=${version ?? 'pinned'}\n`;
+  .join('\n')}\nRELEASE_VERSION=${version ?? 'pinned'}\n${hostUpdate ? 'CONSOLE_RELEASE=1\n' : ''}`;
 console.log(
   `deploying ${version ?? 'pinned images'} to ${envName} on ${host}\n${existingRelease ? 'Keeping the installed application images.' : release}`,
 );
@@ -778,6 +814,19 @@ console.log(
 // Phase 1: stage the new files as *.next and pull the images. Nothing running changes, so a
 // failure here needs no rollback.
 const staged = `${locked}${snapshots}${loginFiles}${staffCredentialCheck}
+${
+  expectedConsole !== undefined
+    ? `if grep -qx CONSOLE_RELEASE=1 release.env 2>/dev/null; then
+  [ "$(sed -n 's/^RELEASE_VERSION=//p' release.env)" = ${q(expectedConsole)} ] || exit 6
+fi`
+    : ''
+}
+${
+  hostUpdate
+    ? `test ! -f release.pending && cmp -s release.env release.good.env && test -s release.good.tar || exit 6
+grep -qx 'COMPOSE_FILE=compose.yaml:compose.backup.yaml' secrets.env || exit 6`
+    : ''
+}
 ${
   expectedStack
     ? `[ "$(sed -n 's/^STACK_CONFIG_REVISION=//p' secrets.env)" = ${q(expectedStack)} ] || exit 6`
@@ -810,6 +859,26 @@ ${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' $
 (umask 077; cat secrets.env.next release.env.next > .env.next)
 ${staff ? 'docker compose -f compose.yaml.next --env-file .env.next config --quiet </dev/null' : ''}
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing --ignore-buildable </dev/null
+${
+  hostUpdate
+    ? `# Validate in the candidate images before touching the running release or the database.
+check_settings() {
+  docker compose -f compose.yaml.next --env-file .env.next run --no-deps --pull never --rm -T --entrypoint "$@" </dev/null 2>/dev/null
+}
+invalid=0
+keys=$(check_settings node api apps/api/src/env.ts --check-settings) || invalid=1
+worker_keys=$(check_settings python worker -c 'try:
+    import worker.settings
+except KeyError as error:
+    print(error.args[0])
+    raise SystemExit(1)') || invalid=1
+if [ "$invalid" = 1 ]; then
+  (umask 077; printf '%s\\n' "$keys" "$worker_keys" | grep -E '^[A-Z][A-Z0-9_]*$' > .console-missing || true)
+  trap - EXIT
+  exit 7
+fi`
+    : ''
+}
 if grep -q '^STAFF_AGENT_SEATS=.' secrets.env.next; then
   docker compose -f compose.yaml.next --env-file .env.next run --no-deps --pull never --rm -T --entrypoint node api --input-type=module -e ${q(staffApiContract)} </dev/null >/dev/null 2>&1 ||
     { echo "candidate API image does not enforce current staff membership" >&2; exit 2; }
@@ -849,6 +918,7 @@ fi
 // Serialize staging, backup and activation on the same target, including direct deploys.
 const code = run(
   `${staged}${backup}
+${hostUpdate ? `printf '%s' ${q(JSON.stringify({ action: 'progress', id: pending, phase: 'updating' }))} | docker compose exec -T api node apps/api/src/stack-update.ts >/dev/null || exit 6` : ''}
 trap 'exit 2' EXIT
 if [ -f release.good.tar ]; then
   cp release.good.tar release.prev.tar.next
@@ -902,6 +972,7 @@ rm -f release.before.tar release.before.pending release.before-login.env
 ${log(`deploy ${version ?? 'pinned'}`)}`,
   { status: true },
 );
+if (hostUpdate) process.exit(code ?? 1);
 if (code === 2 || code === 4)
   die(
     code === 2

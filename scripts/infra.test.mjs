@@ -546,6 +546,7 @@ test('apply keeps installed images and source setup reuses matching builds on th
     `if [ "$1" = -G ]; then echo 'hostname 127.0.0.1'; exit 0; fi
 for arg do command=$arg; done
 case "$command" in
+  *'CONSOLE_RELEASE=1'*) if [ "$ORGFOLD_TEST_VERIFY" = stale ]; then echo v2.0.0; fi;;
   *'sha256sum < release.env'*) cat "$ORGFOLD_TEST_DIR/release-manifest";;
   *stack-plan.ts*" get "*) cat "$ORGFOLD_TEST_DIR/plan.json";;
   *stack-plan.ts*" claim "*) echo claim >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
@@ -645,6 +646,10 @@ esac`,
   const setup = JSON.parse(readFileSync(answersFile, 'utf8'));
   setup.product = { name: 'A new name' };
   writeFileSync(answersFile, JSON.stringify(setup));
+  const staleSetup = apply('stale', false);
+  assert.equal(staleSetup.status, 1);
+  assert.match(staleSetup.stderr, /the console installed v2.0.0/);
+  assert.equal(readFileSync(envFile, 'utf8'), verifiedEnv);
   const failedSetup = apply('fail', false);
   assert.equal(failedSetup.status, 1, failedSetup.stderr);
   assert.match(failedSetup.stderr, /Candidate retained at .*candidate\.enc\.env/);
