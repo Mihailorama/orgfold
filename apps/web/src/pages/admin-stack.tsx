@@ -552,7 +552,11 @@ function StackRelease({
           {enabled && <ConsoleUpdate address={address} />}
           <Dialog>
             <DialogTrigger asChild>
-              <Button variant="outline" size="sm">
+              <Button
+                variant="outline"
+                size="sm"
+                className={enabled ? 'max-sm:min-h-11' : undefined}
+              >
                 {enabled ? 'Show update commands' : 'Update this installation'}
               </Button>
             </DialogTrigger>

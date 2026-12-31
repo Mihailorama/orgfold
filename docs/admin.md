@@ -89,10 +89,15 @@ the account's role to `user`.
   activation, the running release can differ from the last verified release. Use
   `pnpm run deploy -- <environment> --status` and the [deployment runbook](deploy.md) to recover.
   With `console-update` enabled, operators also see the newest stable release and its notes
-  as plain text. Expand the digests, review the installation and confirm the exact update
+  as plain text with headings and bullets. GitHub results are cached for five minutes,
+  failures for one minute. Approval always checks again. Expand the digests, review
+  the installation and confirm the exact update
   with the same recent two-factor sign-in as a plan. The audit action is
   `operator.stack_update.approved`. A changed release or configuration needs a new review.
-  The page polls for progress and the final outcome. After a restart reopen Stack to resume.
+  The page polls for progress and the final outcome. If the host stops reporting while
+  waiting, the page warns you. Unclaimed approval expires after ten minutes. Fix any
+  components listed in a refused update before approving again. After a restart reopen
+  Stack to resume.
   A lookup failure leaves the command path available. See [setup](setup.md#console-updates).
 - **Stack, Backups** lists SSH commands for installations that use the backup overlay.
   Run `pnpm run infra -- backup [environment]` from the management checkout to back up Postgres

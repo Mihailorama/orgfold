@@ -1,5 +1,5 @@
 // ORGFOLD-98. Only the host invokes this exchange through docker compose exec.
-// No HTTP route can publish an offer, report progress or release a claim.
+// HTTP can expire a waiting approval, but only the host can release a started claim.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { stackPlans, stackUpdate, type Tx } from '@app/db';
@@ -39,11 +39,14 @@ export const Report = z.object({
 export const Result = z.object({
   version: Version,
   missing: Report.shape.missing.optional(),
+  components: z.array(z.string().regex(/^[a-z][a-z0-9-]*$/)).optional(),
   status: z.enum(['done', 'rolled-back', 'failed']),
   reason: z
     .enum([
       'missing',
       'changed',
+      'expired',
+      'components',
       'backup',
       'activation',
       'checks',
@@ -54,6 +57,30 @@ export const Result = z.object({
     .nullable(),
 });
 export const Phase = z.enum(['waiting', 'backing-up', 'updating', 'checking']);
+
+// All readers serialize expiry with the host's first progress message. Once claimed,
+// only host recovery can decide whether the installation is safe to unlock.
+export async function lockUpdate(tx: Tx) {
+  const [row] = await tx.select().from(stackUpdate).for('update');
+  if (
+    row?.phase !== 'waiting' ||
+    (row.approvedAt && Date.now() - row.approvedAt.getTime() < 600_000)
+  )
+    return row;
+  const offer = Report.nullable().parse(row.report)?.offer;
+  const [expired] = await tx
+    .update(stackUpdate)
+    .set({
+      phase: null,
+      approvedAt: null,
+      approvedBy: null,
+      report: null,
+      result: offer ? { version: offer.version, status: 'failed', reason: 'expired' } : null,
+    })
+    .returning();
+  return expired;
+}
+
 export async function planBusy(tx: Tx) {
   return (
     (
@@ -78,7 +105,7 @@ export async function exchange(input: unknown) {
   const message = Message.parse(input);
   return db.transaction(async (tx) => {
     await tx.insert(stackUpdate).values({}).onConflictDoNothing();
-    const [row] = await tx.select().from(stackUpdate).for('update');
+    const row = await lockUpdate(tx);
     if (!row) throw new Error('missing update slot');
     const offer = Report.nullable().parse(row.report)?.offer;
     if (message.action === 'poll') {
@@ -100,6 +127,7 @@ export async function exchange(input: unknown) {
         if (offer)
           await tx.update(stackUpdate).set({
             phase: null,
+            approvedAt: null,
             approvedBy: null,
             report: null,
             result: { version: offer.version, status: 'failed', reason: 'changed' },
@@ -122,9 +150,13 @@ export async function exchange(input: unknown) {
       throw new Error('update changed');
     }
     if (message.action === 'finish') {
-      await tx
-        .update(stackUpdate)
-        .set({ report: null, phase: null, result: message.result, approvedBy: null });
+      await tx.update(stackUpdate).set({
+        report: null,
+        phase: null,
+        result: message.result,
+        approvedBy: null,
+        approvedAt: null,
+      });
     } else {
       const previous = { 'backing-up': 'waiting', updating: 'backing-up', checking: 'updating' };
       if (row.phase !== previous[message.phase]) throw new Error('update changed');

@@ -2,6 +2,7 @@ CREATE TABLE "stack_update" (
 	"singleton" boolean PRIMARY KEY DEFAULT true NOT NULL,
 	"report" jsonb,
 	"reported_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"approved_at" timestamp with time zone,
 	"approved_by" text,
 	"phase" text,
 	"result" jsonb,

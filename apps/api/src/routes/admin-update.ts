@@ -6,7 +6,7 @@ import { db } from '../db.ts';
 import { env } from '../env.ts';
 import { isEnabled } from '../flags.ts';
 import { REAUTH_MAX_AGE_SECONDS } from '../mfa.ts';
-import { Offer, Phase, planBusy, Report, Result, Version } from '../stack-update.ts';
+import { lockUpdate, Offer, Phase, planBusy, Report, Result, Version } from '../stack-update.ts';
 import { httpError } from '../tenant.ts';
 import { auditPlatform, errorHandler, requireOperator } from './admin-common.ts';
 
@@ -23,9 +23,30 @@ const View = z.object({
   result: Result.nullable(),
   target: Version.nullable(),
 });
-let cached: { until: number; release: z.infer<typeof Latest> } | undefined;
+let cached: { until: number; release: z.infer<typeof Latest> | null } | undefined;
 async function lookup(refresh = false) {
   if (!refresh && cached && cached.until > Date.now()) return cached.release;
+  const release = await fetchLatest().catch(() => null);
+  cached = { until: Date.now() + (release ? 300_000 : 60_000), release };
+  return release;
+}
+
+// Keep release-please headings and prose. The UI renders the result as a text node.
+function plainNotes(body: string) {
+  return body
+    .replace(/\r\n/g, '\n')
+    .replace(/\[([^[\]\n]*)\]\([^\n)]*\)/g, '$1')
+    .replace(/\((?:#\d+|[a-f0-9]{7,40})\)|#\d+\b|\b[a-f0-9]{40}\b/gi, '')
+    .replaceAll('**', '')
+    .replace(/^#{1,6} +/gm, '')
+    .replace(/^[-*] +/gm, '• ')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .replaceAll('\n\n• ', '\n• ')
+    .trim();
+}
+
+async function fetchLatest() {
   const signal = AbortSignal.timeout(6000);
   let latest: z.infer<typeof Latest> | undefined;
   for (let page = 1; ; page++) {
@@ -51,18 +72,11 @@ async function lookup(refresh = false) {
     }
     if (items.length < 100) break;
   }
-  if (!latest) throw new Error('release lookup failed');
-  cached = { until: Date.now() + 300_000, release: latest };
-  return latest;
+  return latest ? { version: latest.version, notes: plainNotes(latest.notes) } : null;
 }
 
-async function view(
-  tx: Tx,
-  latest: z.infer<typeof Latest> | null,
-  lock = false,
-): Promise<z.infer<typeof View>> {
-  const query = tx.select().from(stackUpdate);
-  const [row] = await (lock ? query.for('update') : query);
+async function view(tx: Tx, latest: z.infer<typeof Latest> | null): Promise<z.infer<typeof View>> {
+  const row = await lockUpdate(tx);
   const report = Report.nullable().parse(row?.report ?? null);
   const offer = report?.offer;
   const phase = Phase.nullable().parse(row?.phase ?? null);
@@ -108,7 +122,7 @@ export const adminUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     reply.header('cache-control', 'no-store');
   });
   app.get('/stack/update', { schema: { hide: true, response: { 200: View } } }, async () => {
-    const latest = await lookup().catch(() => null);
+    const latest = await lookup();
     return db.transaction((tx) => view(tx, latest));
   });
   app.post(
@@ -126,14 +140,17 @@ export const adminUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
         Date.now() - req.operator.signedInAt > REAUTH_MAX_AGE_SECONDS * 1000
       )
         throw httpError(401, 'approving needs a recent sign-in: sign in again, then approve');
-      const latest = await lookup(true).catch(() => null);
+      const latest = await lookup(true);
       await db.transaction(async (tx) => {
-        const current = await view(tx, latest, true);
+        const current = await view(tx, latest);
         if (!isDeepStrictEqual(req.body, current.offer))
           throw httpError(409, 'Update unavailable. Check the release again.');
-        await tx
-          .update(stackUpdate)
-          .set({ phase: 'waiting', approvedBy: req.operator.id, result: null });
+        await tx.update(stackUpdate).set({
+          phase: 'waiting',
+          approvedAt: new Date(),
+          approvedBy: req.operator.id,
+          result: null,
+        });
         await auditPlatform(tx, req, 'stack_update.approved', JSON.stringify(req.body));
       });
       return reply.code(202).send({ status: 'waiting' });

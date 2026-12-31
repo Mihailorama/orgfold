@@ -197,7 +197,8 @@ async function resolve({ repository, registry }) {
   return { target, previous, pins };
 }
 
-function verify(commit) {
+function failingComponents(commit) {
+  const failed = [];
   const modes = Object.fromEntries(
     parse('secrets.env')
       .STACK_MODES.split(',')
@@ -212,9 +213,9 @@ function verify(commit) {
       stdio: ['pipe', 'ignore', 'ignore'],
       timeout: 120_000,
     });
-    if (status !== 0 && status !== 3) return false;
+    if (status !== 0 && status !== 3) failed.push(id);
   }
-  return true;
+  return failed;
 }
 
 function deploy(lock, args, release = {}) {
@@ -236,7 +237,13 @@ function deploy(lock, args, release = {}) {
 }
 
 function finish(state, status, reason) {
-  const result = { version: state.version, status, reason, missing: state.missing };
+  const result = {
+    version: state.version,
+    status,
+    reason,
+    missing: state.missing,
+    components: state.components,
+  };
   save({ ...state, result });
   exchange({ action: 'finish', id: state.id, result });
   unlinkSync(journal);
@@ -254,12 +261,11 @@ function recover(lock, state, reason = 'interrupted') {
   save({ ...state, restoring: true });
   let restored = false;
   try {
-    // When rollback already cleared the pending marker, repeating it could swap releases.
+    // Rollback probes the restored app before clearing pending. Repeating it could swap releases.
     restored =
       (!pending || deploy(lock, ['--rollback']) === 0) &&
       parse('release.env').RELEASE_VERSION === state.from &&
-      read('release.env') === read('release.good.env') &&
-      verify(state.previous);
+      read('release.env') === read('release.good.env');
   } catch {
     /* Leave the recovery files for the operator. */
   }
@@ -305,8 +311,10 @@ async function tick(config, lock) {
       resolved.reason === 'lookup' ? 'lookup' : 'changed',
     );
 
+  const state = { id, from: target.from, version: target.version };
+  const components = failingComponents(previous);
+  if (components.length) return finish({ ...state, components }, 'failed', 'components');
   exchange({ action: 'progress', id, phase: 'backing-up' });
-  const state = { id, from: target.from, version: target.version, previous };
   save(state);
   const code = deploy(
     lock,
@@ -331,7 +339,7 @@ async function tick(config, lock) {
   if (code !== 0) return recover(lock, state, code === 4 ? 'backup' : 'activation');
   try {
     exchange({ action: 'progress', id, phase: 'checking' });
-    if (verify(target.commit) && deploy(lock, ['--accept', id]) === 0)
+    if (!failingComponents(target.commit).length && deploy(lock, ['--accept', id]) === 0)
       return finish(state, 'done', null);
   } catch {
     /* Verification includes a working updater exchange. */

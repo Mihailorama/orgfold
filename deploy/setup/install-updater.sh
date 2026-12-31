@@ -9,15 +9,17 @@ fi
 root=/usr/local/lib/orgfold-updater/$PROJECT
 unit=orgfold-update-$PROJECT
 install -d -o root -g root -m 755 "$root"
-if ! "$root/node" -e 'process.exit(Number(process.versions.node.split(".")[0]) < 22 ? 1 : 0)' 2>/dev/null; then
-  docker run --rm --entrypoint cat node:22-bookworm-slim /usr/local/bin/node > "$root/node.next"
-  chmod 755 "$root/node.next"
-  "$root/node.next" --version
-  mv "$root/node.next" "$root/node"
-fi
 # Installation never interrupts an update.
 exec 9>"$DEPLOY_PATH/.deploy.lock"
 flock -n 9 || exit 5
+image=node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+if [ ! -x "$root/node" ] || [ "$(cat "$root/node.image" 2>/dev/null || true)" != "$image" ]; then
+  docker run --rm --entrypoint cat "$image" /usr/local/bin/node > "$root/node.next"
+  chmod 755 "$root/node.next"
+  "$root/node.next" --version
+  mv "$root/node.next" "$root/node"
+  printf '%s\n' "$image" > "$root/node.image"
+fi
 printf %s "$BUNDLE" | base64 -d | tar --no-same-owner -xf - -C "$root"
 chmod 644 "$root"/*.mjs "$root/upstream.json"
 cat > "/etc/systemd/system/$unit.service" <<SERVICE

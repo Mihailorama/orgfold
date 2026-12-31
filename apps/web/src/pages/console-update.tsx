@@ -29,13 +29,10 @@ const phases = {
   updating: 'Updating the installation',
   checking: 'Checking the updated stack',
 };
-const results = {
-  done: 'Update verified',
-  'rolled-back': 'Rolled back to the previous release',
-  failed: 'Update failed',
-};
 const failures = {
   missing: reasons.missing,
+  expired: 'Approval expired after 10 minutes. Review the release again.',
+  components: 'The running release is unchanged. Check these components in Stack before retrying.',
   changed: 'The release or installation changed. Review it again.',
   lookup: reasons.lookup,
   backup: 'The backup failed. The running release is unchanged.',
@@ -60,13 +57,21 @@ type Update = {
   phase: keyof typeof phases | null;
   result: {
     version: string;
-    status: keyof typeof results;
+    status: 'done' | 'rolled-back' | 'failed';
     missing?: string[];
+    components?: string[];
     reason: keyof typeof failures | null;
   } | null;
   reason: keyof typeof reasons | null;
   missing: string[];
 };
+
+function resultTitle({ status, reason, version }: NonNullable<Update['result']>) {
+  if (status === 'rolled-back') return `Update to ${version} was rolled back`;
+  if (status === 'done') return `Update verified · ${version}`;
+  if (reason === 'components' || reason === 'expired') return `Update skipped · ${version}`;
+  return `Update failed · ${version}`;
+}
 
 export function ConsoleUpdate({ address }: { address: string }) {
   const client = useQueryClient();
@@ -93,28 +98,53 @@ export function ConsoleUpdate({ address }: { address: string }) {
     >
       {({ latest, offer, reason, missing, phase, target }) => (
         <div className="space-y-3">
-          <div role="status" className="space-y-1">
+          <div role="status" className="space-y-1 wrap-anywhere">
             {phase && (
               <p className="font-medium">
                 {phases[phase]} · {target}
               </p>
             )}
+            {phase === 'waiting' && reason === 'offline' && <p>{reasons.offline}</p>}
             {result && (
-              <p className={result.status === 'failed' ? 'text-destructive' : 'font-medium'}>
-                {results[result.status]} · {result.version}{' '}
-                {result.reason && failures[result.reason]}{' '}
-                <code className="wrap-anywhere">{result.missing?.join(', ')}</code>
-              </p>
+              <>
+                <p className={result.status === 'failed' ? 'text-destructive' : 'font-medium'}>
+                  {resultTitle(result)}
+                </p>
+                {result.reason && (
+                  <p>
+                    {failures[result.reason]}{' '}
+                    <code className="block">
+                      {(result.components ?? result.missing)?.join(', ')}
+                    </code>
+                  </p>
+                )}
+              </>
             )}
           </div>
+          {reason && !phase && (latest || reason !== 'lookup') && (
+            <div className="space-y-2 text-muted-foreground">
+              <p>{reasons[reason]}</p>
+              {reason === 'absent' && (
+                <code className="block wrap-anywhere">
+                  pnpm run infra -- &lt;environment&gt;{' '}
+                  <span className="whitespace-nowrap">--install-updater</span>
+                </code>
+              )}
+              {reason === 'missing' && (
+                <code className="block wrap-anywhere">{missing.join(', ')}</code>
+              )}
+            </div>
+          )}
           {latest ? (
             <>
               <p>
-                Latest release <code>{latest.version}</code>
+                Latest release <code className="wrap-anywhere">{latest.version}</code>
               </p>
               <ScrollArea
+                type="always"
+                role="region"
                 aria-label="Release notes"
-                className="rounded-md bg-muted **:data-[slot=scroll-area-viewport]:max-h-48"
+                className="rounded-md bg-muted **:data-[slot=scroll-area-viewport]:max-h-64 sm:**:data-[slot=scroll-area-viewport]:max-h-72"
               >
                 <p className="p-3 whitespace-pre-wrap wrap-anywhere" dir="auto">
                   {latest.notes.trim() || 'No release notes were published.'}
@@ -124,23 +154,10 @@ export function ConsoleUpdate({ address }: { address: string }) {
           ) : (
             <p role="alert">{reasons.lookup}</p>
           )}
-          {reason && !phase && (latest || reason !== 'lookup') && (
-            <div className="space-y-2 text-muted-foreground">
-              <p>{reasons[reason]}</p>
-              {reason === 'absent' && (
-                <code className="block wrap-anywhere">
-                  pnpm run infra -- &lt;environment&gt; --install-updater
-                </code>
-              )}
-              {reason === 'missing' && (
-                <code className="block wrap-anywhere">{missing.join(', ')}</code>
-              )}
-            </div>
-          )}
           {offer && (
             <>
               <details>
-                <summary className="min-h-8 cursor-pointer font-medium">
+                <summary className="min-h-8 cursor-pointer font-medium max-sm:min-h-11 max-sm:py-3">
                   Image digests and stack revision
                 </summary>
                 <dl className="mt-2 space-y-2">
@@ -162,6 +179,11 @@ export function ConsoleUpdate({ address }: { address: string }) {
               </Button>
             </>
           )}
+          {phase && (
+            <p className="text-muted-foreground">
+              Wait for the result before running update commands.
+            </p>
+          )}
           {approve.error && (
             <p role="alert" className="text-destructive">
               {approve.error.message}
@@ -175,9 +197,9 @@ export function ConsoleUpdate({ address }: { address: string }) {
             title={`Update Orgfold from ${review?.from} to ${review?.version}?`}
             description={
               <span className="wrap-anywhere">
-                {address} will back up the database, restart the app and check the stack. If checks
-                fail, it will try to restore the previous release. The app may be briefly
-                unavailable.
+                {address} will check the running stack before backing up the database and restarting
+                the app. If the new release fails its checks, the server will try to restore the
+                previous release. The app may be briefly unavailable.
               </span>
             }
             confirmLabel="Approve update"

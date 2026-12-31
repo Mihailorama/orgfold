@@ -217,16 +217,47 @@ deploy/env/production.enc.env '["<KEY>"]'` (sops 3.10+, docs/secrets.md "Vault t
 [Install the host updater](setup.md#console-updates) to allow an operator to approve a
 newer official release. The host uses this same deployment path under `.deploy.lock`.
 It compares the live files with the verified snapshot, resolves both releases, checks
-the target catalog and required Compose variables, then validates the staged API and
-worker settings before backup. Supply any missing keys through the management checkout.
+the target catalog and required Compose variables, then runs the installed release's
+component checks. If any fail, the console lists their IDs. Fix them and approve again.
+No release files change and no backup or migration runs on that refusal. The host
+validates the staged API and worker settings before backup. Supply any missing keys
+through the management checkout.
 The host refuses contract migrations because restoring old binaries may then be unsafe.
 
-The timer runs the normal health probe and the configured component checks (as in
-`infra verify` without test mail). Failure restores the previous snapshot and repeats
-verification. Database changes and user writes remain in place. The timer records its
-attempt in `.console-journal` before staging. A restart during activation restores the
-previous snapshot. A restart after acceptance only records the outcome. If both releases
-fail, stop and inspect the service and `release.pending`. Preserve the journal and snapshots.
+After activation the timer runs the normal health probe and the target release's
+component checks. Both catalog runs follow `infra verify` without test mail. A configured
+LLM probe can make a billable call on each run. Failure after activation restores the
+previous snapshot. Rollback must pass Compose startup and the application health probe,
+then the updater checks the restored version and verified manifest. It does not repeat
+external component checks during rollback. Database changes and user writes remain in place.
+
+An approval still waiting after ten minutes expires automatically. The next host poll,
+console status read or management deploy clears it. A stopped timer cannot use it later.
+Once the host claims the update, keep the lock and preserve `.console-journal`,
+`release.pending` and the snapshots. A restart during activation restores the previous
+snapshot. A restart after acceptance only records the outcome.
+
+If the timer has stopped, run these commands **on the host as the bootstrap administrator**.
+Set `project` to the saved answers' `project` value (the Compose project name).
+
+```sh
+project=example
+unit="orgfold-update-$project"
+sudo systemctl status "$unit.timer" "$unit.service"
+sudo systemctl reset-failed "$unit.service" "$unit.timer"
+sudo systemctl start "$unit.service"
+sudo systemctl enable --now "$unit.timer"
+sudo journalctl -u "$unit.service" -n 50 --no-pager
+sudo systemctl is-active "$unit.timer"
+```
+
+Starting the oneshot service runs recovery in the installation directory as the deploy
+user under the normal lock. Wait for it to finish and check **Stack → Release**.
+If the units are missing, reinstall them from the management checkout using the
+[setup command](setup.md#console-updates) and start the service as above. Never delete
+the journal or submit a second approval to resume a started attempt.
+
+If both releases fail, stop and inspect the service and `release.pending`.
 If the API is down the timer can report the result only when the API returns. Correct the
 underlying problem, use `pnpm run deploy -- <environment> --rollback` from the management
 machine and run `pnpm run infra -- verify <environment>` before any further changes.
@@ -386,8 +417,10 @@ Not provided. The images, env contract and health endpoints are ready for it; wh
 env with random secrets encrypted by SOPS, Caddy's internal CA on `127.0.0.1:28080/28443`,
 `DEPLOY_HOST=local` (no SSH), profiles `db,s3`. It deploys v1, upgrades to v2 (which adds an
 expand migration), rolls back to v1, then deploys a v3 whose migration fails and checks that v1
-kept serving and stayed the current release;
-then it tears everything down (`KEEP=1` keeps it). Needs `sops`, `age-keygen`, `docker`, `curl`,
+kept serving and stayed the current release. It then uses a local registry and Git
+tags to check a successful console update, refusal with S3 down before backup, rollback
+of an unhealthy release and recovery after killing the updater during activation.
+It tears everything down (`KEEP=1` keeps it). Needs `sops`, `age-keygen`, `docker`, `curl`,
 `jq`, `ss`. CI runs it on every push (`deploy-rehearsal` job).
 
 Result on the devserver, 2026-11-07 (Docker 29.6.2, Compose

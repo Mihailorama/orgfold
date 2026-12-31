@@ -206,7 +206,7 @@ approve() {
   tick
   sql "select report->>'reason', report->'missing' from stack_update"
   expect_eq "$(sql "select report->'offer'->>'version' from stack_update")" "$1" "host offer"
-  sql "update stack_update set phase='waiting',approved_by='fixture',result=null"
+  sql "update stack_update set phase='waiting',approved_by='fixture',approved_at=now(),result=null"
 }
 result() {
   sql "select phase, result->>'reason', result->'missing' from stack_update"
@@ -220,6 +220,19 @@ approve v1.1.0
 tick
 result done
 publish_fixture v1.2.0 v2
+step "refuse an update while the installed S3 check is failing"
+approve v1.2.0
+before=$(diffs)
+cp "$server/release.env" "$work/installed.env"
+in_server docker compose stop s3
+tick
+result failed
+expect_eq "$(sql "select result->>'reason', result->'components' from stack_update")" 'components|["s3"]' "failed preflight"
+expect_eq "$(diffs)" "$before" "no backup before a healthy preflight"
+cmp "$work/installed.env" "$server/release.env"
+test ! -f "$server/release.pending"
+in_server docker compose up -d --wait --no-deps s3
+step "roll back an unhealthy release"
 approve v1.2.0
 tick
 result rolled-back

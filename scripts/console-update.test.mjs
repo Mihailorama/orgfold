@@ -145,7 +145,11 @@ case "$*" in
   *'apps/api/src/env.ts --check-settings') if test -f missing; then echo NEW_REQUIRED_KEY; exit 1; fi;;
   'compose exec -T backup '*) echo backup >> trace;;
   'compose run --rm -T migrate') echo migrate >> trace;;
-  *readyz*) if test -f broken; then exit 1; fi; if grep -q '^RELEASE_VERSION=v1.10.0' release.env && test -f bad; then exit 1; fi;;
+  *readyz*) if test -f broken; then exit 1; fi;;
+  *'worker.selfcheck llm'*)
+    if test -f broken || test -f outage; then exit 1; fi
+    if grep -q '^RELEASE_VERSION=v1.10.0' release.env && test -f bad; then touch outage; exit 1; fi;;
+  'compose up '*) if test -f cannot-start; then exit 1; fi;;
 esac`,
   );
   write('curl', '#!/bin/sh\nexit 0\n');
@@ -159,7 +163,10 @@ APP_DOMAIN=app.example.com
 CADDY_TLS=internal
 COMPOSE_PROFILES=db
 COMPOSE_FILE=compose.yaml:compose.backup.yaml
-STACK_MODES=core:install
+STACK_MODES=core:install,llm:connect
+AI_CONTOUR=fixture
+AI_PROJECT_SUMMARY_PROVIDER=fixture
+AI_PROJECT_SUMMARY_MODEL=fixture
 TEMPORAL_DB_PASSWORD=fixture
 BETTER_AUTH_SECRET=local-dev-fixture
 WEBHOOK_ENCRYPTION_KEYS=local-dev-fixture
@@ -209,12 +216,22 @@ IMAGE_REPO=${registry}
   assert.match(read('trace'), /"missing":\["NEW_REQUIRED_KEY"\]/);
   assert.doesNotMatch(read('trace'), /^backup$/m);
   rmSync('missing');
+  write('broken', '');
+  const installed = read('release.env');
+  await approve();
+  await tick();
+  assert.match(read('trace'), /"reason":"components".*"components":\["core","llm"\]/);
+  assert.doesNotMatch(read('trace'), /^(backup|migrate)$/m);
+  assert.equal(read('release.env'), installed);
+  rmSync('broken');
+  // The provider fails after activation and is still down after a healthy rollback.
   write('bad', '');
   await approve();
   await tick();
   assert.match(read('trace'), /"status":"rolled-back","reason":"checks"/);
   assert.match(read('release.env'), /RELEASE_VERSION=v1.9.9/);
   rmSync('bad');
+  rmSync('outage');
   const offer = await approve();
   await tick();
   assert.match(read('trace'), /"status":"done"/);
@@ -235,6 +252,12 @@ IMAGE_REPO=${registry}
   // Recovery was interrupted after rollback had already restored the snapshot.
   write('.console-journal', JSON.stringify({ ...offer, previous: offer.commit, restoring: true }));
   write('broken', '');
+  await tick();
+  assert.equal(read('trace').match(/"status":"rolled-back","reason":"interrupted"/g)?.length, 2);
+  // Compose itself fails during rollback. Preserve the marker even if files match.
+  write('.console-journal', JSON.stringify(offer));
+  write('release.pending', offer.id);
+  write('cannot-start', '');
   await tick();
   assert.match(read('trace'), /"status":"failed","reason":"rollback"/);
   assert.match(read('release.pending'), /rollback failed/);

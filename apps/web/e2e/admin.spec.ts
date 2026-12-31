@@ -390,6 +390,7 @@ test('Stack prepares plans and provides setup instructions for the active organi
         latest: { version: offer.version, notes: '<img src=x onerror=alert(1)>' },
         offer: approved ? null : offer,
         phase: approved ? 'waiting' : null,
+        reason: approved ? 'offline' : null,
         target: offer.version,
       },
     });
@@ -403,4 +404,5 @@ test('Stack prepares plans and provides setup instructions for the active organi
   await release.getByRole('button', { name: 'Update to v1.10.0' }).click();
   await page.getByRole('button', { name: 'Approve update' }).click();
   await expect(release.getByText(/Waiting for the host updater/)).toBeVisible();
+  await expect(release.getByText(/The host updater stopped reporting/)).toBeVisible();
 });

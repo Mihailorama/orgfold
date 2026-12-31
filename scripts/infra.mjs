@@ -1545,8 +1545,8 @@ async function main() {
       `cd ${q(out.env.DEPLOY_PATH)} && if grep -qx CONSOLE_RELEASE=1 release.env 2>/dev/null; then sed -n 's/^RELEASE_VERSION=//p' release.env; fi`,
       { capture: true },
     );
-    if (remote.status !== 0) die('cannot check the installed console release');
-    consoleVersion = remote.stdout.trim();
+    // Bootstrap may still need to create the deploy user and directory on a replacement host.
+    if (remote.status === 0) consoleVersion = remote.stdout.trim();
     if (
       consoleVersion &&
       (a.images.repo !== UPSTREAM ||

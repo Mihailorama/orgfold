@@ -531,6 +531,7 @@ export const stackUpdate = pgTable(
     singleton: boolean('singleton').primaryKey().default(true),
     report: jsonb('report'),
     reportedAt: timestamp('reported_at', { withTimezone: true }).notNull().defaultNow(),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
     approvedBy: text('approved_by').references(() => user.id, { onDelete: 'set null' }),
     phase: text('phase'),
     result: jsonb('result'),

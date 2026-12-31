@@ -5,7 +5,10 @@ under **Stack → Release** after [one-time setup](setup.md#console-updates). Ba
 a verified installation are required. The host keeps the installed settings. Before the
 next setup run, bring the management checkout and saved image version up to the installed
 release or newer. Setup refuses a stale version, a source build or image overrides after
-a console update. For a product with code changes, follow the merge procedure below.
+a console update. On a replacement host, setup can bootstrap the deploy user and
+directory even when it cannot read the release beforehand. Under the deployment lock
+it stops if a console release appears that it could not verify before bootstrap.
+For a product with code changes, follow the merge procedure below.
 
 Your product is a copy of this repository that lives on. The starter keeps getting fixes,
 security updates and new components; this page is how you take them without losing your own
