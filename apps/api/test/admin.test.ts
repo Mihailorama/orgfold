@@ -12,6 +12,7 @@ import {
   rewardGrants,
   session,
   stackPlans,
+  stackUpdate,
   user as users,
   withOperatorRead,
   withOrg,
@@ -484,6 +485,185 @@ describe('stack (docs/admin.md "Stack")', () => {
       env.STACK_MODES = prevModes;
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('binds one console update to the live stack, reviewed release and recent two-factor sign-in', async () => {
+    const path = '/api/admin/stack/update';
+    const old = env.STACK_CONFIG_REVISION;
+    const stack = 'a'.repeat(64);
+    const version = 'v1.10.0';
+    const digest = `sha256:${'b'.repeat(64)}`;
+    const offer = {
+      id: randomUUID(),
+      from: 'v1.9.9',
+      version,
+      stack,
+      commit: 'f'.repeat(40),
+      manifest: 'c'.repeat(64),
+      images: { api: digest, worker: digest, web: digest },
+    };
+    const approve = (change = {}, browser = op) => post(browser, path, { ...offer, ...change });
+    const age = (createdAt: Date) =>
+      db.update(session).set({ createdAt }).where(eq(session.userId, op.id));
+    const fetchReleases = vi.fn(async () =>
+      Response.json([{ tag_name: version, body: '<script>untrusted</script>' }]),
+    );
+    try {
+      expect((await approve()).statusCode).toBe(404);
+      env.FLAGS_ON.push('console-update');
+      env.STACK_CONFIG_REVISION = stack;
+      vi.stubEnv('STACK_RELEASE_VERSION', offer.from);
+      vi.stubEnv('STACK_BACKUPS_ENABLED', '1');
+      vi.stubGlobal('fetch', fetchReleases);
+      expect((await get(op, path)).json().reason).toBe('absent');
+      await db.insert(stackUpdate).values({ report: { offer, reason: null, missing: [] } });
+      expect((await get(op, path)).json()).toMatchObject({
+        offer,
+        latest: { version, notes: '<script>untrusted</script>' },
+      });
+      expect((await approve({}, owner)).statusCode).toBe(403);
+      expect((await approve({}, beforeEnrolment)).statusCode).toBe(401);
+      await age(new Date(Date.now() - 20 * 60_000));
+      expect((await approve()).statusCode).toBe(401);
+      await age(new Date());
+      for (const change of [
+        { id: randomUUID() },
+        { version: 'v2.0.0' },
+        { stack: 'b'.repeat(64) },
+        { images: { ...offer.images, worker: `sha256:${'c'.repeat(64)}` } },
+      ])
+        expect((await approve(change)).statusCode).toBe(409);
+      env.STACK_CONFIG_REVISION = 'd'.repeat(64);
+      expect((await approve()).statusCode).toBe(409);
+      env.STACK_CONFIG_REVISION = stack;
+      const id = randomUUID();
+      await db.insert(stackPlans).values({
+        id,
+        request: 'update test',
+        stackVersion: stack,
+        applyRunId: randomUUID(),
+        status: 'approved',
+      });
+      try {
+        expect((await get(op, path)).json().reason).toBe('busy');
+        expect((await approve()).statusCode).toBe(409);
+      } finally {
+        await db.delete(stackPlans).where(eq(stackPlans.id, id));
+      }
+      fetchReleases.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      expect((await approve()).statusCode).toBe(409);
+      const attempts = fetchReleases.mock.calls.length;
+      for (let i = 0; i < 2; i++)
+        expect.soft((await get(op, path)).json()).toMatchObject({ latest: null, reason: 'lookup' });
+      expect(fetchReleases).toHaveBeenCalledTimes(attempts);
+      expect((await approve()).statusCode).toBe(202);
+      expect(fetchReleases).toHaveBeenCalledTimes(attempts + 1);
+      expect((await approve()).statusCode).toBe(409);
+      const rows = await withOperatorRead(db, (tx) =>
+        tx
+          .select()
+          .from(auditLog)
+          .where(like(auditLog.target, `%${offer.id}%`)),
+      );
+      expect(rows.map((r) => [r.action, r.actorId])).toEqual([
+        ['operator.stack_update.approved', op.id],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      env.STACK_CONFIG_REVISION = old;
+      env.FLAGS_ON.pop();
+      await age(new Date());
+      await db.delete(stackUpdate);
+    }
+  });
+
+  it('shows the real v0.4.0 release notes as plain headings and bullets after a failed release lookup expires', async () => {
+    const body = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8')
+      .split(/^## /m)
+      .find((entry) => entry.startsWith('[0.4.0]'));
+    expect(body).toBeDefined();
+    const releases = vi.fn(async () => Response.json([{ tag_name: 'v0.4.0', body: `## ${body}` }]));
+    releases.mockResolvedValueOnce(new Response(null, { status: 429 }));
+    const clock = vi.spyOn(Date, 'now');
+    const start = Date.now() + 6 * 60_000;
+    const read = async () => (await get(op, '/api/admin/stack/update')).json().latest;
+    try {
+      env.FLAGS_ON.push('console-update');
+      vi.stubGlobal('fetch', releases);
+      clock.mockReturnValue(start);
+      expect(await read()).toBeNull();
+      clock.mockReturnValue(start + 30_000);
+      expect.soft(await read()).toBeNull();
+      clock.mockReturnValue(start + 61_000);
+      const { notes } = await read();
+      expect(releases).toHaveBeenCalledTimes(2);
+      expect(notes).toContain('0.4.0 (2026-11-23)\n\nFeatures\n• Hermes Agent');
+      expect(notes).toContain('Fixes\n• api: the Stack page');
+      expect(notes.match(/^• /gm)).toHaveLength(7);
+      expect(notes).not.toMatch(/https?:|[#*[\]]|\b[a-f0-9]{7,40}\b|\(\)/);
+    } finally {
+      clock.mockRestore();
+      vi.unstubAllGlobals();
+      env.FLAGS_ON.pop();
+    }
+  });
+
+  it('expires waiting console updates in the view, host poll and deploy guard, but keeps started work locked', async () => {
+    const { exchange } = await import('../src/stack-update.ts');
+    const path = '/api/admin/stack/update';
+    const old = env.STACK_CONFIG_REVISION;
+    const digest = `sha256:${'b'.repeat(64)}`;
+    const offer = {
+      id: randomUUID(),
+      from: 'v1.0.0',
+      version: 'v1.1.0',
+      stack: 'a'.repeat(64),
+      commit: 'b'.repeat(40),
+      manifest: 'c'.repeat(64),
+      images: { api: digest, worker: digest, web: digest },
+    };
+    const clock = vi.spyOn(Date, 'now');
+    const start = Date.now();
+    try {
+      env.FLAGS_ON.push('console-update');
+      env.STACK_CONFIG_REVISION = offer.stack;
+      vi.stubEnv('STACK_RELEASE_VERSION', offer.from);
+      vi.stubEnv('STACK_BACKUPS_ENABLED', '1');
+      vi.stubGlobal('fetch', async () => Response.json([{ tag_name: offer.version }]));
+      await exchange({ action: 'publish', report: { offer, reason: null, missing: [] } });
+      expect((await post(op, path, offer)).statusCode).toBe(202);
+      const [waiting] = await db.select().from(stackUpdate);
+      clock.mockReturnValue(start + 4 * 60_000);
+      expect((await get(op, path)).json()).toMatchObject({ phase: 'waiting', reason: 'offline' });
+      expect(await exchange({ action: 'deploy' })).toEqual({ busy: true });
+      clock.mockReturnValue(start + 11 * 60_000);
+      expect.soft((await get(op, path)).json()).toMatchObject({
+        phase: null,
+        offer: null,
+        result: { status: 'failed', reason: 'expired' },
+      });
+      await db.update(stackUpdate).set(waiting!);
+      expect.soft(await exchange({ action: 'poll' })).toMatchObject({ phase: null });
+      await db.update(stackUpdate).set(waiting!);
+      // The deadline can pass between polling and taking the claim.
+      await expect(
+        exchange({ action: 'progress', id: offer.id, phase: 'backing-up' }),
+      ).rejects.toThrow('update changed');
+      await db.update(stackUpdate).set(waiting!);
+      expect.soft(await exchange({ action: 'deploy' })).toEqual({});
+      expect.soft((await db.select().from(stackUpdate))[0]?.phase).toBeNull();
+      await db.update(stackUpdate).set({ ...waiting, phase: 'backing-up' });
+      expect(await exchange({ action: 'deploy' })).toEqual({ busy: true });
+      expect((await get(op, path)).json().phase).toBe('backing-up');
+    } finally {
+      clock.mockRestore();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      env.STACK_CONFIG_REVISION = old;
+      env.FLAGS_ON.pop();
+      await db.delete(stackUpdate);
     }
   });
 

@@ -1,5 +1,5 @@
 // Operator console, Stack page (docs/admin.md "Stack"): every component of the company's stack
-// with how it runs and whether it answers now. Changes run on the admin's machine
+// with how it runs and whether it answers now. Component changes run on the admin's machine
 // (`pnpm run infra -- add <id>`, or `apply <id>` for a plan made and approved here), which shows
 // the plan and changes nothing until approved.
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -41,6 +41,7 @@ import { useFlag } from '@/lib/flags';
 import { cn } from '@/lib/utils';
 import { Section } from '@/pages/admin';
 import { ModelSection, useAi } from '@/pages/admin-ai';
+import { ConsoleUpdate } from '@/pages/console-update';
 
 type Mode = 'install' | 'connect' | 'skip';
 type Status = 'up' | 'down' | 'unchecked';
@@ -86,6 +87,7 @@ type OrganizationIntegration = {
 type Stack = {
   profile: { name: string; address: string; mailFrom: string | null; paymentsConnected: boolean };
   reported: boolean;
+  consoleUpdate?: boolean;
   releaseVersion?: string | null;
   backupsConfigured: boolean;
   checkedAt: string;
@@ -211,7 +213,11 @@ function StackBody({ stack }: { stack: Stack }) {
       </Section>
 
       {stack.reported && <SetupChecklist profile={stack.profile} />}
-      <StackRelease version={stack.releaseVersion} />
+      <StackRelease
+        address={stack.profile.address}
+        version={stack.releaseVersion}
+        enabled={stack.consoleUpdate}
+      />
       {stack.backupsConfigured && (
         <section aria-label="Backups">
           <Section
@@ -514,8 +520,16 @@ function TeamToolAccess() {
   );
 }
 
-// ORGFOLD-98: the release still goes through the operator's SSH deployment.
-function StackRelease({ version }: { version?: string | null }) {
+// ORGFOLD-98: the API evaluates the flag so official web images need no build-time override.
+function StackRelease({
+  version,
+  enabled,
+  address,
+}: {
+  address: string;
+  version?: string | null;
+  enabled?: boolean;
+}) {
   const [environment, setEnvironment] = useState('');
   const validEnvironment =
     /^[a-z0-9][a-z0-9-]*$/.test(environment) &&
@@ -526,17 +540,24 @@ function StackRelease({ version }: { version?: string | null }) {
     <section aria-label="Release">
       <Section
         title="Release"
-        description="Review updates from the checkout you use to manage this server."
+        description={
+          enabled ? undefined : 'Review updates from the checkout you use to manage this server.'
+        }
       >
         <div className="space-y-3 text-sm">
           <p>
             Running release{' '}
             {version ? <code className="break-all">{version}</code> : <span>unreported</span>}
           </p>
+          {enabled && <ConsoleUpdate address={address} />}
           <Dialog>
             <DialogTrigger asChild>
-              <Button variant="outline" size="sm">
-                Update this installation
+              <Button
+                variant="outline"
+                size="sm"
+                className={enabled ? 'max-sm:min-h-11' : undefined}
+              >
+                {enabled ? 'Show update commands' : 'Update this installation'}
               </Button>
             </DialogTrigger>
             <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
@@ -557,8 +578,17 @@ function StackRelease({ version }: { version?: string | null }) {
                   placeholder="staging"
                   autoComplete="off"
                   aria-invalid={environment.length > 0 && !validEnvironment}
+                  aria-describedby={
+                    enabled && environment && !validEnvironment ? 'environment-help' : undefined
+                  }
                 />
               </div>
+              {enabled && environment && !validEnvironment && (
+                <p id="environment-help" className="text-sm text-destructive">
+                  Use lowercase letters, digits and dashes. Start with a letter or digit and avoid
+                  command names.
+                </p>
+              )}
               {validEnvironment && (
                 <div className="space-y-2 text-sm">
                   <p>Review the plan</p>

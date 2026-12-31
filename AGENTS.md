@@ -156,6 +156,7 @@ scripts/            license-check.mjs (JS + Python + Rust + images), sbom.mjs (`
                     crm.mjs (`pnpm crm:sync`: Twenty fields, PostHog signal destinations),
                     backup.mjs (`pnpm run backup:now` / `restore`), backup-e2e.sh (CI job),
                     deploy.mjs (`pnpm run deploy -- <env>`), check-migrations.mjs (expand/contract),
+                    console-update.mjs (host timer for approved official releases, ADR 0034),
                     infra.mjs (`pnpm run infra`: questions, bootstrap, env, deploy, verify),
                     check-components.mjs,
                     check-flags.mjs, flags.mjs (flags:sync),

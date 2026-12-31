@@ -283,6 +283,28 @@ or resolve a conflict with Caddy on 80 or 443. See [server installation defaults
    check needs an organization (the call is billed to it): sign up, then
    `pnpm run infra -- verify --org <organization id>`.
 
+## Console updates
+
+Use a verified official release with backups and the saved setup answers. From a management
+checkout that includes [ADR 0034](adr/0034-console-updates.md), run once per installation:
+
+```sh
+pnpm run infra -- <environment> --install-updater
+```
+
+This separate bootstrap step uses the saved administrator over SSH (root or passwordless
+sudo). It installs Git if needed, a private Node executable from a digest-pinned image,
+the scripts and upstream configuration under `/usr/local/lib/orgfold-updater/<project>`,
+and enables
+`orgfold-update-<project>.timer` on a systemd Docker host. Repeat the command to refresh
+those files. It does not deploy the app. Keep the age key on the management machine.
+
+Enable the API flag `console-update` for the operators who will use it (or add it to
+`FLAGS_ON` in the encrypted environment and redeploy). Open **Stack → Release**.
+The timer runs after boot and about 30 seconds after each check. Allow time for the first
+registry lookup. If it stops reporting, follow [console recovery](deploy.md#console-approval-and-recovery).
+An approval expires after ten minutes if the host has not started work.
+
 ## Re-runs and changes
 
 Run the same command again: the answers are the defaults, secrets already in the env file are

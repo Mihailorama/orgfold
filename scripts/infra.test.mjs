@@ -546,12 +546,16 @@ test('apply keeps installed images and source setup reuses matching builds on th
     `if [ "$1" = -G ]; then echo 'hostname 127.0.0.1'; exit 0; fi
 for arg do command=$arg; done
 case "$command" in
+  *'CONSOLE_RELEASE=1'*)
+    if [ "$ORGFOLD_TEST_VERIFY" = fresh ]; then exit 255; fi
+    if [ "$ORGFOLD_TEST_VERIFY" = stale ]; then echo v2.0.0; fi;;
   *'sha256sum < release.env'*) cat "$ORGFOLD_TEST_DIR/release-manifest";;
   *stack-plan.ts*" get "*) cat "$ORGFOLD_TEST_DIR/plan.json";;
   *stack-plan.ts*" claim "*) echo claim >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
-  *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
+  *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"
+    test "$ORGFOLD_TEST_VERIFY" = pass || test "$ORGFOLD_TEST_VERIFY" = fresh;;
   *'backup pgbackrest check'*) echo check-backup >> "$ORGFOLD_TEST_DIR/trace";;
   *'tar -'*'-C "$scratch"'*) sh -c "$command";;
   *'sh -s')
@@ -645,6 +649,10 @@ esac`,
   const setup = JSON.parse(readFileSync(answersFile, 'utf8'));
   setup.product = { name: 'A new name' };
   writeFileSync(answersFile, JSON.stringify(setup));
+  const staleSetup = apply('stale', false);
+  assert.equal(staleSetup.status, 1);
+  assert.match(staleSetup.stderr, /the console installed v2.0.0/);
+  assert.equal(readFileSync(envFile, 'utf8'), verifiedEnv);
   const failedSetup = apply('fail', false);
   assert.equal(failedSetup.status, 1, failedSetup.stderr);
   assert.match(failedSetup.stderr, /Candidate retained at .*candidate\.enc\.env/);
@@ -671,6 +679,14 @@ esac`,
   assert.match(stage, /backup skipped \(--skip-backup\)/);
   assert.ok(!trace().includes('check-backup'));
   assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  // Saved settings on a replacement host, before bootstrap creates the deploy user.
+  writeFileSync(join(dir, 'remote-scripts'), '');
+  const fresh = apply('fresh', false);
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.match(
+    readFileSync(join(dir, 'remote-scripts'), 'utf8'),
+    /CONSOLE_RELEASE=1.*?= '' \] \|\| exit 6/s,
+  );
   setup.components.backups = backups;
   writeFileSync(answersFile, JSON.stringify(setup));
   writeFileSync(join(dir, 'remote-scripts'), '');

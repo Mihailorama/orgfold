@@ -1,6 +1,11 @@
 {
   "$comment": "Product analytics event catalog (docs/product-analytics.md). Every track('<name>', props) call in apps/web must use a name listed here and only the props declared for it; `pnpm check:events` enforces that in CI. Prop types: string | number | boolean. `pii: true` means the event may identify a person: it is sent to self-hosted sinks only (Umami), never to third-party sinks (PostHog Cloud, GA4, Yandex Metrika). Rage clicks, dead clicks, web vitals and exceptions are not listed: PostHog autocaptures them ($rageclick, $dead_click, $web_vitals, $exception); Umami covers web vitals and heatmaps itself.",
   "events": {
+    "console_update_approved": {
+      "description": "An operator approved an official release on the Stack page.",
+      "pii": false,
+      "props": {}
+    },
     "page_view": {
       "description": "SPA route change. `route` is the route pattern (e.g. /projects/$projectId), never the concrete URL.",
       "pii": false,
