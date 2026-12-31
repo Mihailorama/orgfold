@@ -18,7 +18,8 @@ command the human runs next. Stop there.
    need agent workspaces and how many sessions may run at once, the app's address
    (the domain's owner decides: `app.` or the bare domain) and the Let's Encrypt e-mail (or
    `internal`), then the base components (`group: base`): Postgres and S3 install or connect, and
-   mail (required). The release is always the newest; never ask. Other components are not part of
+   mail (connect or defer). With Postgres on the server, offer an existing off-site S3 bucket
+   for backups or skip. The release is always the newest. Other components are not part of
    setup: when the human wants one (a CRM, analytics, a vault), it is `pnpm run infra -- add <id>`
    after setup, with its RAM and what it turns on. Check that the domain and the subdomains the
    choices need resolve (`dig +short <name>`) and say which are missing. Save the counts as

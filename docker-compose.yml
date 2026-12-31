@@ -530,6 +530,26 @@ services:
       - ./infra/otel/alerts.yml:/etc/prometheus/alerts.yml:ro
     ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
 
+  alertmanager:
+    profiles: [observability]
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    logging: *logging
+    mem_limit: 128m
+    environment:
+      SMTP_URL: ${ALERTMANAGER_EMAIL_TO:+${SMTP_URL:-smtp://mailpit:1025?tls=none}}
+      MAIL_FROM: ${ALERTMANAGER_EMAIL_TO:+${MAIL_FROM:-Workspace <no-reply@example.com>}}
+      ALERTMANAGER_EMAIL_TO: ${ALERTMANAGER_EMAIL_TO:-}
+      ALERTMANAGER_WEBHOOK_URL: ${ALERTMANAGER_WEBHOOK_URL:-}
+      ALERTMANAGER_SLACK_URL: ${ALERTMANAGER_SLACK_URL:-}
+    volumes: [./infra/otel/alertmanager.sh:/alertmanager.sh:ro]
+    tmpfs: [/tmp]
+    entrypoint: ["/bin/sh", "/alertmanager.sh"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   loki:
     profiles: [observability]
     image: grafana/loki:3.7.9

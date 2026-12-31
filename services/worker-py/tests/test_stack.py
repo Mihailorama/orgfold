@@ -41,6 +41,18 @@ def test_parse_plan_keeps_only_catalog_actions_that_change_something():
     assert parse_plan('{"actions": []}', CATALOG, {}) is None  # no reply
 
 
+def test_plan_input_shows_offers_without_permitting_base_changes():
+    message = plan_input(CATALOG, {"smtp": "skip"}, "We need transactional email, no budget")
+    entries = json.loads(message.removeprefix("Catalog:\n").split("\n\n", 1)[0])
+    by_id = {c["id"]: c for c in entries}
+    for c in json.loads(settings.COMPONENTS_FILE.read_text())["components"]:
+        if c.get("offers"):
+            assert by_id[c["id"]]["offers"] == c["offers"]
+    assert "connect" in by_id["analytics"]["modes"]
+    assert by_id["smtp"]["modes"] == []
+    assert "SMTP_URL" not in message and "POSTHOG_KEY" not in message
+
+
 def test_parse_modes():
     assert parse_modes("crm:install, vault:bogus,:skip,x") == {"crm": "install"}
 
@@ -70,6 +82,7 @@ def test_app_builder_examples_match_the_catalog_sent_to_the_agent():
         {"component": "docmost", "mode": "install"},
         {"component": "core", "mode": "skip"},
         {"component": "postgres", "mode": "connect"},
+        {"component": "smtp", "mode": "connect"},
         {"component": "langfuse", "mode": "install"},
         {"component": "crm", "mode": "unsupported"},
         {"component": "crm", "mode": "install"},  # conflicts with connect

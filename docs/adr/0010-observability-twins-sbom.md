@@ -13,7 +13,7 @@ notices file. Errors had no tracker.
 
 **One pipeline, Grafana as the single pane.** The `observability` compose profile runs the
 OpenTelemetry Collector (contrib distribution, Apache-2.0), Jaeger (traces), Prometheus
-(metrics + alert rules), Loki (logs) and Grafana with provisioned datasources and dashboards
+(metrics + alert rules), Alertmanager, Loki (logs) and Grafana with provisioned datasources and dashboards
 (`infra/grafana/`).
 
 - Logs: every service logs structured JSON to stdout. The json-file log driver stamps each
@@ -34,7 +34,8 @@ OpenTelemetry Collector (contrib distribution, Apache-2.0), Jaeger (traces), Pro
   `ai_call_latency_seconds`, `ai_cost_usd_total`), emitted by the worker's gateway. The
   planned `ai_score_avg` was dropped: quality scores live in PostHog or Langfuse (ADR 0009).
 - Alerts are Prometheus rules (`infra/otel/alerts.yml`), so they work in both twins; Grafana
-  shows them. Notifications need Alertmanager, not included.
+  shows them. Both twins send alerts to [Alertmanager](../observability.md). Its default
+  null receiver discards notifications until the operator configures a destination.
 - Every container has a `mem_limit` sized from a measured `docker stats` snapshot
   (docs/STACK.md).
 

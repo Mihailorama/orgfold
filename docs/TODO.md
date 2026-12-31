@@ -80,11 +80,9 @@
 - **Infra wizard: deferred parts of `pnpm run infra`** (docs/setup.md, ADR 0032). The MVP covers
   tier S (one Debian/Ubuntu VPS) with Postgres, S3, SMTP, analytics, LLM and the vault. Still to
   do, each a separate change:
-  - (SAASSTARTER-86) `infra add` for the components listed as `available: false` in config/components.json:
-    backups (off-site S3 for pgBackRest, `COMPOSE_FILE` overlay; until then the wizard deploys
-    with `--skip-backup` and warns), ops, pii, booking, observability, support (Chatwoot), crm
-    (Twenty), billing (Stripe), langfuse. The heavy ones (Chatwoot, Twenty, Langfuse) also need
-    production compose services first (docs/deploy.md runs them separately today).
+  - [ORGFOLD-86 · Remaining setup components](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/):
+    `infra add` for pii, booking, support (Chatwoot), billing (Stripe) and langfuse.
+    Chatwoot and Langfuse also need production Compose services for on-server installs.
   - (SAASSTARTER-87) The llm-cli install: the image holds proprietary CLIs, so the wizard would have to build it
     on the server and walk the human through the logins; LLM is connect-only for now.
   - (SAASSTARTER-70) DNS automation (Cloudflare, Porkbun APIs) to create the A records instead of only checking them.
@@ -183,8 +181,6 @@
   thousands of rows; stream with a server-side cursor before orgs reach ~100k calls.
 - **`audit_log` is not append-only** (SAASSTARTER-19) for the app role, unlike `ai_calls`. Consider adding it
   to the append-only list in `packages/db/src/migrate.ts` (check nothing updates it first).
-- **Alert notifications.** (SAASSTARTER-20) Prometheus evaluates the rules but nothing routes them. Fix: add
-  Alertmanager (Apache-2.0) to the observability profile with a receiver per deployment.
 - **Collector reads every container's log file on the host** (SAASSTARTER-21) (filtered to this compose project
   by label). Fine on a dedicated host; on a shared Docker host consider the Docker `fluentd`/OTLP
   log driver per service instead, so other projects' files are never opened.
@@ -240,7 +236,7 @@
   (`compose.backup.yaml`, docs/backups.md) defaults to `backup-s3` on the same host, which does
   not survive losing that host. Each deployment must set `BACKUP_S3_*` to another provider or
   region, store `BACKUP_ENCRYPTION_PASSPHRASE` off the server, and route the `backups` alerts
-  (Alertmanager, see "Alert notifications" above).
+  through [Alertmanager](observability.md).
 - **Production SeaweedFS fits only two buckets.** (SAASSTARTER-30) `s3` in `compose.prod.yaml` (profile `s3`)
   runs with SeaweedFS's default `-volume.max` (14 volume slots); each bucket takes 7, so a third
   bucket (e.g. Chatwoot's or Langfuse's, if run there) gets HTTP 500 on its first upload. The

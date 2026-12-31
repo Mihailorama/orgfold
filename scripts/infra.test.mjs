@@ -187,6 +187,15 @@ const secrets = {
   SMTP_URL: 'smtp://local-dev-user:local-dev-pass@smtp.example.com:587',
   ANTHROPIC_API_KEY: 'local-dev-anthropic-key',
 };
+const backups = {
+  mode: 'connect',
+  BACKUP_S3_ENDPOINT: 'storage.example.com',
+  BACKUP_S3_BUCKET: 'offsite-fixture',
+};
+const backupKeys = {
+  BACKUP_S3_ACCESS_KEY_ID: 'local-dev-repository-id',
+  BACKUP_S3_SECRET_ACCESS_KEY: 'local-dev-repository-key',
+};
 
 test('ORGFOLD-162: DBHub owns a separate reader, copy and bearer token across install/connect', () => {
   const component = catalog.find(({ id }) => id === 'dbhub');
@@ -590,6 +599,7 @@ case "$command" in
   *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
+  *'backup pgbackrest check'*) echo check-backup >> "$ORGFOLD_TEST_DIR/trace";;
   *'tar -'*'-C "$scratch"'*) sh -c "$command";;
   *'sh -s')
     script=$(cat)
@@ -632,9 +642,13 @@ esac`,
         '--answers',
         answersFile,
         '--yes',
+        '--secrets-stdin',
       ],
       {
         encoding: 'utf8',
+        input: Object.entries(backupKeys)
+          .map(([k, v]) => `${k}=${v}\n`)
+          .join(''),
         env: {
           PATH: `${dir}:${process.env.PATH}`,
           GIT_CONFIG_COUNT: '1',
@@ -700,9 +714,28 @@ esac`,
   }
   const repeated = apply('pass', false);
   assert.equal(repeated.status, 0, repeated.stderr);
+  assert.match(repeated.stderr, /no backups configured .*--skip-backup/);
+  assert.match(stage, /backup skipped \(--skip-backup\)/);
+  assert.ok(!trace().includes('check-backup'));
   assert.equal(trace().filter((line) => line.startsWith('build ')).length, 3);
+  setup.components.backups = backups;
+  writeFileSync(answersFile, JSON.stringify(setup));
+  writeFileSync(join(dir, 'remote-scripts'), '');
   const changedBuildArgs = apply('pass', false, 'https://new.example.test');
   assert.equal(changedBuildArgs.status, 0, changedBuildArgs.stderr);
+  const connected = readFileSync(join(dir, 'remote-scripts'), 'utf8');
+  assert.doesNotMatch(connected + changedBuildArgs.stderr, /--skip-backup/);
+  assert.match(connected, /backup\.sh diff/);
+  assert.deepEqual(trace().slice(-3), ['check-backup', 'verify', 'accept']);
+  assert.match(readFileSync(envFile, 'utf8'), /^COMPOSE_FILE=compose.yaml:compose.backup.yaml$/m);
+  for (const value of Object.values(backupKeys))
+    assert.ok(
+      !(
+        changedBuildArgs.stdout +
+        changedBuildArgs.stderr +
+        readFileSync(answersFile, 'utf8')
+      ).includes(value),
+    );
   const builds = trace().filter((line) => line.startsWith('build '));
   assert.equal(builds.length, 4);
   assert.match(builds.at(-1), /VITE_SITE_URL=https:\/\/new\.example\.test.*apps\/web\/Dockerfile/);
@@ -883,7 +916,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
@@ -1096,6 +1129,25 @@ test('Grafana setup registers its native OAuth callback and rotates only on requ
   const off = render(a, first).env;
   assert.equal(off.SSO_GRAFANA_SECRET, undefined);
   assert.equal(off.GRAFANA_PUBLIC_URL, undefined);
+});
+
+test('Alertmanager destinations stay optional and follow the observability profile', () => {
+  const a = answers();
+  a.components.observability = { mode: 'install' };
+  const first = render(a, {}, { secrets }).env;
+  const receivers = {
+    ALERTMANAGER_EMAIL_TO: 'on-call@example.com',
+    ALERTMANAGER_WEBHOOK_URL: 'https://example.com/alerts',
+    ALERTMANAGER_SLACK_URL: 'https://example.com/slack/incoming',
+  };
+  const installed = render(a, { ...first, ...receivers }).env;
+  a.components.observability = { mode: 'skip' };
+  const off = render(a, installed).env;
+  for (const [key, value] of Object.entries(receivers)) {
+    assert.equal(first[key], undefined);
+    assert.equal(installed[key], value);
+    assert.equal(off[key], undefined);
+  }
 });
 
 test('Temporal UI setup wires the public console through the shared staff sign-in client', () => {
@@ -1394,6 +1446,137 @@ esac
     readFileSync(probeFile, 'utf8'),
     readFileSync('apps/api/src/tawk-selfcheck.ts', 'utf8'),
   );
+});
+
+test('ORGFOLD-86: the wizard connects off-site S3 and preserves the repository key', () => {
+  const a = answers();
+  const component = catalog.find((c) => c.id === 'backups');
+  assert.equal(component.group, 'base');
+  assert.equal(component.plan, false);
+  assert.equal(render(a).env.COMPOSE_FILE, undefined);
+  a.components.backups = { ...backups };
+  assert.deepEqual(validateAnswers(a), []);
+  assert.deepEqual(render(a, {}, { secrets }).missing, Object.keys(backupKeys));
+  const out = render(a, {}, { secrets: { ...secrets, ...backupKeys } });
+  const { env } = out;
+  assert.deepEqual(out.invalid, []);
+  assert.deepEqual(out.missing, []);
+  assert.match(env.STACK_MODES, /backups:connect/);
+  assert.equal(env.COMPOSE_FILE, 'compose.yaml:compose.backup.yaml');
+  assert.equal(env.BACKUP_S3_LOCAL, '0');
+  assert.equal(env.BACKUP_S3_CA_FILE, '/etc/ssl/certs/ca-certificates.crt');
+  assert.equal(env.BACKUP_S3_HTTPS_PORT, '443');
+  assert.equal(env.BACKUP_S3_URI_STYLE, 'path');
+  assert.match(env.BACKUP_ENCRYPTION_PASSPHRASE, /^[a-f0-9]{64}$/);
+  for (const key of ['S3_ENDPOINT', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'])
+    assert.equal(env[`BACKUP_APP_${key}`], env[key]);
+  const text = plan({ a, current: {}, next: env, ...out });
+  assert.match(text, /RAM budget \(mem_limit\): 4\.7 GiB/);
+  for (const key of [
+    ...Object.keys(backupKeys),
+    'BACKUP_ENCRYPTION_PASSPHRASE',
+    'BACKUP_APP_S3_SECRET_ACCESS_KEY',
+  ]) {
+    assert.ok(!text.includes(env[key]));
+    a.components.backups[key] = env[key];
+    assert.ok(validateAnswers(a).some((error) => error.includes(key) && error.includes('secret')));
+    delete a.components.backups[key];
+  }
+  const repeated = render(a, env, { previous: a });
+  assert.ok(Object.entries(env).every(([key, value]) => repeated.env[key] === value));
+  assert.deepEqual(render(a, { ...env, BACKUP_ENCRYPTION_PASSPHRASE: '' }).invalid, [
+    'BACKUP_ENCRYPTION_PASSPHRASE',
+  ]);
+  const custom = render(a, { ...env, COMPOSE_FILE: 'compose.yaml:custom.yaml' }).env;
+  assert.equal(custom.COMPOSE_FILE, 'compose.yaml:compose.backup.yaml:custom.yaml');
+  assert.equal(render(answers(), custom).env.COMPOSE_FILE, 'compose.yaml:custom.yaml');
+  const skipped = render(answers(), env, { previous: a }).env;
+  assert.equal(skipped.COMPOSE_FILE, undefined);
+  assert.equal(skipped.BACKUP_S3_SECRET_ACCESS_KEY, undefined);
+  const again = render(a, skipped, { previous: answers(), secrets: backupKeys }).env;
+  assert.equal(again.BACKUP_ENCRYPTION_PASSPHRASE, env.BACKUP_ENCRYPTION_PASSPHRASE);
+  a.components.backups.BACKUP_S3_ENDPOINT = 'different.example.com';
+  assert.deepEqual(render(a, env).missing, Object.keys(backupKeys));
+  a.components.backups.BACKUP_S3_ENDPOINT = 'https://storage.example.com/path';
+  a.components.backups.BACKUP_S3_URI_STYLE = 'invalid';
+  a.components.postgres.mode = 'connect';
+  const errors = validateAnswers(a).join('\n');
+  assert.match(errors, /backups: connect needs postgres install/);
+  assert.match(errors, /BACKUP_S3_ENDPOINT/);
+  assert.match(errors, /BACKUP_S3_URI_STYLE/);
+});
+
+test('ORGFOLD-86: production Compose uses separate repository and application buckets', () => {
+  const a = answers();
+  a.components.backups = { ...backups, BACKUP_S3_URI_STYLE: 'host' };
+  a.components.s3 = {
+    mode: 'connect',
+    S3_ENDPOINT: '',
+    S3_REGION: 'eu-west-1',
+    S3_BUCKET: 'custom-files',
+  };
+  const { env } = render(
+    a,
+    { AI_CONTENT_BUCKET: 'custom-ai' },
+    {
+      secrets: {
+        ...secrets,
+        ...backupKeys,
+        S3_ACCESS_KEY_ID: 'local-dev-source-id',
+        S3_SECRET_ACCESS_KEY: 'local-dev-source-key',
+      },
+    },
+  );
+  const { services } = JSON.parse(
+    execFileSync(
+      'docker',
+      [
+        'compose',
+        '-f',
+        'compose.prod.yaml',
+        '-f',
+        'compose.backup.yaml',
+        'config',
+        '--format',
+        'json',
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          ...env,
+          IMAGE_API: 'fixture',
+          IMAGE_WEB: 'fixture',
+          IMAGE_WORKER: 'fixture',
+        },
+      },
+    ),
+  );
+  assert.equal(services.api.environment.STACK_BACKUPS_ENABLED, '1');
+  assert.equal(services.postgres.environment.PGBACKREST_REPO1_S3_BUCKET, backups.BACKUP_S3_BUCKET);
+  const sidecar = services.backup.environment;
+  assert.equal(sidecar.PGBACKREST_REPO1_S3_KEY, backupKeys.BACKUP_S3_ACCESS_KEY_ID);
+  assert.equal(sidecar.PGBACKREST_REPO1_S3_URI_STYLE, 'host');
+  assert.equal(sidecar.BACKUP_S3_LOCAL, '0');
+  assert.equal(sidecar.BACKUP_APP_S3_ENDPOINT, 'https://s3.eu-west-1.amazonaws.com');
+  assert.equal(sidecar.BACKUP_APP_S3_ACCESS_KEY_ID, 'local-dev-source-id');
+  assert.match(sidecar.BACKUP_APP_BUCKETS, /^custom-files custom-ai /);
+  const crypt = spawnSync(
+    'sh',
+    [
+      '-c',
+      `
+    . ./infra/backup/bin/lib.sh
+    rclone() { [ "$*" = "obscure -" ] || exit 1; cat; }
+    rclone_env
+    test "$RCLONE_CONFIG_VAULT_PASSWORD" = "$PGBACKREST_REPO1_CIPHER_PASS"
+    test "$RCLONE_CONFIG_VAULT_PASSWORD2" = "salt:$PGBACKREST_REPO1_CIPHER_PASS"
+  `,
+    ],
+    { env: sidecar },
+  );
+  assert.equal(crypt.status, 0);
+  assert.equal(crypt.stdout.length + crypt.stderr.length, 0);
 });
 
 test('ORGFOLD-98: setup preserves the manually managed backup overlay', () => {

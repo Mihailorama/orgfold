@@ -274,8 +274,12 @@ BACKUP_APP_S3_ACCESS_KEY_ID=...
 BACKUP_APP_S3_SECRET_ACCESS_KEY=...
 ```
 
-The server builds the backup image (`infra/backup/`, shipped with the release) on the first
-`up`. Every later deploy runs `docker compose exec backup /backup/bin/backup.sh diff` on the
+The server builds the backup image from `infra/backup/`, shipped with the release.
+When [setup connects the first bucket](backups.md#connect-a-bucket-in-setup) to an existing
+installation, it activates the overlay, restarts Postgres with archiving enabled and waits for
+the sidecar before taking the pre-migration backup. Failure at this point stops migration
+with the candidate configuration on the server. Use the rollback procedure in section 4.
+Every later deploy runs `docker compose exec backup /backup/bin/backup.sh diff` on the
 server between staging and migrating. If the sidecar is not running or the backup fails, the
 deploy stops with nothing changed. The first deploy to an empty server skips it (nothing to back
 up yet).
@@ -379,9 +383,12 @@ Result on the devserver, 2026-11-07 (Docker 29.6.2, Compose
 - Each deploy took about 40 s wall time on a warm image cache (`deploy.log`).
 - Headers through Caddy: HTTP/2 200, `strict-transport-security`, `content-security-policy` (from
   nginx), `x-content-type-options`, `referrer-policy`, `alt-svc: h3`, no `Server` header;
-  `http://` answers `308` to `https://`. With a custom `HTTPS_PORT`, open the HTTPS URL with
-  the port explicitly. The automatic redirect targets port 443
-  ([ORGFOLD-144](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-144/)).
+  `http://` answers `308` to `https://`.
+
+Run `deploy/test-caddy-redirect.sh` to check the app and S3 redirects in isolation
+([ORGFOLD-144](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-144/)). The redirect keeps the
+path, query and published `HTTPS_PORT`, omitting `:443`. Compose sets the container listener
+to the same port so the staff gate can reach the app at its public URL over Docker DNS.
 
 Found on the way and fixed: (1) inside one `docker compose up`, Compose removed and recreated
 `api`/`worker`/`web` before waiting for `migrate`, so a failing migration took v1 down; the
