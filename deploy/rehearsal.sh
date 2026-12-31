@@ -174,6 +174,8 @@ redirect=$(curl -fsS -o /dev/null -w '%{http_code} %header{location}' \
 expect_eq "$redirect" "308 $origin$uri" "HTTP redirect"
 echo
 step "console updates against isolated release tags and an on-runner registry"
+# The refusal test above deliberately stopped the sidecar. Require it for every update.
+in_server docker compose up -d --wait --no-deps backup
 docker run -d -p 127.0.0.1:28501:5000 registry:2 > "$work/registry"
 git init -q --bare "$work/upstream"
 publish_fixture() {
@@ -202,10 +204,12 @@ TICK
 tick() { node "$work/tick.mjs"; }
 approve() {
   tick
+  sql "select report->>'reason', report->'missing' from stack_update"
   expect_eq "$(sql "select report->'offer'->>'version' from stack_update")" "$1" "host offer"
   sql "update stack_update set phase='waiting',approved_by='fixture',result=null"
 }
 result() {
+  sql "select phase, result->>'reason', result->'missing' from stack_update"
   expect_eq "$(sql "select result->>'status' from stack_update where phase is null")" "$1" "terminal status"
   expect_eq "$(in_server docker compose exec -T api printenv STACK_RELEASE_VERSION)" v1.1.0 "verified release"
   expect_eq "$(sql "select name from \"user\" where id='fixture'")" Fixture "pre-update data"
