@@ -726,7 +726,7 @@
       "tier": "optional",
       "group": "product",
       "processor": false,
-      "description": "OpenHands: agents build and change the company's internal apps on this server, with the model you connect in it (docs/app-builders.md)",
+      "description": "The operator chooses OpenHands, bolt.diy or both for internal apps. OpenHands agents build and run apps on this server with a model you connect (docs/app-builders.md)",
       "modes": ["install", "skip"],
       "requires": {
         "install": ["gate:install"]

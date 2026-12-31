@@ -1,9 +1,9 @@
 # App builders
 
-Agents that build and change the company's internal apps, the way Lovable or Bolt do, but on the
-company's own server. Several builders are in the catalog side by side; the owner installs one or
-more from the console's Stack page (Add) or with `pnpm run infra -- add <id>`, and each person
-opens the one they like. Tracker: SAASSTARTER-104.
+In **Stack → Plan a change**, ask which builders can make internal apps. Choose OpenHands,
+bolt.diy or both. **Add** includes the staff sign-in gate in the plan if it is missing.
+From the CLI, run `pnpm run infra -- add gate` first, then `pnpm run infra -- add <id>` for
+each builder. [ORGFOLD-104](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-104/)
 
 For work on the product repository, see [Develop your product with coding agents](coding-agents.md).
 
@@ -260,15 +260,14 @@ Live external document or channel connectors and ten-seat workload validation re
 
 ## Not in the catalog yet
 
-- [Dyad](https://github.com/dyad-sh/dyad) (Apache-2.0 outside `src/pro`): a desktop app, nothing to
-  run on the server. Install it on your own computer.
-- [Open Lovable](https://github.com/firecrawl/open-lovable) (MIT): runs code in Vercel Sandbox or
-  E2B, so the code leaves the server.
+- [Dyad](https://github.com/dyad-sh/dyad) runs on your computer.
+- [Open Lovable](https://github.com/firecrawl/open-lovable) (MIT) is a candidate for **Connect**.
+  Code runs in Vercel Sandbox or E2B, outside this server.
 - [Appsmith](https://github.com/appsmithorg/appsmith) (Apache-2.0): low-code internal tools with its
   own login, not an agent.
 
-Publishing an app a builder made onto this server (its own profile and site) is the next step of
-SAASSTARTER-104.
+Publishing a generated app on this server with its own profile and site is separate from
+installing the builder.
 
 ## Paperclip (agent teams)
 

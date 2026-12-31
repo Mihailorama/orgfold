@@ -78,9 +78,9 @@ the account's role to `user`.
   runs comes from `STACK_MODES`, which `pnpm run infra` writes (no secrets); a server set up
   before it was added shows a note to run setup (which also deploys the newest release). The page changes nothing on the servers:
   "Add" and "Change" offer each mode as a button ("Install on this server", "Connect the existing
-  one", "Remove from the stack"), which makes a ready plan of that one action without the agent
-  (like a marketplace's Install), and the `pnpm run infra -- add <id>` command as the other way
-  (SAASSTARTER-98).
+  one", "Remove from the stack"). Each button creates a plan without the agent. If the selected
+  mode needs the staff sign-in gate and it is missing, the plan lists the gate first.
+  You can also run `pnpm run infra -- add <id>` (SAASSTARTER-98).
 - **Stack, Release** shows the API's running release, using the image digest for a digest-only
   deployment. Enter the environment name to copy the plan, apply and verify commands for its
   saved answers in the management checkout. A source installation builds the checked-out commit. A registry
