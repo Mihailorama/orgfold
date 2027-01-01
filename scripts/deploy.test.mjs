@@ -234,9 +234,15 @@ esac`,
   writeFileSync(join(target, `${login}.ssh`), String(statSync(join(target, login)).ino));
   run('new.example.test', 'b', ['--version', 'v3', '--skip-backup']);
   assert.equal(read(login), 'signed-in-over-ssh');
-  run('console.example.test', 'a', ['--version', 'v4', '--skip-backup']);
+  // It keeps that ownership through a rollback, so a later token refresh is not lost.
+  deploy('old.example.test', 'a', ['--version', 'v4', '--skip-backup'], 'interrupt-login');
+  assert.equal(read(login), 'fixture-old.example.test');
+  run('new.example.test', 'b', ['--rollback']);
   assert.equal(read(login), 'signed-in-over-ssh');
-  assert.equal(read('running-login'), 'signed-in-over-ssh');
+  writeFileSync(join(target, login), 'refreshed-over-ssh');
+  run('console.example.test', 'a', ['--version', 'v4', '--skip-backup']);
+  assert.equal(read(login), 'refreshed-over-ssh');
+  assert.equal(read('running-login'), 'refreshed-over-ssh');
   assert.throws(() => read('llm-cli-secrets/codex-1.auth.json'), { code: 'ENOENT' });
   rmSync(join(target, '.installer-logins'), { recursive: true });
   writeFileSync(join(target, login), 'owned-by-console');

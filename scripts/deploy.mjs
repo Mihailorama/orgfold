@@ -459,9 +459,12 @@ apply_logins() (
           rm -rf "/r/$2"
           mv "$tmp" "/r/$2"
           # An SSH replacement is also the login to keep when the import goes away.
-          if [ "$2" != "$3" ] && [ -f "/s/$1.ssh" ] && [ -f "/s/$1" ] &&
+          if [ -f "/s/$1.ssh" ] && [ -f "/s/$1" ] &&
             [ "$(cat "/s/$1.ssh")" = "$(stat -c %i "/s/$1")" ]; then
+            : > "/r/$2/ssh"
+            if [ "$2" = "$3" ]; then exit 0; fi
             mkdir -p "/r/$3"
+            : > "/r/$3/ssh"
             cp -p "/r/$2/login" "/r/$3/login"
           fi
         ' sh "$name" "$name.$baseline" "$name.$empty" </dev/null
@@ -479,6 +482,8 @@ apply_logins() (
             rm -f "/s/$1"
           fi
           rm -f "/s/$1.ssh"
+          # The restored copy is a new file: an SSH login stays owned by SSH.
+          if [ -f "/r/$2/ssh" ]; then stat -c %i "/s/$1" > "/s/$1.ssh"; fi
         ' sh "$name" "$name.$expected" </dev/null
       else
         [ "$key" != LLM_CLI_CODEX_AUTH ] || printf '%s' "$next" | base64 -d >/dev/null
