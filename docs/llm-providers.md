@@ -151,8 +151,8 @@ llm-cli listens only on the internal network and requires `Authorization: Bearer
 checkout and SSH configuration to sign in, once for each CLI you want. For example,
 `pnpm run infra -- login llm-cli codex staging` targets staging. The default is production.
 
-- `claude` runs `claude setup-token`. Follow its link, then paste the displayed token into
-  the hidden prompt in the same terminal. Keep terminal recording off.
+- `claude` runs `claude setup-token`. Follow its link. The token it prints is saved
+  for you. Keep terminal recording off.
 - `codex` runs `codex login --device-auth`. Open the link and enter the one-time code.
 - `gemini` starts the [Gemini CLI](https://geminicli.com/docs/get-started/authentication/).
   Choose Google sign-in, follow its prompts and enter `/quit` once signed in.

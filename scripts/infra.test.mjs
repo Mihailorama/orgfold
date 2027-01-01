@@ -1283,13 +1283,15 @@ echo '{"tokens":{"access_token":"fixture"}}' > .codex/auth.json`,
 mkdir .gemini
 echo '{"access_token":"fixture"}' > .gemini/oauth_creds.json`,
   );
-  const token = 'sk-ant-oat01-local-dev-subscription-token';
+  // As long as a real token: wraps on a usual terminal.
+  const issued = `sk-ant-oat01-local-dev-subscription-token${'x'.repeat(90)}`;
   vendor(
     'claude',
     `test "$*" = setup-token
-printf '\\033[1m${token}\\033[0m\\n'`,
+cols=$(stty size | cut -d' ' -f2)
+printf '\\033[1m%s\\033[0m\\n' "$(echo ${issued} | fold -w "$cols")"`,
   );
-  const run = async (cli, paste = token) => {
+  const run = async (cli) => {
     const child = spawn(
       'script',
       ['-E', 'always', '-qec', `node scripts/infra.mjs login llm-cli ${cli} staging`, '/dev/null'],
@@ -1308,26 +1310,13 @@ printf '\\033[1m${token}\\033[0m\\n'`,
       },
     );
     let output = '';
-    let sent = false;
-    child.stdout.on('data', (chunk) => {
-      output += chunk;
-      if (!sent && output.includes('Paste the token claude setup-token printed: ')) {
-        sent = true;
-        child.stdin.write(`${paste}\n`);
-      }
-    });
-    child.stderr.on('data', (chunk) => {
-      output += chunk;
-    });
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', (chunk) => {
+        output += chunk;
+      });
     const [status] = await once(child, 'close');
-    assert.equal(sent, cli === 'claude');
-    // Only the vendor may show the issued token, once, before the paste prompt.
-    const prompt = output.indexOf('Paste the token claude setup-token printed: ');
-    if (sent) {
-      assert.ok(output.slice(0, prompt).includes(token));
-      output = output.replace(token, '');
-    }
-    assert.ok(!output.includes(paste));
+    // Only the vendor may show the issued token, once.
+    if (cli === 'claude') output = output.replace(issued, '');
     assert.ok(!/local-dev-subscription-token|local-dev-ambient|local-dev-bridge/.test(output));
     return status;
   };
@@ -1340,10 +1329,10 @@ printf '\\033[1m${token}\\033[0m\\n'`,
     assert.equal(statSync(join(dir, file)).mode & 0o777, 0o600);
     assert.match(readFileSync(join(dir, file), 'utf8'), /fixture|local-dev-subscription-token/);
   }
-  for (const paste of [token.slice(0, -1), `${token.slice(0, -1)}x`]) {
-    assert.equal(await run('claude', paste), 1);
-    assert.equal(readFileSync(join(dir, 'claude-1.token'), 'utf8'), token);
-  }
+  assert.equal(readFileSync(join(dir, 'claude-1.token'), 'utf8'), issued);
+  executable('claude', 'echo no token');
+  assert.equal(await run('claude'), 1);
+  assert.equal(readFileSync(join(dir, 'claude-1.token'), 'utf8'), issued);
   for (const file of ['claude-1.token', 'codex-1.auth.json']) {
     assert.equal(
       readFileSync(join(dir, `${file}.ssh`), 'utf8'),

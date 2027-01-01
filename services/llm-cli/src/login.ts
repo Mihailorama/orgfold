@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { type Config, loginFile } from './server.ts';
 
@@ -25,10 +24,11 @@ async function login() {
   if (!file) return false;
   const home = await mkdtemp(join(tmpdir(), 'llm-cli-login-'));
   try {
-    // Keep setup-token on a TTY without saving a transcript. Check the paste against this run.
+    // Read the token setup-token prints, without a transcript. It wraps output at the terminal
+    // width, so a wide terminal keeps the token on one line.
     const args =
       cli === 'claude'
-        ? ['-qec', 'claude setup-token', '/dev/null']
+        ? ['-qec', 'stty cols 512 && claude setup-token', '/dev/null']
         : cli === 'codex'
           ? ['login', '--device-auth']
           : [];
@@ -54,17 +54,9 @@ async function login() {
     if (status !== 0) return false;
     let value: string;
     if (cli === 'claude') {
-      // Terminal mode with no output stream keeps pasted input hidden.
-      const prompt = createInterface({ input: process.stdin, terminal: true });
-      try {
-        process.stdout.write('Paste the token claude setup-token printed: ');
-        value = (await prompt.question('')).trim();
-      } finally {
-        prompt.close();
-        process.stdout.write('\n');
-      }
-      const issued = stripVTControlCharacters(output).match(/\bsk-ant-oat[A-Za-z0-9._-]+/g);
-      if (!/^[A-Za-z0-9._-]{20,512}$/.test(value) || value !== issued?.at(-1)) return false;
+      const issued = stripVTControlCharacters(output).match(/\bsk-ant-oat[A-Za-z0-9._-]{10,500}/g);
+      if (!issued) return false;
+      value = issued[issued.length - 1] ?? '';
     } else {
       const rel = cli === 'codex' ? '.codex/auth.json' : '.gemini/oauth_creds.json';
       value = await readFile(join(home, rel), 'utf8');
