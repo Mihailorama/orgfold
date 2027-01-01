@@ -180,6 +180,15 @@ test('Stack prepares plans and provides setup instructions for the active organi
     data: { revision, values: { POSTHOG_KEY: 'phc_other' } },
   });
   expect(edited.ok()).toBe(true);
+  // A refresh must not swap the plan under the operator: approval sends the reviewed revision.
+  const after = (await edited.json()).revision;
+  const refreshed = page.waitForResponse(
+    async (res) =>
+      new URL(res.url()).pathname === '/api/admin/stack/plans' &&
+      (await res.json()).some((p: { revision: string }) => p.revision === after),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await refreshed;
   const approving = page.waitForResponse(`**${planUrl}/approve`);
   const item = page.getByRole('listitem').filter({ has: page.locator(`#stack-plan-${id}`) });
   await item.getByRole('button', { name: 'Approve plan' }).click();
@@ -206,7 +215,9 @@ test('Stack prepares plans and provides setup instructions for the active organi
     data: { revision: approvedRevision, values: { POSTHOG_KEY: 'phc_another' } },
   });
   expect(changed.ok()).toBe(true);
-  await expect(item.getByRole('button', { name: 'Approve plan' })).toBeVisible({ timeout: 10_000 });
+  const approve = item.getByRole('button', { name: 'Approve plan' });
+  await expect(approve).toBeVisible({ timeout: 10_000 });
+  await expect(approve).toBeDisabled(); // the draft hides a value the other session saved
   await expect(projectKey).toHaveAttribute('placeholder', 'phc_another');
   await expect(host).toHaveValue('https://analytics.example.com');
   const retry = page.waitForResponse(`**${planUrl}/connect/analytics`);
@@ -239,6 +250,18 @@ test('Stack prepares plans and provides setup instructions for the active organi
     await expect(hosts.nth(n)).toHaveValue('');
   }
   expect(sent).toEqual([(await changed.json()).revision, '1'.repeat(64)]);
+  await expect(approve).toBeEnabled();
+
+  // Edited and approved again between two polls: the page shows what the command will apply.
+  two.status = 'approved';
+  await page.reload();
+  await expect(item.getByText('Approved', { exact: true })).toBeVisible();
+  const hostField = two.actions[0].fields.find((f: { label: string }) =>
+    f.label.startsWith('PostHog host'),
+  );
+  hostField.entered = 'https://reapproved.example.com';
+  two.revision = 'a'.repeat(64);
+  await expect(hosts.first()).toHaveAttribute('placeholder', hostField.entered);
   await page.unroute(plansUrl);
   await page.unroute(connectUrl);
   await page.reload();

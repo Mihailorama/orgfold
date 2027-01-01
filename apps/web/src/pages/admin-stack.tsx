@@ -1154,6 +1154,9 @@ function PlanSection({
   );
 }
 
+type Draft = { revision: string; values: Record<string, string> };
+const isDirty = (d: Draft) => Object.values(d.values).some((v) => v.trim());
+
 function PlanItem({
   plan: latest,
   byId,
@@ -1169,14 +1172,19 @@ function PlanItem({
   // Reset the review on a status change without remounting the connection forms.
   const [previous, setPrevious] = useState(latest);
   const [plan, setPlan] = useState(latest);
-  // Revisions replaced by this operator's own changes: drafts started on them are still current.
-  const [replaced, setReplaced] = useState<string[]>([]);
+  // Unsaved connection fields by component, each tied to the revision it was started on.
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const unsaved = Object.values(drafts).some(isDirty);
   const [stale, setStale] = useState(false);
   if (latest !== previous) {
     setPrevious(latest);
-    if (latest.status !== plan.status || latest.current !== plan.current) {
+    // A ready plan stays as reviewed. An approved one shows what the apply command will use.
+    if (
+      latest.status !== plan.status ||
+      latest.current !== plan.current ||
+      (latest.status === 'approved' && latest.revision !== plan.revision)
+    ) {
       setPlan(latest);
-      setReplaced([]);
       setStale(false);
     }
   }
@@ -1185,7 +1193,15 @@ function PlanItem({
     if (shouldFocus) title.current?.focus();
   }, [shouldFocus]);
   const adopt = (own: Plan) => {
-    setReplaced([...replaced, plan.revision]);
+    // This operator's own change keeps their other drafts current.
+    setDrafts((all) =>
+      Object.fromEntries(
+        Object.entries(all).map(([k, d]) => [
+          k,
+          d.revision === plan.revision ? { ...d, revision: own.revision } : d,
+        ]),
+      ),
+    );
     setPlan(own);
     return onDone();
   };
@@ -1224,7 +1240,8 @@ function PlanItem({
               action={a}
               c={byId.get(a.component)}
               plan={plan}
-              replaced={replaced}
+              draft={drafts[a.component]}
+              onDraft={(d) => setDrafts((all) => ({ ...all, [a.component]: d }))}
               editable={open && plan.current}
               onDone={adopt}
             />
@@ -1240,7 +1257,7 @@ function PlanItem({
         <Button
           size="sm"
           onClick={() => approve.mutate(plan.revision)}
-          disabled={approve.isPending}
+          disabled={approve.isPending || unsaved}
         >
           Approve plan
         </Button>
@@ -1284,14 +1301,16 @@ function ActionCard({
   action,
   c,
   plan,
-  replaced,
+  draft,
+  onDraft,
   editable,
   onDone,
 }: {
   action: Plan['actions'][number];
   c: Component | undefined;
   plan: Plan;
-  replaced: string[];
+  draft: Draft | undefined;
+  onDraft: (draft: Draft) => void;
   editable: boolean;
   onDone: (saved: Plan) => Promise<unknown>;
 }) {
@@ -1321,7 +1340,8 @@ function ActionCard({
             action={action}
             title={title}
             plan={plan}
-            replaced={replaced}
+            draft={draft}
+            onDraft={onDraft}
             onDone={onDone}
           />
         ) : (
@@ -1337,29 +1357,30 @@ function ConnectForm({
   action,
   title,
   plan: { id: planId, revision },
-  replaced,
+  draft = { revision, values: {} },
+  onDraft,
   onDone,
 }: {
   action: Plan['actions'][number];
   title: string;
   plan: Plan;
-  replaced: string[];
+  draft: Draft | undefined;
+  onDraft: (draft: Draft) => void;
   onDone: (saved: Plan) => Promise<unknown>;
 }) {
-  const [draft, setDraft] = useState<{ revision: string; values: Record<string, string> }>();
-  const values = draft?.values ?? {};
-  const dirty = Object.values(values).some((v) => v.trim());
+  const { values } = draft;
+  const dirty = isDirty(draft);
   const save = useMutation({
     mutationFn: () =>
       api<Plan>(`/api/admin/stack/plans/${planId}/connect/${action.component}`, {
         method: 'PUT',
         json: {
-          revision: draft && !replaced.includes(draft.revision) ? draft.revision : revision,
+          revision: draft.revision,
           values: Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim())),
         },
       }),
     onSuccess: async (saved) => {
-      setDraft(undefined);
+      onDraft({ revision: saved.revision, values: {} });
       await onDone(saved);
       toast('Saved. Keys are encrypted and never shown again.');
     },
@@ -1385,8 +1406,8 @@ function ConnectForm({
               autoComplete="off"
               value={values[f.key] ?? ''}
               onChange={(e) =>
-                setDraft({
-                  revision: dirty && draft ? draft.revision : revision,
+                onDraft({
+                  revision: dirty ? draft.revision : revision,
                   values: { ...values, [f.key]: e.target.value },
                 })
               }
