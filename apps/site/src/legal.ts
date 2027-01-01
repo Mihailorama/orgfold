@@ -94,7 +94,12 @@ export function inUse(
   const c = components.find((x) => x.id === p.component);
   if (!c) return false;
   const { mode, BILLING_CONTOUR } = answers?.components?.[c.id] ?? {};
-  if (p.id === 'stripe' && BILLING_CONTOUR && contours?.[BILLING_CONTOUR]?.provider === 'manual')
+  if (
+    p.id === 'stripe' &&
+    mode !== 'skip' && // a skipped component keeps its old answers
+    BILLING_CONTOUR &&
+    contours?.[BILLING_CONTOUR]?.provider === 'manual'
+  )
     return false;
   // Keys set by hand keep Stripe running with billing skipped in setup.
   if (p.id === 'stripe' && (env.STRIPE_SECRET_KEY || env.SITE_STRIPE_CONFIGURED === '1'))

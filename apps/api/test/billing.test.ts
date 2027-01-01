@@ -168,9 +168,11 @@ describe('plans and entitlements', () => {
   });
 
   it('the stack checklist requires Stripe keys only for Stripe billing', () => {
-    // The shipped plans have no contract price, so no contract can be assigned yet.
-    expect(paymentsConnected({ BILLING_CONTOUR: 'manual' })).toBe(false);
     const stripe = { BILLING_CONTOUR: 'en', STRIPE_SECRET_KEY: 'sk_test_local_fixture' };
+    // Without a contract price no contract can be assigned, whatever Stripe keys are left.
+    const keys = { ...stripe, STRIPE_WEBHOOK_SECRET: 'whsec_local_fixture' };
+    expect(paymentsConnected({ BILLING_CONTOUR: 'manual' }, true)).toBe(true);
+    expect(paymentsConnected({ ...keys, BILLING_CONTOUR: 'manual' }, false)).toBe(false);
     expect(paymentsConnected(stripe)).toBe(false);
     expect(paymentsConnected({ ...stripe, STRIPE_WEBHOOK_SECRET: 'whsec_local_fixture' })).toBe(
       true,
@@ -438,6 +440,28 @@ describe('Stripe (stripe-mock)', () => {
     // Redelivery: accepted, but no second execution.
     expect((await deliver(event)).statusCode).toBe(200);
     expect((await handle.describe()).runId).toBe(first.runId);
+
+    // Bought on one contour, delivered after BILLING_CONTOUR moved to another Stripe one.
+    const moved = stripeProvider({
+      contour: 'second',
+      secretKey: 'sk_test_123',
+      webhookSecret: env.STRIPE_WEBHOOK_SECRET!,
+    });
+    for (const [contour, expected] of [
+      ['en', 'en'],
+      ['unknown', 'second'],
+    ]) {
+      const object = { ...event.data.object, metadata: { orgId, planId: 'pro', contour } };
+      const body = JSON.stringify({ ...event, data: { object } });
+      const signature = await stripe.webhooks.generateTestHeaderStringAsync({
+        payload: body,
+        secret: env.STRIPE_WEBHOOK_SECRET!,
+      });
+      const headers = { 'stripe-signature': signature };
+      expect(await moved.webhook({ body, headers, ip: ip() })).toMatchObject([
+        { contour: expected },
+      ]);
+    }
 
     expect((await deliver(event, 'whsec_wrong')).statusCode).toBe(400);
     const unsigned = await app.inject({

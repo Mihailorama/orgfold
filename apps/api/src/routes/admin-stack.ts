@@ -183,10 +183,11 @@ const toPlan = (p: PlanRow): z.infer<typeof Plan> => ({
 
 export function paymentsConnected(
   config: Pick<typeof env, 'BILLING_CONTOUR' | 'STRIPE_SECRET_KEY' | 'STRIPE_WEBHOOK_SECRET'>,
+  hasContracts = contractPlans.length > 0,
 ) {
   const provider = plans.contours[config.BILLING_CONTOUR]?.provider;
   return (
-    (provider === 'manual' && contractPlans.length > 0) ||
+    (provider === 'manual' && hasContracts) ||
     (provider === 'stripe' && Boolean(config.STRIPE_SECRET_KEY && config.STRIPE_WEBHOOK_SECRET))
   );
 }

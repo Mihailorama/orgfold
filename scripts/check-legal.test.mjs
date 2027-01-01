@@ -118,9 +118,12 @@ test('Dub follows referral availability independently of the billing contour', (
 
 test('Stripe keys set by hand are disclosed while setup skips billing', () => {
   const stripe = config.processors.find((p) => p.id === 'stripe');
-  const skipped = { components: { billing: { mode: 'skip' } } };
-  assert.equal(inUse(stripe, components, {}, skipped), false);
-  assert.equal(inUse(stripe, components, { SITE_STRIPE_CONFIGURED: '1' }, skipped), true);
+  const byHand = { SITE_STRIPE_CONFIGURED: '1' };
+  for (const BILLING_CONTOUR of [undefined, 'manual']) {
+    const skipped = { components: { billing: { mode: 'skip', BILLING_CONTOUR } } };
+    assert.equal(inUse(stripe, components, {}, skipped, plans.contours), false);
+    assert.equal(inUse(stripe, components, byHand, skipped, plans.contours), true);
+  }
 });
 
 test('manual billing omits payment and referral processors from privacy and cookies', () => {
