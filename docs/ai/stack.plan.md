@@ -7,16 +7,19 @@
   an administrator; it makes no decision about a person and changes nothing by itself. The
   `/ai-transparency` page still lists it.
 - Intended purpose and users: operators (docs/admin.md). Turn a request ("we need a CRM") into a
-  plan of catalog actions (`config/components.json`: a component and one of its modes) and a reply.
+  plan of catalog actions (`config/components.json`) and a reply. The planner handles the parts
+  it can, explains what is missing and directs operators to the cards for connection details.
 - Out of scope / must not be used for: running anything, choosing secrets, acting on a team chat
   request (the team chat only links to the console).
 - Contours and models: `stack.plan` in `config/ai-models.json`; selected by
   `AI_STACK_PLAN_PROVIDER` / `AI_STACK_PLAN_MODEL` (unset: off); `pnpm run infra` sets them to the
   model chosen at setup (subscription or API key, docs/setup.md).
-- Prompt template id and current version: `stack.plan/system` v1 (`prompts/`, pinned in
+- Prompt template id and current version: `stack.plan/system` v2 (`prompts/`, pinned in
   `prompts/lock.json`).
-- Input data and legal basis: the operator's request, the catalog and how each component runs now
-  (`STACK_MODES`, no secrets). Basis: running the service.
+- Input data and legal basis: the operator's request, the catalog including public provider offers,
+  and how each component runs now (`STACK_MODES`, no secrets). Base services with offers have
+  empty mode lists so the planner can recommend a provider without proposing a base change.
+  Basis: running the service. [ORGFOLD-103](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-103/)
 - Output and where it is shown; how it is labeled: a reply and a list of actions on the Stack
   page under "Plan a change". An action outside the catalog, an unsupported mode, an action on
   the base (core, database, S3, mail), or conflicting modes for one component rejects the entire
@@ -30,8 +33,10 @@
   once. The server never applies a plan itself.
 - Known limitations and failure modes: a plan that does more or less than asked, a wrong memory
   figure in the reply, a missed dependency (infra's own validation refuses an install whose
-  `requires` is not met). Unparsable output shows "No plan". Checked with unit tests (fake
-  model) and the golden set `evals/stack.plan/` (judge `prompts/judge/stack.plan.v1.md`).
+  `requires` is not met). Only the infra CLI reads total server RAM and
+  checks the 90% threshold. The planner knows per-install estimates only. Unparsable output
+  shows "No plan". Checked with unit tests (fake model) and the golden set `evals/stack.plan/`
+  (judge `prompts/judge/stack.plan.v2.md`).
 - Logging: one `ai_calls` row per call under `STACK_AI_ORG_ID`, or the "Operator console"
   organization the worker makes on first use when it is empty (`actor_id` = the operator); the
   approval is an `operator.stack_plan.approved` platform audit row; content in the

@@ -24,8 +24,8 @@ from worker.tracker import obj
 PURPOSE = "stack.plan"
 # Without STACK_AI_ORG_ID the agent's calls are audited under this organization, made on first use.
 CONSOLE_ORG = ("operator-console", "Operator console")
-# prompts/stack.plan/system.v1.md. New prompt text = new file + bump the version here.
-PLAN_PROMPT = ("stack.plan/system", 1)
+# prompts/stack.plan/system.v2.md. New prompt text = new file + bump the version here.
+PLAN_PROMPT = ("stack.plan/system", 2)
 MODES = ("install", "connect", "skip")
 
 
@@ -37,13 +37,14 @@ class StackPlan:
 
 
 def load_catalog(path: Path) -> list[dict[str, Any]]:
-    """The components a plan may change (available, outside the base), as the model sees them."""
+    """Show base services with offers for advice only. Empty modes forbid any action."""
     return [
         {
             "id": c["id"],
             "title": c.get("title", c["id"]),
             "description": c["description"],
-            "modes": c["modes"],
+            "modes": [] if c["tier"] == "core" else c["modes"],
+            **({"offers": c["offers"]} if c.get("offers") else {}),
             "ramMiB": obj(c.get("install")).get("ramMiB"),
             "requires": c.get("requires") or {},
         }
@@ -51,7 +52,7 @@ def load_catalog(path: Path) -> list[dict[str, Any]]:
         # The base (core, database, S3, mail) changes only through `pnpm run infra`.
         if c.get("available") is not False
         and c.get("plan") is not False
-        and c.get("tier") != "core"
+        and (c["tier"] != "core" or c.get("offers"))
     ]
 
 
