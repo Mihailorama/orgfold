@@ -627,7 +627,10 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
       },
     },
     async (req) => {
-      if (Date.now() - req.operator.signedInAt > REAUTH_MAX_AGE_SECONDS * 1000) {
+      if (
+        !req.operator.mfaVerified ||
+        Date.now() - req.operator.signedInAt > REAUTH_MAX_AGE_SECONDS * 1000
+      ) {
         throw httpError(401, 'approving needs a recent sign-in: sign in again, then approve');
       }
       return db.transaction(async (tx) => {

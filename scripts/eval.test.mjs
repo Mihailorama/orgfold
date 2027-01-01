@@ -12,7 +12,7 @@ test('stack planning requires every response to meet the contract and a fresh re
   for (const file of [
     'config/ai-models.json',
     'evals/stack.plan/promptfooconfig.json',
-    'prompts/judge/stack.plan.v1.md',
+    'prompts/judge/stack.plan.v2.md',
   ]) {
     const target = join(root, file);
     mkdirSync(dirname(target), { recursive: true });

@@ -12,9 +12,8 @@ An account is an operator when all of these hold:
 - its email is in `OPERATOR_EMAILS` (comma-separated, case-insensitive) and verified;
 - it has TOTP two-factor authentication on (Settings -> Security; a passkey alone does not count,
   as for the org 2FA policy in ADR 0017);
-- the session used is younger than `OPERATOR_SESSION_MAX_AGE_MINUTES` (default 60), so operator
-  access always rests on a recent sign-in with the second factor. After that the console asks
-  to sign in again.
+- the session used is younger than `OPERATOR_SESSION_MAX_AGE_MINUTES` (default 60).
+  After that the console asks to sign in again.
 
 Organization roles (owner, admin, member) have nothing to do with it. An operator is a normal
 account that may or may not belong to organizations of its own.
@@ -98,9 +97,12 @@ the account's role to `user`.
   (purpose `stack.plan`, docs/ai/stack.plan.md, worker/stack.py) answers with a reply and a plan
   made only of catalog actions (a component and one of its modes) outside the base: the app, the
   database, S3 and mail change only through `pnpm run infra`. Nothing changes
-  on the servers from the page: "Approve plan" needs a sign-in of the last 10 minutes (email code
-  and TOTP) and the same installed configuration the plan was made for, and writes
-  `operator.stack_plan.approved`. Then `pnpm run infra -- apply <id>` on the admin's machine reads
+  on the servers from the page. To approve a plan, the operator must have signed in within
+  the last 10 minutes and completed the second step in that session with an authenticator
+  or backup code. If a trusted device skips that step, sign in with an email code in a
+  private window and open Stack there. Approval checks that the installed configuration
+  still matches the plan and writes `operator.stack_plan.approved`.
+  Then `pnpm run infra -- apply <id>` on the admin's machine reads
   the plan over SSH (`apps/api/src/stack-plan.ts` in the API container: SSH is the authorization),
   checks the approval and stack again and shows
   the infrastructure plan. Before making changes it claims that exact approval. The deploy
@@ -144,8 +146,9 @@ the account's role to `user`.
   account and approval. `pnpm run infra -- verify` checks the receiver locally. Mention the bot
   from Zulip to confirm delivery. [Zulip outgoing webhooks](https://zulip.com/help/outgoing-webhooks)
 - **Connect a model**: Stack is available while model setup is deferred. Its **Model** section
-  opens the same form as the setup prompt on `/admin`. **Skip for now** hides that prompt for the
-  browser session. The operator picks a vendor (one card with its logo each: OpenAI,
+  opens the same form as the setup prompt on `/admin`. Connecting a model from that prompt opens
+  Stack. **Skip for now** hides the prompt for the browser session.
+  The operator picks a vendor (one card with its logo each: OpenAI,
   Anthropic, Google), then how: a **ChatGPT subscription** ("Sign in with ChatGPT" shows a sign-in
   link and a one-time code; llm-cli runs `codex login --device-auth` on the server and keeps the
   login, refreshed tokens included), a **Claude subscription** (they run `claude setup-token` on

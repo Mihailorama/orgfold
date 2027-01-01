@@ -49,6 +49,7 @@ export function useAi() {
 
 /** The first step: shown instead of the console until a model is connected. */
 export function ConnectModelStep({ ai, onSkip }: { ai: Ai; onSkip: () => void }) {
+  const navigate = useNavigate();
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div className="space-y-2">
@@ -60,7 +61,7 @@ export function ConnectModelStep({ ai, onSkip }: { ai: Ai; onSkip: () => void })
           it any time on the Stack page.
         </p>
       </div>
-      <ConnectModel ai={ai} />
+      <ConnectModel ai={ai} onDone={() => navigate({ to: '/admin/stack' })} />
       <Button variant="link" className="px-0 text-muted-foreground" onClick={onSkip}>
         Skip for now
       </Button>

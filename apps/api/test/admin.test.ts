@@ -131,10 +131,12 @@ const operatorRows = (orgId: string, action: string) =>
   );
 
 let op: Browser;
+let beforeEnrolment: Browser;
 let owner: Browser;
 let org: { id: string; slug: string };
 
 beforeAll(async () => {
+  beforeEnrolment = await signUp(opEmail);
   op = await signUp(opEmail);
   owner = await signUp();
   org = await createOrg(owner);
@@ -485,7 +487,7 @@ describe('stack (docs/admin.md "Stack")', () => {
     }
   });
 
-  it('plans a change; approving needs a recent sign-in and the stack it was made for', async () => {
+  it('approves a plan only with recent 2FA in this session and the same stack', async () => {
     expect(
       (await post(owner, '/api/admin/stack/plans', { request: 'We need a CRM' })).statusCode,
     ).toBe(403);
@@ -493,7 +495,7 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(made.statusCode).toBe(201);
     const plan = made.json() as { id: string; status: string; current: boolean };
     expect(plan).toMatchObject({ status: 'drafting', current: true, actions: [] });
-    const approve = () => post(op, `/api/admin/stack/plans/${plan.id}/approve`);
+    const approve = (browser = op) => post(browser, `/api/admin/stack/plans/${plan.id}/approve`);
     expect((await approve()).statusCode).toBe(409); // still drafting
 
     // What the worker writes (services/worker-py/tests/test_stack.py covers the agent).
@@ -512,6 +514,13 @@ describe('stack (docs/admin.md "Stack")', () => {
     await signedIn(new Date(Date.now() - 20 * 60_000));
     expect((await approve()).statusCode).toBe(401);
     await signedIn(new Date());
+    // Both sessions are fresh, but only one completed the second step.
+    expect((await get(beforeEnrolment, '/api/admin/me')).statusCode).toBe(200);
+    const unverified = await approve(beforeEnrolment);
+    expect(unverified.statusCode).toBe(401);
+    expect(unverified.json()).toEqual({
+      error: 'approving needs a recent sign-in: sign in again, then approve',
+    });
     const ok = await approve();
     expect(ok.json()).toMatchObject({ status: 'approved', current: true });
     expect((await approve()).statusCode).toBe(409); // once
