@@ -1417,6 +1417,8 @@ test('ORGFOLD-166: setup installs Chatwoot and keeps credentials scoped to one d
   assert.match(env.COMPOSE_PROFILES, /\bsupport\b/);
   assert.equal(env.CHATWOOT_URL, 'http://chatwoot:3000');
   assert.equal(env.CHATWOOT_PUBLIC_URL, 'https://support.app.example.com');
+  const ported = render(a, { HTTPS_PORT: '8443' }, { secrets }).env;
+  assert.equal(ported.CHATWOOT_PUBLIC_URL, 'https://support.app.example.com:8443');
   assert.match(env.CHATWOOT_DB_PASSWORD, /^[a-f0-9]{48}$/);
   assert.match(env.CHATWOOT_SECRET_KEY_BASE, /^[a-f0-9]{128}$/);
   assert.deepEqual(render(a, env, { previous: a }).env, env);

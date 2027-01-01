@@ -700,7 +700,7 @@
         "ramMiB": 2048,
         "site": "CHATWOOT_PUBLIC_URL",
         "env": {
-          "CHATWOOT_PUBLIC_URL": "https://support.{domain}",
+          "CHATWOOT_PUBLIC_URL": "https://support.{domain}{httpsPort}",
           "CHATWOOT_URL": "http://chatwoot:3000",
           "CHATWOOT_DB_PASSWORD": "{hex:24}",
           "CHATWOOT_SECRET_KEY_BASE": "{hex:64}"

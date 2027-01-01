@@ -310,11 +310,16 @@ function changedBackupHost(ca, current) {
   );
 }
 
+/** @param {{ HTTPS_PORT?: string }} env */
+const httpsPort = (env) => env.HTTPS_PORT || '443';
+
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
 export function render(a, current = {}, { rotate = [], secrets = {}, previous, source } = {}) {
+  const port = httpsPort(current);
   const vars = {
     ...a.server,
     domain: a.domain,
+    httpsPort: port === '443' ? '' : `:${port}`,
     project: a.project,
     repo: a.images.repo,
     tls: a.tls,
@@ -965,7 +970,7 @@ function login(cli) {
 function verify(a, env, { org, mail }) {
   const at = (cmd, input) =>
     ssh(env.DEPLOY_HOST, `cd ${q(env.DEPLOY_PATH)} && ${cmd}`, { capture: true, input });
-  const port = env.HTTPS_PORT ?? '443';
+  const port = httpsPort(env);
   const ca = env.CADDY_TLS === 'internal' ? '--cacert .caddy-root.crt' : '';
   const checks = [
     [

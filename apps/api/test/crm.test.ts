@@ -291,8 +291,6 @@ describe('Chatwoot conversation -> CRM', () => {
         'x-chatwoot-signature': `sha256=${hex(secrets.CHATWOOT_WEBHOOK_SECRET, `${ts}.${body}`)}`,
         'x-chatwoot-timestamp': ts,
       });
-    expect((await send()).json()).toEqual({ action: 'started' });
-    expect((await send()).json()).toEqual({ action: 'duplicate' });
     const legacy = `chatwoot:1:${id}`;
     const original = 'https://first.example.com';
     const next = 'https://second.example.com';
@@ -303,9 +301,11 @@ describe('Chatwoot conversation -> CRM', () => {
       STACK_MODES: env.STACK_MODES,
     };
     try {
-      // The unscoped workflow is still running during a manual or setup-driven upgrade.
+      // Without a recorded legacy desk ids stay unscoped, so a manual upgrade adds no duplicate.
       env.CHATWOOT_PUBLIC_URL = original;
       env.CHATWOOT_LEGACY_ORIGIN = undefined;
+      expect((await send()).json()).toEqual({ action: 'started' });
+      expect((await started(legacy)).type).toBe('CrmSyncWorkflow');
       expect((await send()).json()).toEqual({ action: 'duplicate' });
       env.CHATWOOT_LEGACY_ORIGIN = original;
       expect((await send()).json()).toEqual({ action: 'duplicate' });
@@ -323,7 +323,6 @@ describe('Chatwoot conversation -> CRM', () => {
       expect((await send()).json()).toEqual({ action: 'duplicate' });
     } finally {
       Object.assign(env, before);
-      expect((await started(legacy)).type).toBe('CrmSyncWorkflow');
     }
   });
 });

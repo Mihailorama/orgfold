@@ -76,20 +76,17 @@ function deskIds(legacy: string) {
       ? env.CHATWOOT_INSTALL_ORIGINS[0]
       : current;
   const deskId = origin && createHash('sha256').update(origin).digest('hex');
-  const id = deskId && origin !== env.CHATWOOT_LEGACY_ORIGIN ? `${legacy}-${deskId}` : legacy;
-  return { legacy, id, deskId };
-}
-// Manual upgrades without setup have no record of the desk that owns legacy ids.
-async function legacyRunning(legacy: string) {
-  return !env.CHATWOOT_LEGACY_ORIGIN && (await executionStatus(legacy)) === 'RUNNING';
+  // Setup records the desk that owns the unscoped ids. Without that record (a manual upgrade)
+  // ids stay unscoped, so a redelivered event is still a duplicate.
+  const scoped = env.CHATWOOT_LEGACY_ORIGIN && origin !== env.CHATWOOT_LEGACY_ORIGIN;
+  return { id: deskId && scoped ? `${legacy}-${deskId}` : legacy, deskId };
 }
 const triageIds = (c: SupportConversation) =>
   deskIds(`support-triage-${c.accountId}-${c.conversationId}`);
 export const supportTriageWorkflowId = (c: SupportConversation) => triageIds(c).id;
 /** One triage per conversation: the first incoming message starts it, later ones are no-ops. */
 export async function startSupportTriage(c: SupportConversation) {
-  const { legacy, id, deskId } = triageIds(c);
-  if (deskId && (await legacyRunning(legacy))) return false;
+  const { id, deskId } = triageIds(c);
   return startOnce('SupportTriageWorkflow', id, { ...c, deskId });
 }
 
@@ -186,7 +183,6 @@ export const crmEventSeen = async (eventId: string) => (await crmDeliveryStatus(
 export async function startCrmSync(e: CrmEvent) {
   if (e.kind === 'support.conversation') {
     const { id, deskId } = deskIds(e.eventId);
-    if (deskId && (await legacyRunning(crmWorkflowId(e.eventId)))) return false;
     e = { ...e, eventId: id, deskId };
   }
   return startOnce(
