@@ -1,13 +1,18 @@
-"""Error reporting over the Sentry protocol (Sentry or GlitchTip; only the DSN differs).
+"""Error reporting over the Sentry protocol and exception filtering for OTLP traces.
 
-No-op unless SENTRY_DSN is set. Errors only: traces stay in OpenTelemetry, and every event
-carries the OTel trace_id so Grafana/Jaeger and the error tracker link to each other.
+Sentry is optional. Its events carry the OTel trace_id so Grafana/Jaeger and the error
+tracker link to each other. OTLP exception filtering applies with or without Sentry.
 """
 
-from typing import Any, cast
+from collections.abc import Sequence
+from typing import Any, cast, override
 
 import sentry_sdk
 from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import Event as SpanEvent
+from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace.export import SpanExportResult
 from sentry_sdk.types import Event, Hint
 from temporalio import activity
 from temporalio.worker import (
@@ -17,6 +22,42 @@ from temporalio.worker import (
 )
 
 from worker import settings
+
+
+def _scrub_span(span: ReadableSpan) -> ReadableSpan:
+    # Exceptions propagate through enclosing tool, Temporal and auto-instrumentation spans.
+    if not span.status.description and not any(e.name == "exception" for e in span.events):
+        return span
+    events = [
+        SpanEvent(
+            e.name,
+            {k: v for k, v in (e.attributes or {}).items() if k == "exception.type"},
+            e.timestamp,
+        )
+        if e.name == "exception"
+        else e
+        for e in span.events
+    ]
+    return ReadableSpan(
+        name=span.name,
+        context=span.context,
+        parent=span.parent,
+        resource=span.resource,
+        attributes=span.attributes,
+        events=events,
+        links=span.links,
+        kind=span.kind,
+        status=trace.Status(span.status.status_code),
+        start_time=span.start_time,
+        end_time=span.end_time,
+        instrumentation_scope=span.instrumentation_scope,
+    )
+
+
+class SafeSpanExporter(OTLPSpanExporter):
+    @override
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        return super().export([_scrub_span(span) for span in spans])
 
 
 def scrub(event: Event, _hint: Hint) -> Event:

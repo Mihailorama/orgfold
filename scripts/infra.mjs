@@ -172,7 +172,7 @@ export function* connectionFields(c, ca) {
 }
 const fields = (c, ca) => connectionFields(c, ca ?? {});
 
-export function validateAnswers(a) {
+export function validateAnswers(a, current = {}) {
   const errors = [];
   const need = (ok, msg) => ok || errors.push(msg);
   const name = /^[a-z_][a-z0-9_-]*$/;
@@ -198,8 +198,16 @@ export function validateAnswers(a) {
     a.images?.source === undefined || ['server', 'registry'].includes(a.images.source),
     'images.source: server or registry',
   );
+  const operators =
+    a.operators === undefined && a.components?.langfuse?.mode === 'install'
+      ? (current.OPERATOR_EMAILS ?? '')
+          .split(',')
+          .map((email) => email.trim())
+          .join(',')
+      : a.operators;
   need(
-    a.operators === undefined || /^[^@\s,]+@[^@\s,]+(,[^@\s,]+@[^@\s,]+)*$/.test(a.operators),
+    operators === undefined ||
+      (typeof operators === 'string' && /^[^@\s,]+@[^@\s,]+(,[^@\s,]+@[^@\s,]+)*$/.test(operators)),
     'operators: e-mail addresses, comma-separated',
   );
   need(/^\w[\w.-]*$/.test(a.images?.version ?? ''), 'images.version: a release tag, e.g. v1.0.0');
@@ -1467,7 +1475,7 @@ async function main() {
     takeEntered(a, secrets, got.connect, Object.keys(fixed));
   }
   const confirm = interactive ? await ask(a, current, secrets, only, Boolean(fixed)) : undefined;
-  const errors = validateAnswers(a);
+  const errors = validateAnswers(a, current);
   if (errors.length) die(`${file}:\n  ${errors.join('\n  ')}`);
   const source =
     releaseToKeep?.INSTALLER_COMMIT ??

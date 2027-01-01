@@ -19,7 +19,15 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   executable('sops', 'for arg do input=$arg; done; cat "$input"');
   executable(
     'docker',
-    `case "$*" in
+    `services() {
+  profiles=,\${COMPOSE_PROFILES-$(sed -n 's/^COMPOSE_PROFILES=//p' .env | tail -1)},
+  echo api
+  case "$profiles" in *,llmops,*) printf '%s\\n' clickhouse langfuse-worker langfuse-web;; esac
+  case "$profiles" in *,llmops,*|*,s3,*) echo shared;; esac
+  case "$profiles" in *,crm,*) echo crm-worker;; esac
+}
+case "$*" in
+  'compose config --services') services;;
   'compose ps -q --status running backup') if [ -f running-backup ]; then echo running; fi;;
   'compose build backup') grep -qx 'COMPOSE_FILE=compose.yaml:compose.backup.yaml' .env;;
   'compose up '*pushgateway' backup') echo start >> backup.log; touch running-backup;;
@@ -43,13 +51,17 @@ case "$1 $2" in
       node "$@" < "$input";;
     *) test "$DEPLOY_TEST_MIGRATE" != fail;;
   esac;;
-  'compose stop') rm -f running-login;;
+  'compose stop') case "$*" in
+    'compose stop llm-cli') rm -f running-login;;
+    *) echo "$*" >> stopped.log;;
+  esac;;
   'compose exec') case "$*" in
     *'/internal/staff-agents/'*)
       if grep -q '^SSO_STAFF_AGENT_GATE_REDIRECT_URIS=.' secrets.env; then echo 401; else echo 404; fi;;
   esac;;
   'compose up')
     printf '%s\\n' "$*" >> compose-up.log
+    services > started.log
     test -z "\${DOCMOST_COMPANY_MAIL+x}"
     test "$DEPLOY_TEST_MIGRATE" != fail-start
     cp release.env running.env
@@ -188,6 +200,7 @@ esac`,
     1,
   );
   run('new.example.test', 'b', ['--rollback']);
+  assert.equal(read('stopped.log'), 'compose stop crm-worker\n');
   assert.match(read('.env'), /APP_DOMAIN=old.example.test/);
   assert.match(read('.env'), new RegExp(`IMAGE_API=sha256:${'a'.repeat(64)}`));
   assert.doesNotMatch(read('.env'), /COMPOSE_PROFILES=llm-cli,crm/);
@@ -646,14 +659,20 @@ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://collector.example.test/v1/traces
   assert.match(read('infra/langfuse/clickhouse-low-memory-users.xml'), /<max_threads>/);
   staffConfig = traces('connect', externalHost);
   run('old.example.test', 'b', ['--version', 'v2', '--skip-backup', '--pending', id]);
+  const stopTracing = 'compose stop clickhouse langfuse-worker langfuse-web\n';
+  assert.equal(read('stopped.log'), stopTracing);
+  assert.equal(read('started.log'), 'api\nshared\n');
   checkWorker('connect', externalHost);
   assert.throws(() => read('sites/llmops.caddy'), { code: 'ENOENT' });
   rmSync(join(target, tuning));
   run('old.example.test', 'a', ['--rollback']);
+  assert.equal(read('started.log'), 'api\nclickhouse\nlangfuse-worker\nlangfuse-web\nshared\n');
+  assert.equal(read('stopped.log'), stopTracing);
   assert.equal(read(tuning), readFileSync(tuning, 'utf8'));
   checkWorker('install', localHost);
   staffConfig = 'STACK_MODES=langfuse:skip\nOTEL_EXPORTER_OTLP_TRACES_HEADERS=manual\n';
   run('old.example.test', 'c', ['--version', 'v3', '--skip-backup']);
+  assert.equal(read('stopped.log'), `${stopTracing}${stopTracing.trim()} shared\n`);
   assert.match(read('secrets.env'), /^OTEL_EXPORTER_OTLP_TRACES_HEADERS=manual$/m);
   assert.doesNotMatch(read('secrets.env'), /x-langfuse-ingestion-version/);
 

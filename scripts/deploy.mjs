@@ -161,7 +161,7 @@ const FILES = {
 };
 const head = `set -eu
 # The installed .env selects its overlays, even if the shell exports a value.
-unset COMPOSE_FILE DOCMOST_COMPANY_MAIL
+unset COMPOSE_FILE COMPOSE_PROFILES DOCMOST_COMPANY_MAIL
 mkdir -p ${q(dir)}
 cd ${q(dir)}
 `;
@@ -328,6 +328,21 @@ check_staff_api() (
 `;
 // Check the activated address, including after restoring an older domain or TLS configuration.
 const up = `configured() { sed -n "s/^$1=//p" secrets.env; }
+# Compose keeps containers declared under inactive profiles. Resolve both sets against
+# the restored or newly installed manifest so shared services stay up.
+stop_disabled() (
+  current=$(configured COMPOSE_PROFILES | tail -n 1)
+  [ -n "$previous_profiles" ] && [ "$previous_profiles" != "$current" ] || exit 0
+  active=$(docker compose config --services </dev/null)
+  export COMPOSE_PROFILES="$previous_profiles\${current:+,$current}"
+  candidates=$(docker compose config --services </dev/null)
+  set --
+  for service in $candidates; do
+    if ! printf '%s\\n' "$active" | grep -Fxq -- "$service"; then set -- "$@" "$service"; fi
+  done
+  if [ "$#" -gt 0 ]; then docker compose stop "$@" </dev/null; fi
+)
+stop_disabled
 domain=$(configured APP_DOMAIN)
 port=$(configured HTTPS_PORT); port=\${port:-443}
 ip=$(configured PUBLISH_IP)
@@ -372,7 +387,15 @@ cp release.env release.good.env.next
 mv release.good.env.next release.good.env`;
 // Change only installer-managed credentials whose declared value changed. Console logins
 // can contain refreshed credentials, so an ordinary re-deploy leaves their files alone.
-const loginFiles = `save_login_baseline() (
+const loginFiles = `previous_profiles=
+# A retry may have replaced the live env before it finished switching services.
+for file in secrets.env release.before-login.env; do
+  if [ -f "$file" ]; then
+    old=$(sed -n 's/^COMPOSE_PROFILES=//p' "$file" | tail -n 1)
+    if [ -n "$old" ]; then previous_profiles="\${previous_profiles:+$previous_profiles,}$old"; fi
+  fi
+done
+save_login_baseline() (
   umask 077
   if [ -f release.before-login.env ]; then
     chmod 600 release.before-login.env

@@ -1068,6 +1068,13 @@ test('Langfuse is opt-in, provisions operator OIDC and keeps local keys separate
   assert.equal(initial.LANGFUSE_HOST, undefined);
   assert.ok(!initial.COMPOSE_PROFILES.includes('llmops'));
   a.components.langfuse = { mode: 'install' };
+  assert.match(validateAnswers(a).join(), /operators/);
+  assert.match(validateAnswers(a, { OPERATOR_EMAILS: '  ' }).join(), /operators/);
+  assert.match(validateAnswers(a, { OPERATOR_EMAILS: 'invalid' }).join(), /operators/);
+  const existing = { OPERATOR_EMAILS: 'admin@example.com' };
+  assert.deepEqual(validateAnswers(a, existing), []);
+  assert.equal(render(a, existing).env.OPERATOR_EMAILS, existing.OPERATOR_EMAILS);
+  a.operators = 'ops@example.com';
   assert.deepEqual(validateAnswers(a), []);
   assert.match(validateAnswers({ ...a, tls: 'internal' }).join(), /Langfuse sign-in/);
   for (const id of ['postgres', 's3']) {
@@ -1133,6 +1140,7 @@ test('Langfuse is opt-in, provisions operator OIDC and keeps local keys separate
   const keys = { LANGFUSE_PUBLIC_KEY: 'pk-lf-fixture', LANGFUSE_SECRET_KEY: 'sk-lf-fixture' };
   const ca = { mode: 'connect', LANGFUSE_HOST: 'https://traces.example.com' };
   a.components.langfuse = ca;
+  delete a.operators;
   assert.deepEqual(validateAnswers(a), []);
   assert.deepEqual(render(a, installed).missing, Object.keys(keys));
   const entered = {};
