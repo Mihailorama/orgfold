@@ -159,7 +159,7 @@ checkout and SSH configuration to sign in, once for each CLI you want. For examp
 
 Each command runs inside the existing container with a temporary HOME on tmpfs and no
 inherited API keys. Only the first subscription file for that CLI is replaced, in the
-mounted directory (mode 0600). The wizard never saves interactive logins in answers, env
+mounted directory (mode 0600). A later deploy can keep a copy for rollback ([deploy.md](deploy.md)). The wizard never saves interactive logins in answers, env
 files or the image. A failed vendor login leaves the old file in place. Setup locks out
 deploys during sign-in, recreates the bridge after success and waits for health. This can
 interrupt active calls. Repeat the command to renew a login or after losing the volume.

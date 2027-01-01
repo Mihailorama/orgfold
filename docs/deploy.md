@@ -147,6 +147,8 @@ The private `.installer-logins/` directory also retains the login file as it was
 installer credential replaced it. Rollback can restore that file even if the provider refreshed
 the login after the previous release. Stop llm-cli before replacing credentials so the old
 process cannot write its cached login back.
+It can hold a login made over SSH too. Deleting a login from the mounted directory leaves that
+copy: delete both, and revoke the login at the vendor.
 Day-to-day commands work there directly: `cd /opt/app && docker compose logs -f api`.
 
 Profiles in `COMPOSE_PROFILES`: `db` (Postgres on the box), `s3` (SeaweedFS on the box; Caddy

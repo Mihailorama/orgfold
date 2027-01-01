@@ -24,11 +24,10 @@ async function login() {
   if (!file) return false;
   const home = await mkdtemp(join(tmpdir(), 'llm-cli-login-'));
   try {
-    // Read the token setup-token prints, without a transcript. It wraps output at the terminal
-    // width, so a wide terminal keeps the token on one line.
+    // Read the token setup-token prints, without a transcript.
     const args =
       cli === 'claude'
-        ? ['-qec', 'stty cols 512 && claude setup-token', '/dev/null']
+        ? ['-qec', 'claude setup-token', '/dev/null']
         : cli === 'codex'
           ? ['login', '--device-auth']
           : [];
@@ -54,9 +53,13 @@ async function login() {
     if (status !== 0) return false;
     let value: string;
     if (cli === 'claude') {
-      const issued = stripVTControlCharacters(output).match(/\bsk-ant-oat[A-Za-z0-9._-]{10,500}/g);
-      if (!issued) return false;
-      value = issued[issued.length - 1] ?? '';
+      // It wraps at the terminal width: join the lines that hold nothing but token characters.
+      const issued = stripVTControlCharacters(output).match(
+        /\bsk-ant-oat[\w.-]+(?:[ \t]*\r?\n[ \t]*[\w.-]+(?=[ \t]*(?:\r?\n|$)))*/g,
+      );
+      value = issued?.at(-1)?.replace(/\s/g, '') ?? '';
+      // A real one has about 108 characters. A part of it must not replace the working login.
+      if (value.length < 90) return false;
     } else {
       const rel = cli === 'codex' ? '.codex/auth.json' : '.gemini/oauth_creds.json';
       value = await readFile(join(home, rel), 'utf8');

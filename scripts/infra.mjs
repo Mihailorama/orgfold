@@ -881,12 +881,16 @@ const loginUsage = 'pnpm run infra -- login llm-cli <claude|codex|gemini> [envir
 function login(env, cli) {
   if (!env.DEPLOY_HOST || !env.DEPLOY_PATH || !env.COMPOSE_PROFILES?.split(',').includes('llm-cli'))
     die('run pnpm run infra -- add llm-cli first');
+  // The bridge is healthy even when it skipped a login it could not read.
+  const loaded =
+    "fetch('http://127.0.0.1:8080/healthz').then((r) => r.json()).then((h) => process.exit(h.clis.includes(process.argv[1]) ? 0 : 1), () => process.exit(1))";
   // An attempt ID means startup finished. Allow login to recover failed verification.
   const remote = `cd ${q(env.DEPLOY_PATH)} &&
     exec 9>.deploy.lock && flock -n 9 &&
     (test ! -f release.pending || grep -Exq '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' release.pending) &&
     docker compose exec llm-cli node src/login.ts ${q(cli)} &&
-    docker compose up -d --no-deps --force-recreate --pull never --wait llm-cli >/dev/null 2>&1`;
+    docker compose up -d --no-deps --force-recreate --pull never --wait llm-cli >/dev/null 2>&1 &&
+    docker compose exec -T llm-cli node -e ${q(loaded)} ${q(cli)} >/dev/null 2>&1`;
   if (ssh(env.DEPLOY_HOST, remote, { tty: true }).status !== 0)
     die('llm-cli login or restart failed');
 }

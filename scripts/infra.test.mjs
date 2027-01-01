@@ -1260,6 +1260,7 @@ case "$*" in *"deploy@fixture cd "*) exec sh -c "$command";; *) exit 1;; esac`,
 case "$*" in
   'compose exec llm-cli node src/login.ts '*) exec node "$ROOT/services/llm-cli/src/login.ts" "$6";;
   'compose up '*--no-deps*--force-recreate*'--pull never --wait llm-cli') echo restart >> restarts;;
+  'compose exec -T llm-cli node -e '*) test ! -f skipped;;
   *) exit 1;;
 esac`,
   );
@@ -1288,8 +1289,7 @@ echo '{"access_token":"fixture"}' > .gemini/oauth_creds.json`,
   vendor(
     'claude',
     `test "$*" = setup-token
-cols=$(stty size | cut -d' ' -f2)
-printf '\\033[1m%s\\033[0m\\n' "$(echo ${issued} | fold -w "$cols")"`,
+printf '\\033[1m%s\\033[0m\\n\\nStore this token securely.\\n' "$(echo ${issued} | fold -w 40)"`,
   );
   const run = async (cli) => {
     const child = spawn(
@@ -1316,7 +1316,7 @@ printf '\\033[1m%s\\033[0m\\n' "$(echo ${issued} | fold -w "$cols")"`,
       });
     const [status] = await once(child, 'close');
     // Only the vendor may show the issued token, once.
-    if (cli === 'claude') output = output.replace(issued, '');
+    if (cli === 'claude') output = output.replace(issued.slice(0, 40), '');
     assert.ok(!/local-dev-subscription-token|local-dev-ambient|local-dev-bridge/.test(output));
     return status;
   };
@@ -1330,8 +1330,10 @@ printf '\\033[1m%s\\033[0m\\n' "$(echo ${issued} | fold -w "$cols")"`,
     assert.match(readFileSync(join(dir, file), 'utf8'), /fixture|local-dev-subscription-token/);
   }
   assert.equal(readFileSync(join(dir, 'claude-1.token'), 'utf8'), issued);
-  executable('claude', 'echo no token');
-  assert.equal(await run('claude'), 1);
+  for (const printed of ['no token', issued.slice(0, 60)]) {
+    executable('claude', `echo ${printed}`);
+    assert.equal(await run('claude'), 1);
+  }
   assert.equal(readFileSync(join(dir, 'claude-1.token'), 'utf8'), issued);
   for (const file of ['claude-1.token', 'codex-1.auth.json']) {
     assert.equal(
@@ -1353,6 +1355,9 @@ printf '\\033[1m%s\\033[0m\\n' "$(echo ${issued} | fold -w "$cols")"`,
   assert.equal(await run('gemini'), 0);
   assert.equal(readFileSync(pending, 'utf8'), attempt);
   assert.equal(readFileSync(join(dir, 'restarts'), 'utf8'), 'restart\n'.repeat(4));
+  // Healthy, but the bridge could not load the new login.
+  writeFileSync(join(dir, 'skipped'), '');
+  assert.equal(await run('gemini'), 1);
 });
 
 test('llm-cli always runs for the console sign-ins; a model set here runs the stack agent', () => {
