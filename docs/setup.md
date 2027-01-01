@@ -134,6 +134,13 @@ setup, supply `components.langfuse.mode=connect` and `components.langfuse.LANGFU
 in the answers and pass `INFRA_LANGFUSE_PUBLIC_KEY` and `INFRA_LANGFUSE_SECRET_KEY` securely.
 Changing the origin requires both keys again.
 
+Data exports and deletions reach only the Langfuse project in use now. Before you skip Langfuse
+or switch to another project, delete the old project's traces or move them, or later deletion
+requests miss them ([privacy.md](privacy.md)).
+
+With a custom `HTTPS_PORT`, setup writes the app's address to `BETTER_AUTH_URL`. Change both
+when you change the port.
+
 Both modes send worker traces to Langfuse. PostHog runs independently. When data must stay
 on the server, choose **Install** and leave PostHog off. Setup and `pnpm run infra -- verify`
 check `/api/public/health`, send one empty span named `orgfold.selfcheck` through the worker's

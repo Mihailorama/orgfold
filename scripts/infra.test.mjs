@@ -1103,16 +1103,13 @@ test('Langfuse public URL and OIDC callback follow the published HTTPS port', ()
     assert.equal(env.LANGFUSE_HOST, 'http://langfuse-web:3000');
     const app = port === '443' ? undefined : 'https://app.example.com:8443';
     assert.equal(env.BETTER_AUTH_URL, app);
-    // It follows the port and the domain, while an address set by hand stays.
-    const back = render(a, { ...env, HTTPS_PORT: '443' }, { secrets }).env;
-    assert.equal(back.BETTER_AUTH_URL, undefined);
-    const moved = { ...a, domain: 'new.example.com' };
-    assert.equal(
-      render(moved, { ...env, HTTPS_PORT: '9443' }, { secrets }).env.BETTER_AUTH_URL,
-      'https://new.example.com:9443',
-    );
-    const own = { HTTPS_PORT: port, BETTER_AUTH_URL: 'https://app.example.com' };
-    assert.equal(render(a, own, { secrets }).env.BETTER_AUTH_URL, own.BETTER_AUTH_URL);
+    // It follows the domain, while an address set by hand stays (a proxy on another port).
+    const moved = render({ ...a, domain: 'new.example.com' }, env, { secrets }).env;
+    assert.equal(moved.BETTER_AUTH_URL, app?.replace('app.', 'new.'));
+    for (const url of ['https://app.example.com', 'https://app.example.com:9443']) {
+      const own = { APP_DOMAIN: 'app.example.com', HTTPS_PORT: port, BETTER_AUTH_URL: url };
+      assert.equal(render(a, own, { secrets }).env.BETTER_AUTH_URL, url);
+    }
   }
 });
 

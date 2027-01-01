@@ -478,13 +478,12 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
   // The app's public address (API, SSO issuer of every tool) carries a custom HTTPS port. An
-  // address written here follows the domain and port; one set by hand without a port stays.
+  // address written here follows the domain; any other one was set by hand and stays.
   if (
-    env.BETTER_AUTH_URL?.startsWith(`https://${current.APP_DOMAIN}:`) &&
-    URL.parse(env.BETTER_AUTH_URL)?.origin === env.BETTER_AUTH_URL
+    port !== '443' &&
+    (!env.BETTER_AUTH_URL || env.BETTER_AUTH_URL === `https://${current.APP_DOMAIN}:${port}`)
   )
-    delete env.BETTER_AUTH_URL;
-  if (port !== '443') env.BETTER_AUTH_URL ||= `https://${a.domain}:${port}`;
+    env.BETTER_AUTH_URL = `https://${a.domain}:${port}`;
   try {
     solidtimeMail(env);
     docmostMail(env);
