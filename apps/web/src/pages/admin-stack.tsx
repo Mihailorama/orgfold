@@ -1155,7 +1155,7 @@ function PlanSection({
 }
 
 type Draft = { revision: string; values: Record<string, string> };
-const isDirty = (d: Draft) => Object.values(d.values).some((v) => v.trim());
+const isDirty = (d: Draft) => Object.values(d.values).some(Boolean);
 
 function PlanItem({
   plan: latest,
@@ -1279,7 +1279,8 @@ function PlanItem({
           </AlertDescription>
         </Alert>
       )}
-      {plan.status === 'approved' && plan.current && (
+      {/* Unsaved fields hide the approved values, so the command waits for them too. */}
+      {plan.status === 'approved' && plan.current && !unsaved && (
         <div className="space-y-2">
           <p className="text-sm">
             Run the command from the machine where you set up the stack. It uses the approved
@@ -1408,7 +1409,8 @@ function ConnectForm({
               onChange={(e) =>
                 onDraft({
                   revision: dirty ? draft.revision : revision,
-                  values: { ...values, [f.key]: e.target.value },
+                  // A blank value would hide the saved one without counting as an edit.
+                  values: { ...values, [f.key]: e.target.value.trim() && e.target.value },
                 })
               }
               placeholder={

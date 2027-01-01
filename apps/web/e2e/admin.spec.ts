@@ -262,6 +262,13 @@ test('Stack prepares plans and provides setup instructions for the active organi
   hostField.entered = 'https://reapproved.example.com';
   two.revision = 'a'.repeat(64);
   await expect(hosts.first()).toHaveAttribute('placeholder', hostField.entered);
+  const command = item.getByText(`pnpm run infra -- apply ${id}`);
+  await expect(command).toBeVisible();
+  await hosts.first().fill('https://analytics.example.com');
+  await expect(command).toBeHidden(); // the draft hides what the command would apply
+  await hosts.first().fill('  ');
+  await expect(hosts.first()).toHaveValue('');
+  await expect(command).toBeVisible();
   await page.unroute(plansUrl);
   await page.unroute(connectUrl);
   await page.reload();
