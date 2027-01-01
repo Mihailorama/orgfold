@@ -14,6 +14,9 @@ const secret = 'local-dev-grafana-sso-secret';
 const redirectUri = 'http://localhost:3001/login/generic_oauth';
 process.env.SSO_GRAFANA_SECRET = secret;
 process.env.SSO_GRAFANA_REDIRECT_URIS = redirectUri;
+const vaultRedirect = 'http://localhost:8223/identity/connect/oidc-signin';
+process.env.SSO_VAULTWARDEN_SECRET = secret;
+process.env.SSO_VAULTWARDEN_REDIRECT_URIS = vaultRedirect;
 const gateRedirect = 'http://localhost:4180/oauth2/callback';
 process.env.SSO_OAUTH2_PROXY_SECRET = secret;
 process.env.SSO_OAUTH2_PROXY_REDIRECT_URIS = gateRedirect;
@@ -326,6 +329,13 @@ describe('staff single sign-on', () => {
           roles: ['member', 'admin'],
           role: 'member',
         },
+        {
+          id: 'vaultwarden',
+          name: 'Vaultwarden',
+          connected: true,
+          roles: ['member'],
+          role: null,
+        },
       ],
     });
     expect((await getToken()).statusCode).toBe(403); // access still requires 2FA
@@ -416,6 +426,61 @@ describe('staff single sign-on', () => {
         },
       ]),
     );
+  });
+
+  it('limits Vaultwarden to member sign-in and revokes only that tool', async () => {
+    const person = await signUp(app);
+    const path = `/api/admin/stack/access/${person.id}`;
+    const setRole = (tool: string, role: 'member' | 'admin' | null) =>
+      app.inject({
+        method: 'PUT',
+        url: `${path}/${tool}`,
+        headers: { origin, cookie: operator },
+        payload: { role },
+      });
+    const issue = async (cookie: string, client = 'vaultwarden', redirect = vaultRedirect) => {
+      const code = location(
+        await authorize(cookie, {
+          client_id: client,
+          redirect_uri: redirect,
+          scope: 'openid email profile offline_access',
+        }),
+      ).searchParams.get('code');
+      expect(code).toBeTruthy();
+      return token(code!, client, redirect);
+    };
+    const info = (value: string) =>
+      app.inject({
+        url: '/api/auth/oauth2/userinfo',
+        headers: { authorization: `Bearer ${value}` },
+      });
+
+    expect((await setRole('vaultwarden', 'admin')).statusCode).toBe(400);
+    expect((await setRole('vaultwarden', 'member')).statusCode).toBe(200);
+    expect((await issue(person.cookie)).statusCode).toBe(403);
+    const cookie = await enroll(person.cookie);
+    expect((await issue(cookie, 'grafana', redirectUri)).statusCode).toBe(403);
+    const granted = await issue(cookie);
+    expect(granted.statusCode, granted.body).toBe(200);
+    const credentials = granted.json();
+    expect(part(credentials.id_token, 1)).toMatchObject({
+      aud: 'vaultwarden',
+      groups: ['staff'],
+      tool_role: 'member',
+    });
+    expect((await info(credentials.access_token)).statusCode).toBe(200);
+    const renewed = await refresh(credentials.refresh_token, 'vaultwarden');
+    expect(renewed.statusCode, renewed.body).toBe(200);
+
+    expect((await setRole('grafana', 'member')).statusCode).toBe(200);
+    const grafana = await issue(cookie, 'grafana', redirectUri);
+    expect(grafana.statusCode, grafana.body).toBe(200);
+    expect((await setRole('vaultwarden', null)).statusCode).toBe(200);
+    expect((await issue(cookie)).statusCode).toBe(403);
+    expect((await info(credentials.access_token)).statusCode).toBe(403);
+    expect((await refresh(renewed.json().refresh_token, 'vaultwarden')).statusCode).toBe(400);
+    expect((await info(grafana.json().access_token)).statusCode).toBe(200);
+    expect((await refresh(grafana.json().refresh_token)).statusCode).toBe(200);
   });
 
   it('lets an operator remove a listed operator’s previous explicit grant', async () => {

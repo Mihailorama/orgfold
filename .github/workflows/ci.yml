@@ -49,12 +49,23 @@ jobs:
           GRAFANA_SSO: "true"
           GRAFANA_ANONYMOUS: "false"
           SSO_GRAFANA_SECRET: local-dev-grafana-sso-secret
+      - name: Start disposable Vaultwarden with SSO
+        run: docker compose --profile vault-sso-test up -d --wait vault-sso-test
       - run: pnpm check
         env:
           E2E_GRAFANA_URL: http://localhost:3001
+          E2E_VAULT_URL: https://localhost:8223
           # JUnit XML of every suite, for the test report servers (docs/test-reports.md).
           TEST_RESULTS_DIR: ${{ github.workspace }}/test-results
           PYTEST_ADDOPTS: --junitxml=${{ github.workspace }}/test-results/worker.xml
+      - name: Save native Vaultwarden UI verification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vault-sso-ui
+          path: ${{ runner.temp }}/orgfold-vault-ui
+          if-no-files-found: ignore
+          retention-days: 1
       # Sends the run to Allure and/or ReportPortal when the repository has their variables and
       # secrets (docs/test-reports.md); without them it does nothing. A report server being down
       # does not fail the build.

@@ -1,41 +1,18 @@
 // Staff single sign-on (docs/sso.md): a signed-out operator opens Grafana, is sent to the app's
 // sign-in, signs in once (code, then two-factor) and lands in Grafana as Admin, no Grafana login.
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
-import * as OTPAuth from 'otpauth';
-import { acceptTerms, signIn } from './mail';
+import { expect, test } from '@playwright/test';
+import { enrollStaff, signIn } from './mail';
 
 const grafana = process.env.E2E_GRAFANA_URL;
 test.skip(!grafana, 'needs Grafana started for SSO (docs/sso.md "Test it")');
 test.describe.configure({ timeout: 180_000 });
 
-async function enroll(page: Page, email: string, organization: string) {
-  await signIn(page, email);
-  await acceptTerms(page);
-  await page.getByLabel('Organization name').fill(organization);
-  await page.getByRole('button', { name: 'Create organization' }).click();
-  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
-  await page.goto('/settings/security');
-  await page.getByRole('button', { name: 'Set up two-factor' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-  const secret = (await page.getByTestId('totp-secret').textContent()) ?? '';
-  const totp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret) });
-  await page.getByLabel('Code from the app').fill(totp.generate());
-  await page.getByRole('button', { name: 'Turn on' }).click();
-  const backupCode = await page
-    .getByRole('list', { name: 'Backup codes' })
-    .getByRole('listitem')
-    .first()
-    .textContent();
-  await page.getByRole('button', { name: 'Done' }).click();
-  return backupCode!;
-}
-
 test('Stack grants and revokes team access to Grafana', async ({ browser }) => {
   const email = process.env.E2E_SSO_OPERATOR_EMAIL!;
   // Tools need what the operator console needs: an operator with two-factor on.
   const setup = await (await browser.newContext()).newPage();
-  const backupCode = await enroll(setup, email, 'Ops');
+  const backupCode = await enrollStaff(setup, email, 'Ops');
 
   // A fresh browser: Grafana sends it to the app, which asks for the sign-in.
   const page = await (await browser.newContext()).newPage();
@@ -58,7 +35,7 @@ test('Stack grants and revokes team access to Grafana', async ({ browser }) => {
   const memberEmail = `sso-member-${randomUUID()}@example.com`;
   const memberContext = await browser.newContext();
   const member = await memberContext.newPage();
-  await enroll(member, memberEmail, 'SSO Team');
+  await enrollStaff(member, memberEmail, 'SSO Team');
   await setup.goto('/admin/stack');
   await setup.getByLabel('Find a person').fill(memberEmail);
   await setup.getByRole('button', { name: new RegExp(memberEmail) }).click();

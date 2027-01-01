@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { vaultFixture } from './e2e/vault-fixture';
 
 for (const file of ['../../.env', '../../.env.example']) {
   try {
@@ -11,17 +12,26 @@ for (const file of ['../../.env', '../../.env.example']) {
 process.env.E2E_OPERATOR_EMAIL ??= `operator-${Date.now()}@example.com`;
 process.env.E2E_STACK_OPERATOR_EMAIL ??= `stack-operator-${Date.now()}@example.com`;
 process.env.E2E_SSO_OPERATOR_EMAIL ??= `sso-operator-${Date.now()}@example.com`;
+process.env.E2E_VAULT_OPERATOR_EMAIL ??= `vault-operator-${Date.now()}@example.com`;
 process.env.E2E_SETUP_OPERATOR_EMAIL ??= `setup-operator-${Date.now()}@example.com`;
 process.env.OPERATOR_EMAILS ??= [
   process.env.E2E_OPERATOR_EMAIL,
   process.env.E2E_STACK_OPERATOR_EMAIL,
   process.env.E2E_SSO_OPERATOR_EMAIL,
+  process.env.E2E_VAULT_OPERATOR_EMAIL,
+  // A retry must enroll a new user, not reuse an account that already has MFA.
+  process.env.E2E_VAULT_OPERATOR_EMAIL.replace('@', '+retry@'),
   process.env.E2E_SETUP_OPERATOR_EMAIL,
 ].join(',');
 // Staff SSO (e2e/sso.spec.ts, docs/sso.md): the API registers Grafana as a client; the spec runs
 // only when E2E_GRAFANA_URL points at a Grafana started with the same secret (CI does).
 process.env.SSO_GRAFANA_SECRET ??= 'local-dev-grafana-sso-secret';
 process.env.SSO_GRAFANA_REDIRECT_URIS ??= `${process.env.E2E_GRAFANA_URL ?? 'http://localhost:3001'}/login/generic_oauth`;
+const vault = vaultFixture();
+if (vault) {
+  process.env.SSO_VAULTWARDEN_SECRET = 'local-dev-vault-sso-secret';
+  process.env.SSO_VAULTWARDEN_REDIRECT_URIS = `${vault}/identity/connect/oidc-signin`;
+}
 
 // Override when 5173 is taken (e.g. agents running in parallel).
 const webPort = process.env.PLAYWRIGHT_PORT ?? '5173';
