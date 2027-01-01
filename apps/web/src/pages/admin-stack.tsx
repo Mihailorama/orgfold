@@ -1169,6 +1169,7 @@ function PlanItem({
   onDone: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   // Reset the review on a status change without remounting the connection forms.
   const [previous, setPrevious] = useState(latest);
   const [plan, setPlan] = useState(latest);
@@ -1192,7 +1193,13 @@ function PlanItem({
   useEffect(() => {
     if (shouldFocus) title.current?.focus();
   }, [shouldFocus]);
-  const adopt = (own: Plan) => {
+  const adopt = async (own: Plan) => {
+    // Through the list, so a newer state from another session replaces it on the next refresh.
+    const queryKey = ['admin', 'stack', 'plans'];
+    await queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData<Plan[]>(queryKey, (all) =>
+      all?.map((p) => (p.id === own.id ? own : p)),
+    );
     // This operator's own change keeps their other drafts current.
     setDrafts((all) =>
       Object.fromEntries(
@@ -1405,6 +1412,7 @@ function ConnectForm({
               id={id}
               type={f.secret ? 'password' : 'text'}
               autoComplete="off"
+              disabled={save.isPending}
               value={values[f.key] ?? ''}
               onChange={(e) =>
                 onDraft({

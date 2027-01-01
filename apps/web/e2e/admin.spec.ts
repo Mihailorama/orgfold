@@ -269,6 +269,29 @@ test('Stack prepares plans and provides setup instructions for the active organi
   await hosts.first().fill('  ');
   await expect(hosts.first()).toHaveValue('');
   await expect(command).toBeVisible();
+
+  // Another session edits the plan before this page's approval response arrives: the page must
+  // not go back to the approval that no longer holds.
+  two.status = 'ready';
+  await page.reload();
+  await expect(approve).toBeEnabled();
+  const outdated = { ...structuredClone(two), status: 'approved' };
+  two.revision = 'b'.repeat(64);
+  const seen = page.waitForResponse(
+    async (res) =>
+      new URL(res.url()).pathname === '/api/admin/stack/plans' &&
+      (await res.json())[0].revision === two.revision,
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await seen;
+  const approveUrl = `**${planUrl}/approve`;
+  await page.route(approveUrl, (route) => route.fulfill({ json: outdated }));
+  const answered = page.waitForResponse(approveUrl);
+  await approve.click();
+  await answered;
+  await expect(approve).toBeEnabled();
+  await expect(command).toBeHidden();
+  await page.unroute(approveUrl);
   await page.unroute(plansUrl);
   await page.unroute(connectUrl);
   await page.reload();
