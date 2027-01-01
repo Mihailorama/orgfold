@@ -211,6 +211,19 @@ URL (+ optional key), and the model id per purpose. Then:
   redirects, no proxy from the environment. Vendor providers use the `baseUrl` of
   `config/ai-models.json`; only the key is the org's.
 
+### Check a model before enabling it
+
+In **Add provider**, turn off **Enable for live requests** to save a provider without changing
+where the organization's AI runs. Click **Test** beside a saved model, even while the provider
+is off, and enable it when ready. Each check sends one synthetic prompt with a small output
+limit through the worker's existing BYO adapter. The provider may charge for the request.
+
+The check uses that provider and model only. It doesn't retry, fall back, run tools, or send
+workspace content. The UI shows elapsed time or a short diagnostic, with the provider's HTTP
+status when available. Model output and raw provider errors are discarded. The API audits
+accepted requests and limits checks to ten requests per minute per organization. A result
+applies to the saved settings version tested, and doesn't change its On/Off status.
+
 ## On-prem and self-hosted models
 
 Run self-hosted model inference on a separate GPU server. The Orgfold application server connects

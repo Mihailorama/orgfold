@@ -76,6 +76,7 @@ OLLAMA = {
 class Mock:
     def __init__(self) -> None:
         self.seen: list[dict[str, Any]] = []
+        self.status = 200
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -83,7 +84,9 @@ class Mock:
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 mock.seen.append({"path": self.path, "headers": dict(self.headers), "body": body})
                 reply = (
-                    ANTHROPIC
+                    {"error": {"message": "local mock could not find this model"}}
+                    if mock.status != 200
+                    else ANTHROPIC
                     if "/messages" in self.path
                     else GEMINI
                     if "generateContent" in self.path
@@ -92,7 +95,7 @@ class Mock:
                     else OPENAI
                 )
                 data = json.dumps(reply).encode()
-                self.send_response(200)
+                self.send_response(mock.status)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(data)))
                 self.end_headers()

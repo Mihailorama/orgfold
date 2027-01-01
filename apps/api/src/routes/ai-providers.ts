@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { requireEntitlement } from '../billing/entitlements.ts';
 import { env } from '../env.ts';
 import { isEnabled } from '../flags.ts';
+import { checkAiProvider } from '../temporal.ts';
 import { httpError, requireRole, withTenant } from '../tenant.ts';
 import { requireSecretAgain, sealSecret } from '../webhook-secret.ts';
 
@@ -81,6 +82,20 @@ const Options = z.object({
 });
 const Id = z.object({ id: z.uuid() });
 const ErrorBody = z.object({ error: z.string() });
+const Check = z.object({ purpose: z.string().min(1).max(100), updatedAt: z.iso.datetime() });
+const CheckResult = z.object({
+  status: z.enum([
+    'connected',
+    'rejected',
+    'unreachable',
+    'timeout',
+    'empty',
+    'changed',
+    'unavailable',
+  ]),
+  latencyMs: z.number().int().nonnegative().nullable(),
+  httpStatus: z.number().int().min(400).max(599).nullable(),
+});
 
 type Row = typeof aiProviders.$inferSelect;
 const dto = ({ orgId: _, apiKey: __, createdAt, updatedAt, ...p }: Row) => ({
@@ -115,6 +130,11 @@ export const aiProviderRoutes: FastifyPluginAsyncZod = async (app) => {
   };
   const admin = [requireRole('admin'), flag];
   const write = { preHandler: [...admin, requireEntitlement('byoLlm')] };
+  const limitChecks = app.rateLimit({
+    max: 10,
+    timeWindow: '1 minute',
+    keyGenerator: (req) => `ai-provider-check:${req.tenant.orgId}`,
+  });
   const tags = ['ai-providers'];
 
   app.get(
@@ -196,6 +216,40 @@ export const aiProviderRoutes: FastifyPluginAsyncZod = async (app) => {
           .returning();
         return dto(updated!);
       }),
+  );
+
+  app.post(
+    '/:id/check',
+    {
+      preHandler: [...write.preHandler, limitChecks],
+      schema: {
+        tags,
+        params: Id,
+        body: Check,
+        response: { 200: CheckResult, 404: ErrorBody, 409: ErrorBody, 503: ErrorBody },
+      },
+    },
+    async (req) => {
+      const { purpose, updatedAt } = req.body;
+      const providerId = req.params.id;
+      await withTenant(req, async (tx) => {
+        const [row] = await tx
+          .select({ updatedAt: aiProviders.updatedAt, models: aiProviders.models })
+          .from(aiProviders)
+          .where(eq(aiProviders.id, providerId));
+        if (!row) throw httpError(404, 'Provider not found');
+        if (row.updatedAt.toISOString() !== updatedAt || !Object.hasOwn(row.models, purpose)) {
+          throw httpError(409, 'Provider settings changed. Refresh and try again.');
+        }
+      });
+      try {
+        return CheckResult.parse(
+          await checkAiProvider({ orgId: req.tenant.orgId, providerId, purpose, updatedAt }),
+        );
+      } catch {
+        throw httpError(503, 'Model check is unavailable. Try again shortly.');
+      }
+    },
   );
 
   app.delete('/:id', { preHandler: admin, schema: { tags, params: Id } }, async (req, reply) => {

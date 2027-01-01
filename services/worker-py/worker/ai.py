@@ -9,6 +9,7 @@ A call may opt in to the organization's MCP tools (worker/mcp.py): a bounded too
 every tool call is its own `ai_calls` row with its arguments and result in S3.
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -18,9 +19,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import asyncpg
+from openai import APIConnectionError, APIStatusError, APITimeoutError
 from opentelemetry import metrics, trace
 from opentelemetry.trace import Span, SpanKind, Status, StatusCode
 from temporalio.exceptions import ApplicationError
@@ -132,6 +134,15 @@ class Byo:
 
     keys: Mapping[str, bytes]
     allowed_networks: Sequence[Network] = field(default_factory=list[Network])
+
+
+@dataclass(frozen=True)
+class AiProviderCheckResult:
+    status: Literal[
+        "connected", "rejected", "unreachable", "timeout", "empty", "changed", "unavailable"
+    ]
+    latencyMs: int | None = None
+    httpStatus: int | None = None
 
 
 @dataclass(frozen=True)
@@ -377,22 +388,8 @@ class Gateway:
                 return None
             if self.plans is not None and not await byo_allowed(conn, self.plans):
                 return None  # e.g. downgraded: the operator's models serve the org again
-        template = self.configs.get(row["provider"])
         try:
-            if template is None:
-                raise BlockedEndpoint(f"unknown provider {row['provider']!r}")
-            if row["provider"] not in self.contour_providers:
-                # The contour decides where data may go, for the org's own keys too.
-                raise BlockedEndpoint(f"provider {row['provider']!r} is not in this contour")
-            key = row["api_key"] and decrypt_secret(
-                row["api_key"], f"{org_id}/{row['id']}", self.byo.keys
-            )
-            call = await byo_provider(
-                template,
-                base_url=row["base_url"],
-                api_key=key or None,
-                allowed=self.byo.allowed_networks,
-            )
+            call = await self._byo_call(org_id, row)
         except Exception as err:
             # The org chose its own provider: never send its data elsewhere instead.
             log.warning("org %s: own provider %s unusable: %s", org_id, row["id"], err)
@@ -400,6 +397,64 @@ class Gateway:
                 "the organization's own AI provider cannot be used; check it in settings"
             ) from None
         return _Route(f"byo:{row['provider']}", row["model"], call, None)
+
+    async def _byo_call(self, org_id: str, row: asyncpg.Record) -> Provider:
+        assert self.byo is not None
+        template = self.configs.get(row["provider"])
+        if template is None or row["provider"] not in self.contour_providers:
+            raise BlockedEndpoint(f"provider {row['provider']!r} is not in this contour")
+        key = row["api_key"] and decrypt_secret(
+            row["api_key"], f"{org_id}/{row['id']}", self.byo.keys
+        )
+        return await byo_provider(
+            template,
+            base_url=row["base_url"],
+            api_key=key or None,
+            allowed=self.byo.allowed_networks,
+        )
+
+    async def check_byo_provider(
+        self, org_id: str, provider_id: str, purpose: str, updated_at: datetime
+    ) -> AiProviderCheckResult:
+        """Check this saved model, even if disabled, without routing or storing model content."""
+        if self.byo is None or self.plans is None:
+            return AiProviderCheckResult("unavailable")
+        async with self.pool.acquire() as conn, conn.transaction():
+            await ensure_org_active(conn, org_id)
+            await conn.execute("select set_config('app.org_id', $1, true)", org_id)
+            if not await byo_allowed(conn, self.plans):
+                return AiProviderCheckResult("unavailable")
+            row = await conn.fetchrow(
+                "select id::text as id, provider, base_url, api_key, models ->> $1 as model"
+                " from ai_providers where id = $2 and models ? $1"
+                " and date_trunc('milliseconds', updated_at) = $3",
+                purpose,
+                provider_id,
+                updated_at,
+            )
+        if row is None:
+            return AiProviderCheckResult("changed")
+
+        start = time.monotonic()
+        try:
+            async with asyncio.timeout(8):
+                call = await self._byo_call(org_id, row)
+                completion = await call(row["model"], [Message("user", "Reply with OK.")], 64, ())
+        except (TimeoutError, APITimeoutError):
+            return AiProviderCheckResult("timeout")
+        except APIConnectionError:
+            return AiProviderCheckResult("unreachable")
+        except APIStatusError as err:
+            code = err.status_code if 400 <= err.status_code <= 599 else None
+            return AiProviderCheckResult("rejected", httpStatus=code)
+        except Exception as err:
+            # Provider errors can contain keys, raw responses or endpoint URLs. Log only the type.
+            log.warning("AI provider check for %s failed: %s", provider_id, type(err).__name__)
+            return AiProviderCheckResult("unavailable")
+        latency_ms = round((time.monotonic() - start) * 1000)
+        return AiProviderCheckResult(
+            "connected" if completion.text.strip() else "empty", latency_ms
+        )
 
     async def _logged(
         self,

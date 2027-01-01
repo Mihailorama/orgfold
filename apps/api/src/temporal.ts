@@ -64,6 +64,29 @@ export async function startProjectCreated(event: ProjectCreated) {
   await startOnce('ProjectCreatedWorkflow', projectWorkflowId(event.projectId), event);
 }
 
+export type AiProviderCheck = {
+  orgId: string;
+  providerId: string;
+  purpose: string;
+  updatedAt: string;
+};
+
+/** Concurrent checks of the same saved configuration share one paid request. */
+export async function checkAiProvider(check: AiProviderCheck): Promise<unknown> {
+  const client = await temporal();
+  const key = createHash('sha256').update(JSON.stringify(check)).digest('hex');
+  return client.connection.withDeadline(Date.now() + 17_000, () =>
+    client.workflow.execute('AiProviderCheckWorkflow', {
+      args: [check],
+      taskQueue: env.TEMPORAL_TASK_QUEUE,
+      workflowId: `ai-provider-check-${key}`,
+      workflowIdConflictPolicy: 'USE_EXISTING',
+      workflowIdReusePolicy: 'ALLOW_DUPLICATE',
+      workflowExecutionTimeout: '15 seconds',
+    }),
+  );
+}
+
 /** Service desk (docs/support.md). Ids only: the worker reads message content from Chatwoot. */
 export type SupportConversation = { accountId: number; conversationId: number };
 export const supportTriageWorkflowId = (c: SupportConversation) =>

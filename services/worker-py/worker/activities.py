@@ -1,11 +1,12 @@
 from dataclasses import dataclass
+from datetime import datetime
 
 import asyncpg
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from worker import prompts
-from worker.ai import Gateway, Message
+from worker.ai import AiProviderCheckResult, Gateway, Message
 from worker.billing import SpendLimitExceeded, ensure_org_active
 from worker.text import simhash
 
@@ -22,6 +23,14 @@ class ProjectCreated:
     projectId: str
     name: str
     actorId: str | None = None
+
+
+@dataclass(frozen=True)
+class AiProviderCheck:
+    orgId: str
+    providerId: str
+    purpose: str
+    updatedAt: str
 
 
 @dataclass(frozen=True)
@@ -50,6 +59,14 @@ class Activities:
         self.pool = pool
         self.ai = ai
         self.summary_model = summary_model  # None: summaries are off (no default model)
+
+    @activity.defn(name="check_ai_provider")
+    async def check_ai_provider(self, check: AiProviderCheck) -> AiProviderCheckResult:
+        if self.ai is None:
+            return AiProviderCheckResult("unavailable")
+        return await self.ai.check_byo_provider(
+            check.orgId, check.providerId, check.purpose, datetime.fromisoformat(check.updatedAt)
+        )
 
     @activity.defn(name="fingerprint_project")
     async def fingerprint_project(self, event: ProjectCreated) -> str:

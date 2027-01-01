@@ -11,6 +11,7 @@ import { plans } from '../src/billing/plans.ts';
 import { db, pool } from '../src/db.ts';
 import { allowedOrigins, env } from '../src/env.ts';
 import { costCurrency } from '../src/routes/billing.ts';
+import * as workflowClient from '../src/temporal.ts';
 import { billingWorkflowId, closeTemporal, temporal } from '../src/temporal.ts';
 import { signUp as codeSignUp } from './sign-in.ts';
 
@@ -425,12 +426,21 @@ describe('organization-owned AI providers (BYO)', () => {
   it('needs the byoLlm plan feature and an admin', async () => {
     const { owner, org } = await ownerWithOrg();
     expect((await call(owner, 'POST', '/api/ai-providers', custom)).statusCode).toBe(402);
+    const check = { purpose: 'project.summary', updatedAt: new Date().toISOString() };
+    expect(
+      (await call(owner, 'POST', `/api/ai-providers/${randomUUID()}/check`, check)).statusCode,
+    ).toBe(402);
     await subscribe(org);
     const m = await signUp();
     await auth.api.addMember({ body: { userId: m.id, organizationId: org, role: 'member' } });
     await call(m, 'POST', '/api/auth/organization/set-active', { organizationId: org });
     expect((await call(m, 'GET', '/api/ai-providers')).statusCode).toBe(403);
-    expect((await call(owner, 'POST', '/api/ai-providers', custom)).statusCode).toBe(201);
+    const created = await call(owner, 'POST', '/api/ai-providers', custom);
+    expect(created.statusCode).toBe(201);
+    const { id, updatedAt } = created.json();
+    expect(
+      (await call(m, 'POST', `/api/ai-providers/${id}/check`, { ...check, updatedAt })).statusCode,
+    ).toBe(403);
   });
 
   it('stores the key encrypted, never returns it, and audit-logs changes', async () => {
@@ -493,6 +503,45 @@ describe('organization-owned AI providers (BYO)', () => {
     expect(options.providers.map((p: { id: string }) => p.id)).not.toContain('claude_cli');
   });
 
+  it('audits a check of the saved version and refuses stale or cross-org checks', async () => {
+    const a = await ownerWithOrg();
+    const b = await ownerWithOrg();
+    await subscribe(a.org);
+    await subscribe(b.org);
+    const saved = await call(a.owner, 'POST', '/api/ai-providers', { ...custom, enabled: false });
+    expect(saved.statusCode).toBe(201);
+    const { id, updatedAt } = saved.json();
+    const path = `/api/ai-providers/${id}/check`;
+    const body = { purpose: 'project.summary', updatedAt };
+    const result = { status: 'connected', latencyMs: 42, httpStatus: null };
+    const check = vi.spyOn(workflowClient, 'checkAiProvider').mockResolvedValue(result);
+    try {
+      expect((await call(b.owner, 'POST', path, body)).statusCode).toBe(404);
+      expect((await call(a.owner, 'POST', path, { ...body, purpose: 'other' })).statusCode).toBe(
+        409,
+      );
+      expect(check).not.toHaveBeenCalled();
+      const verified = await call(a.owner, 'POST', path, body);
+      expect(verified.statusCode).toBe(200);
+      expect(verified.json()).toEqual(result);
+      expect(check).toHaveBeenCalledExactlyOnceWith({ orgId: a.org, providerId: id, ...body });
+      expect((await call(a.owner, 'GET', '/api/ai-providers')).json()[0].enabled).toBe(false);
+      expect(
+        (await call(a.owner, 'PATCH', `/api/ai-providers/${id}`, { enabled: true })).statusCode,
+      ).toBe(200);
+      expect((await call(a.owner, 'POST', path, body)).statusCode).toBe(409);
+      expect(check).toHaveBeenCalledTimes(1);
+      const audit = await withOrg(db, a.org, (tx) =>
+        tx.select().from(auditLog).where(eq(auditLog.target, id)),
+      );
+      expect(audit.filter((row) => row.action === 'POST /api/ai-providers/:id/check')).toHaveLength(
+        1,
+      );
+    } finally {
+      check.mockRestore();
+    }
+  });
+
   it('offers and accepts only providers the contour lists', async () => {
     const { owner, org } = await ownerWithOrg();
     await subscribe(org);
@@ -525,6 +574,10 @@ describe('organization-owned AI providers (BYO)', () => {
       expect((await call(owner, 'GET', '/api/ai-providers')).statusCode).toBe(404);
       expect((await call(owner, 'GET', '/api/ai-providers/options')).statusCode).toBe(404);
       expect((await call(owner, 'POST', '/api/ai-providers', custom)).statusCode).toBe(404);
+      const check = { purpose: 'project.summary', updatedAt: created.updatedAt };
+      expect(
+        (await call(owner, 'POST', `/api/ai-providers/${created.id}/check`, check)).statusCode,
+      ).toBe(404);
       const patch = await call(owner, 'PATCH', `/api/ai-providers/${created.id}`, {
         enabled: false,
       });

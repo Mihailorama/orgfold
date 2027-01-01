@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Cpu, Plus, Trash2 } from 'lucide-react';
+import { Cpu, Play, Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { toast } from 'sonner';
 import { SecretField } from '@/components/secret-field';
@@ -16,6 +16,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -30,8 +32,96 @@ import { useFlag } from '@/lib/flags';
 
 /** The organization's own AI providers (docs/llm-providers.md "BYO"). Org admins, plan feature. */
 type Provider = Ok<'/api/ai-providers/', 'get'>[number];
+type CheckResult = Ok<'/api/ai-providers/{id}/check', 'post'>;
 const selectClass =
   'flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs';
+
+function checkMessage(result: CheckResult): string {
+  switch (result.status) {
+    case 'connected':
+      return result.latencyMs === null ? 'Connected' : `Connected · ${result.latencyMs} ms`;
+    case 'rejected': {
+      const code = result.httpStatus;
+      const message =
+        code === 401
+          ? 'Authentication failed'
+          : code === 403
+            ? 'Access denied'
+            : code === 404
+              ? 'Not found'
+              : code === 429
+                ? 'Provider rate limit'
+                : code !== null && code >= 500
+                  ? 'Provider error'
+                  : 'Request rejected';
+      return code === null ? message : `${message} · ${code}`;
+    }
+    case 'unreachable':
+      return 'Could not connect';
+    case 'timeout':
+      return 'Request timed out';
+    case 'empty':
+      return 'No text returned';
+    case 'changed':
+      return 'Settings changed · refresh';
+    case 'unavailable':
+      return 'Check unavailable';
+  }
+}
+
+function ModelCheck({ provider, purpose }: { provider: Provider; purpose: string }) {
+  const check = useMutation({
+    mutationFn: async () => {
+      const result = await client.POST('/api/ai-providers/{id}/check', {
+        params: { path: { id: provider.id } },
+        body: { purpose, updatedAt: provider.updatedAt },
+      });
+      if (result.response.status === 409) return { label: 'Settings changed · refresh' };
+      if (result.response.status === 429) return { label: 'Try again in a minute' };
+      if (result.response.status === 402) return { label: 'Plan does not include model checks' };
+      if (result.response.status === 403) return { label: 'Check not allowed' };
+      const data = await ok(Promise.resolve(result));
+      return { label: checkMessage(data), connected: data.status === 'connected' };
+    },
+    retry: false,
+  });
+  const label = check.data?.label ?? (check.isError ? 'Check unavailable' : null);
+  return (
+    <div
+      data-slot="ai-provider-model-check"
+      className="my-1 flex flex-wrap items-center gap-x-2 gap-y-1"
+    >
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={`Test ${purpose} on ${provider.name}`}
+        disabled={check.isPending}
+        onClick={() => check.mutate()}
+      >
+        <Play aria-hidden /> Test
+      </Button>
+      <span role="status" className="inline-flex tabular-nums">
+        {check.isPending && (
+          <Badge variant="secondary">
+            <Spinner aria-hidden /> Checking…
+          </Badge>
+        )}
+        {!check.isPending && label && (
+          <Badge
+            variant="outline"
+            className={
+              check.data?.connected
+                ? 'border-success/25 bg-success/10 text-success'
+                : 'border-destructive/25 bg-destructive/10 text-destructive'
+            }
+          >
+            {label}
+          </Badge>
+        )}
+      </span>
+    </div>
+  );
+}
 
 function NewProviderDialog({
   open,
@@ -72,6 +162,7 @@ function NewProviderDialog({
       name: String(form.get('name')),
       provider,
       models,
+      enabled: form.has('enabled'),
       ...(kind === 'custom' && { baseUrl: String(form.get('baseUrl')) }),
       ...(apiKey && { apiKey }),
     });
@@ -140,6 +231,20 @@ function NewProviderDialog({
               </div>
             )) ?? <Skeleton className="h-16 w-full" />}
           </fieldset>
+          <div className="flex items-start gap-3">
+            <Switch
+              id="ai-enabled"
+              name="enabled"
+              defaultChecked
+              aria-describedby="ai-enabled-hint"
+            />
+            <div className="space-y-1">
+              <Label htmlFor="ai-enabled">Enable for live requests</Label>
+              <p id="ai-enabled-hint" className="text-xs text-muted-foreground">
+                Turn off to save the provider and test its models before using them.
+              </p>
+            </div>
+          </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
@@ -226,6 +331,7 @@ export function AiProvidersPage() {
                 {Object.entries(p.models).map(([purpose, model]) => (
                   <div key={purpose}>
                     <code>{purpose}</code>: {model}
+                    <ModelCheck key={`${p.updatedAt}:${model}`} provider={p} purpose={purpose} />
                   </div>
                 ))}
               </TableCell>
@@ -257,6 +363,11 @@ export function AiProvidersPage() {
           ))}
         </TableBody>
       </Table>
+      {list.data?.length ? (
+        <p data-slot="ai-provider-model-check" className="text-xs text-muted-foreground">
+          Each test sends one short request to the selected model. Provider charges may apply.
+        </p>
+      ) : null}
       <NewProviderDialog open={open} onOpenChange={setOpen} />
     </div>
   );
