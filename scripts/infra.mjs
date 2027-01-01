@@ -416,6 +416,16 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
       else env[f.key] = v;
     }
   }
+  // Only the original desk owns pre-upgrade Temporal ids, even after skip and reconnect.
+  if (owned.has('CHATWOOT_LEGACY_ORIGIN')) {
+    const originalDesk =
+      current.CHATWOOT_LEGACY_ORIGIN ||
+      current.CHATWOOT_PUBLIC_URL ||
+      current.CHATWOOT_URL ||
+      env.CHATWOOT_PUBLIC_URL;
+    const origin = URL.parse(originalDesk)?.origin;
+    if (origin) env.CHATWOOT_LEGACY_ORIGIN = origin;
+  }
   if (modeOf(a, byId.support) !== 'skip' && env.CHATWOOT_PUBLIC_URL) {
     const url = URL.parse(env.CHATWOOT_PUBLIC_URL);
     if (!url) invalid.push('CHATWOOT_PUBLIC_URL');

@@ -10,6 +10,8 @@ const list = z
       .filter(Boolean),
   );
 
+const deskUrl = z.union([z.url({ protocol: /^https?$/ }), z.literal('')]).optional();
+
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -137,6 +139,9 @@ const schema = z
     /** Only for tests; empty = https://api.dub.co. */
     DUB_API_URL: z.union([z.url(), z.literal('')]).optional(),
     // Service desk (docs/support.md). Every secret empty = that endpoint is off (401/404).
+    CHATWOOT_URL: deskUrl,
+    CHATWOOT_PUBLIC_URL: deskUrl,
+    CHATWOOT_LEGACY_ORIGIN: deskUrl,
     /** Secret of the Chatwoot account webhook (Settings -> Integrations -> Webhooks). */
     CHATWOOT_WEBHOOK_SECRET: z.string().optional(),
     TAWK_CHAT_URL: z

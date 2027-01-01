@@ -67,7 +67,7 @@ class ProjectCreatedWorkflow:
 
 @workflow.defn(name="SupportTriageWorkflow")
 class SupportTriageWorkflow:
-    """Started by POST /api/hooks/chatwoot, id `support-triage-<account>-<conversation>`."""
+    """POST /api/hooks/chatwoot, id `support-triage-<account>-<conversation>[-<desk>]`."""
 
     @workflow.run
     async def run(self, c: SupportConversation) -> str:

@@ -17,7 +17,7 @@ Help menu (web) ─┐
 email inbox ─────┼─> Chatwoot conversation ──webhook──> POST /api/hooks/chatwoot
 Telegram bot ────┘                                       (signature checked)
                                                          └─> Temporal SupportTriageWorkflow
-                                                             (id support-triage-<acct>-<conv>)
+                                                             (id support-triage-<acct>-<conv>[-<desk>])
 worker: read messages from Chatwoot -> classify (LLM gateway, audited) ->
   bug / feature_request: search open tracker items -> duplicate? "+1 user" comment : new item
   question: draft answer;  billing: hand to a human;  spam: flag
@@ -219,8 +219,8 @@ one in PostHog). Thumbs on AI answers and the PostHog AI-feedback survey are unc
 `<X-Chatwoot-Timestamp>.<raw body>` with the webhook secret, timestamp within 5 minutes, constant
 time compare; no secret configured = 401). A `message_created` event with `message_type:
 incoming` that is not private starts `SupportTriageWorkflow` with id
-`support-triage-<account>-<conversation>` and `REJECT_DUPLICATE`: one triage per conversation,
-later messages are no-ops. Workflow arguments are the two ids; the worker reads the text from
+`support-triage-<account>-<conversation>[-<desk>]` and `REJECT_DUPLICATE`: one triage per conversation,
+later messages are no-ops. Workflow arguments are ids. The worker reads the text from
 Chatwoot, so no message content is in Temporal's history.
 
 The worker activity (`support_triage`, 3 attempts):

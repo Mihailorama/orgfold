@@ -1440,6 +1440,17 @@ test('ORGFOLD-166: setup installs Chatwoot and keeps credentials scoped to one d
   assert.deepEqual(validateAnswers(a), []);
   assert.deepEqual(render(a, wired.env).missing.sort(), Object.keys(tokens).sort());
   const connected = render(a, wired.env, { secrets: tokens }).env;
+  assert.equal(connected.CHATWOOT_LEGACY_ORIGIN, env.CHATWOOT_PUBLIC_URL);
+  assert.equal(
+    render(a, skipped, { secrets: tokens }).env.CHATWOOT_LEGACY_ORIGIN,
+    env.CHATWOOT_PUBLIC_URL,
+  );
+  const upgraded = render(
+    a,
+    { CHATWOOT_PUBLIC_URL: 'https://old.example.com/' },
+    { secrets: tokens },
+  );
+  assert.equal(upgraded.env.CHATWOOT_LEGACY_ORIGIN, 'https://old.example.com');
   assert.doesNotMatch(connected.COMPOSE_PROFILES, /support/);
   assert.equal(connected.CHATWOOT_URL, 'https://desk.example.com');
   assert.equal(connected.SUPPORT_ORIGINS, connected.CHATWOOT_URL);
@@ -1521,6 +1532,8 @@ test('ORGFOLD-166: Rails and Sidekiq share storage, signed hooks reach the API a
     assert.equal(services.worker.environment[key], current[key]);
   assert.equal(services.worker.environment.CHATWOOT_URL, 'http://chatwoot:3000');
   assert.equal(services.worker.environment.CHATWOOT_PUBLIC_URL, env.CHATWOOT_PUBLIC_URL);
+  for (const service of [services.api, services.worker])
+    assert.equal(service.environment.CHATWOOT_LEGACY_ORIGIN, env.CHATWOOT_PUBLIC_URL);
   assert.equal(services.caddy.environment.CHATWOOT_PUBLIC_URL, env.CHATWOOT_PUBLIC_URL);
   assert.equal(services.web.environment.SUPPORT_ORIGINS, env.CHATWOOT_PUBLIC_URL);
 });

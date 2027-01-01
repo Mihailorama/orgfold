@@ -729,6 +729,7 @@
         }
       ],
       "keys": [
+        "CHATWOOT_LEGACY_ORIGIN",
         "CHATWOOT_HMAC_TOKEN",
         "CHATWOOT_ACCOUNT_ID",
         "CHATWOOT_ADMIN_API_TOKEN",

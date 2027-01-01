@@ -66,11 +66,22 @@ export async function startProjectCreated(event: ProjectCreated) {
 
 /** Service desk (docs/support.md). Ids only: the worker reads message content from Chatwoot. */
 export type SupportConversation = { accountId: number; conversationId: number };
-export const supportTriageWorkflowId = (c: SupportConversation) =>
-  `support-triage-${c.accountId}-${c.conversationId}`;
+function triageIds(c: SupportConversation) {
+  const legacy = `support-triage-${c.accountId}-${c.conversationId}`;
+  const origin = URL.parse(env.CHATWOOT_PUBLIC_URL || env.CHATWOOT_URL || '')?.origin;
+  const deskId = origin && createHash('sha256').update(origin).digest('hex');
+  const id = deskId && origin !== env.CHATWOOT_LEGACY_ORIGIN ? `${legacy}-${deskId}` : legacy;
+  return { legacy, id, deskId };
+}
+export const supportTriageWorkflowId = (c: SupportConversation) => triageIds(c).id;
 /** One triage per conversation: the first incoming message starts it, later ones are no-ops. */
-export const startSupportTriage = (c: SupportConversation) =>
-  startOnce('SupportTriageWorkflow', supportTriageWorkflowId(c), c);
+export async function startSupportTriage(c: SupportConversation) {
+  const { legacy, id, deskId } = triageIds(c);
+  // Manual upgrades without setup have no record of the desk that owns legacy ids.
+  if (!env.CHATWOOT_LEGACY_ORIGIN && deskId && (await executionStatus(legacy)) === 'RUNNING')
+    return false;
+  return startOnce('SupportTriageWorkflow', id, { ...c, deskId });
+}
 
 /** Stack console (docs/admin.md "Plan a change"). Id only: the worker reads the request from the row. */
 export type StackPlan = { planId: string };
@@ -142,11 +153,10 @@ export type CrmEvent = {
   solidtimeCompanyId?: string;
 };
 export const crmWorkflowId = (eventId: string) => `crm-${eventId}`;
-export async function crmExecutionStatus(eventId: string) {
+export const crmExecutionStatus = (eventId: string) => executionStatus(crmWorkflowId(eventId));
+async function executionStatus(workflowId: string) {
   try {
-    const { status } = await (await temporal()).workflow
-      .getHandle(crmWorkflowId(eventId))
-      .describe();
+    const { status } = await (await temporal()).workflow.getHandle(workflowId).describe();
     return status.name;
   } catch (err) {
     if (err instanceof WorkflowNotFoundError) return null;

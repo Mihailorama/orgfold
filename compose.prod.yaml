@@ -319,6 +319,7 @@ services:
       - CHATWOOT_HMAC_TOKEN
       - CHATWOOT_URL
       - CHATWOOT_PUBLIC_URL
+      - CHATWOOT_LEGACY_ORIGIN
       - GITHUB_WEBHOOK_SECRET
       - PLANE_WEBHOOK_SECRET
       - PLANE_PROJECT_ID
@@ -423,6 +424,7 @@ services:
       # service desk triage (docs/support.md)
       - CHATWOOT_URL
       - CHATWOOT_PUBLIC_URL
+      - CHATWOOT_LEGACY_ORIGIN
       - CHATWOOT_API_TOKEN
       - TRACKER
       - GITHUB_TOKEN

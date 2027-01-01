@@ -90,6 +90,7 @@ WEBHOOK_RETENTION_DAYS = int(os.environ.get("WEBHOOK_RETENTION_DAYS", "30"))
 # every token empty = that side only logs what it would do (dry run).
 CHATWOOT_URL = os.environ.get("CHATWOOT_URL", "")  # how the worker reaches Chatwoot
 CHATWOOT_PUBLIC_URL = os.environ.get("CHATWOOT_PUBLIC_URL", "") or CHATWOOT_URL  # links for humans
+CHATWOOT_LEGACY_ORIGIN = os.environ.get("CHATWOOT_LEGACY_ORIGIN", "")
 CHATWOOT_API_TOKEN = os.environ.get("CHATWOOT_API_TOKEN", "")  # agent bot or agent access token
 # Tracker (worker/tracker.py, the only tracker client): plane (default) | github.
 TRACKER = os.environ.get("TRACKER", "plane")
