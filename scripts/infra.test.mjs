@@ -1,11 +1,15 @@
 // node --test 'scripts/*.test.mjs' (part of pnpm check:ts). `pnpm run infra` without a server:
 // catalog check, answers validation, env rendering, the plan (dry-run) and that no value leaks.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { json } from 'node:stream/consumers';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { checkComponents } from './check-components.mjs';
 import { docmostMail, solidtimeMail } from './company-mail.mjs';
 import {
@@ -869,7 +873,7 @@ test('plan (dry run): key names only, no value, exact text', () => {
     assert.equal(
       text,
       `Plan for production: deploy@203.0.113.10, https://app.example.com, ghcr.io/mihailorama/orgfold v1.0.0
-  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
+  components: core install, postgres install, s3 install, smtp connect, analytics install, llm connect, vault install, backups skip, ops skip, pii skip, linear skip, dbhub skip, observability skip, solidtime skip, glpi skip, tawk skip, zulip skip, gate skip, openhands skip, bolt skip, hermes skip, paperclip skip, t3code skip, paseo skip, bb skip, orca skip, allure skip, reportportal skip, openseo skip, crm skip, wiki skip
   profiles: + analytics, + vault
   env keys: ~ S3_ACCESS_KEY_ID (generated), + UMAMI_PUBLIC_URL, + UMAMI_DB_PASSWORD (generated), + UMAMI_APP_SECRET (generated), + UMAMI_ADMIN_PASSWORD (generated), + ANALYTICS_ORIGINS, + VAULT_PUBLIC_URL, + VAULT_DB_PASSWORD (generated), + VAULT_DATABASE_URL, + SSO_VAULTWARDEN_SECRET (generated), + SSO_VAULTWARDEN_REDIRECT_URIS, ~ STACK_MODES, - POSTHOG_HOST, - POSTHOG_KEY
   RAM budget (mem_limit): 5.5 GiB of 3.8 GiB on the server
@@ -1399,6 +1403,83 @@ esac
     readFileSync(probeFile, 'utf8'),
     readFileSync('apps/api/src/tawk-selfcheck.ts', 'utf8'),
   );
+});
+
+test('ORGFOLD-86: personal data redaction is opt-in and wired to the private sidecar', () => {
+  const component = catalog.find((c) => c.id === 'pii');
+  assert.deepEqual(component.modes, ['skip', 'install']);
+  const a = answers();
+  const initial = render(a, {}, { secrets }).env;
+  assert.equal(initial.PII_REDACT_URL, undefined);
+  assert.ok(!initial.COMPOSE_PROFILES.split(',').includes('pii'));
+
+  a.components.pii = { mode: 'install' };
+  assert.deepEqual(validateAnswers(a), []);
+  const { env } = render(a, initial);
+  assert.ok(env.STACK_MODES.split(',').includes('pii:install'));
+  const { services } = JSON.parse(
+    execFileSync('docker', ['compose', '-f', 'compose.prod.yaml', 'config', '--format', 'json'], {
+      env: {
+        PATH: process.env.PATH,
+        ...env,
+        IMAGE_API: 'api',
+        IMAGE_WEB: 'web',
+        IMAGE_WORKER: 'worker',
+      },
+    }),
+  );
+  assert.equal(services.api.environment.PII_REDACT_URL, 'http://pii:8000');
+  assert.deepEqual(services.pii.command, ['python', '-m', 'worker.pii']);
+  assert.equal(services.pii.image, services.worker.image);
+  assert.equal(Number(services.pii.mem_limit), component.install.ramMiB * 1024 * 1024);
+  assert.ok(!services.pii.ports?.length);
+
+  a.components.pii.mode = 'skip';
+  assert.deepEqual(render(a, env).env, initial);
+});
+
+test('ORGFOLD-86: unrelated setup changes preserve manual redaction until an explicit choice', () => {
+  const a = answers();
+  const manual = { PII_REDACT_URL: 'http://pii:8000', COMPOSE_PROFILES: 'db,s3,pii' };
+  const first = render(a, manual, { secrets }).env;
+  const again = render(a, first).env;
+  assert.equal(again.PII_REDACT_URL, manual.PII_REDACT_URL);
+  assert.ok(again.COMPOSE_PROFILES.split(',').includes('pii'));
+  a.components.pii = { mode: 'skip' };
+  const skipped = render(a, again).env;
+  assert.equal(skipped.PII_REDACT_URL, undefined);
+  assert.ok(!skipped.COMPOSE_PROFILES.split(',').includes('pii'));
+});
+
+test('ORGFOLD-86: verify requires IP redaction through the API and prints no content', async (t) => {
+  const { verify } = catalog.find((c) => c.id === 'pii');
+  let echo = false;
+  const server = createServer(async (req, res) => {
+    assert.equal(req.method, 'POST');
+    assert.equal(req.url, '/redact');
+    const body = await json(req);
+    assert.deepEqual(body, { texts: ['Server 192.0.2.1 timed out'] });
+    res.end(JSON.stringify(echo ? body : { texts: ['Server [ip] timed out'] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  // Run the catalog command against the real API code without a container.
+  const command = `docker() {
+      [ "$1 $2 $3 $4 $5" = "compose exec -T api node" ] || return 1
+      shift 5
+      node --env-file=.env.example "$@"
+    }
+    ${verify.install}`;
+  const run = (url) =>
+    promisify(execFile)('sh', ['-c', command], {
+      env: { PATH: process.env.PATH, PII_REDACT_URL: url },
+    });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  assert.deepEqual(await run(url), { stdout: '', stderr: '' });
+  echo = true;
+  await assert.rejects(run(url), { code: 1, stdout: '', stderr: '' });
+  await assert.rejects(run(''), { code: 1, stdout: '', stderr: '' });
 });
 
 test('ORGFOLD-86: the wizard connects off-site S3 and preserves the repository key', () => {

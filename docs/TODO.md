@@ -81,7 +81,7 @@
   tier S (one Debian/Ubuntu VPS) with Postgres, S3, SMTP, analytics, LLM and the vault. Still to
   do, each a separate change:
   - [ORGFOLD-86 · Remaining setup components](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/):
-    `infra add` for pii, booking, support (Chatwoot), billing (Stripe) and langfuse.
+    `infra add` for booking, support (Chatwoot), billing (Stripe) and langfuse.
     Chatwoot and Langfuse also need production Compose services for on-server installs.
   - (SAASSTARTER-87) The llm-cli install: the image holds proprietary CLIs, so the wizard would have to build it
     on the server and walk the human through the logins; LLM is connect-only for now.

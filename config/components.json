@@ -462,12 +462,17 @@
       "title": "Personal data redaction",
       "processor": false,
       "tier": "optional",
-      "description": "Presidio PII redaction sidecar (docs/support.md)",
-      "modes": ["install", "skip"],
-      "available": false,
+      "description": "Redact PostHog survey answers and Telegram issue titles with Presidio (docs/support.md)",
+      "modes": ["skip", "install"],
       "install": {
         "profile": "pii",
-        "ramMiB": 384
+        "ramMiB": 384,
+        "env": {
+          "PII_REDACT_URL": "http://pii:8000"
+        }
+      },
+      "verify": {
+        "install": "docker compose exec -T api node --input-type=module -e 'import { redact } from \"./apps/api/src/routes/hooks.ts\"; const [text] = await redact([\"Server 192.0.2.1 timed out\"]); if (text !== \"Server [ip] timed out\") process.exit(1)' >/dev/null 2>&1 || exit 1"
       }
     },
     {
