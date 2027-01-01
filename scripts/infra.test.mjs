@@ -1,7 +1,8 @@
 // node --test 'scripts/*.test.mjs' (part of pnpm check:ts). `pnpm run infra` without a server:
 // catalog check, answers validation, env rendering, the plan (dry-run) and that no value leaks.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1229,7 +1230,7 @@ test('ORGFOLD-87: invalid or unattended logins cannot start setup or SSH', () =>
 
 test('ORGFOLD-87: terminal login runs the vendor in the installed bridge and only restarts on success', {
   skip: process.platform !== 'linux' && 'needs util-linux script(1) for a terminal',
-}, (t) => {
+}, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-login-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const executable = (name, body) =>
@@ -1282,11 +1283,16 @@ echo '{"tokens":{"access_token":"fixture"}}' > .codex/auth.json`,
 mkdir .gemini
 echo '{"access_token":"fixture"}' > .gemini/oauth_creds.json`,
   );
-  vendor('claude', 'test "$*" = setup-token');
-  const run = (cli) =>
-    spawnSync(
+  const token = 'sk-ant-oat01-local-dev-subscription-token';
+  vendor(
+    'claude',
+    `test "$*" = setup-token
+printf '\\033[1m${token}\\033[0m\\n'`,
+  );
+  const run = async (cli, paste = token) => {
+    const child = spawn(
       'script',
-      ['-E', 'never', '-qec', `node scripts/infra.mjs login llm-cli ${cli} staging`, '/dev/null'],
+      ['-E', 'always', '-qec', `node scripts/infra.mjs login llm-cli ${cli} staging`, '/dev/null'],
       {
         env: {
           PATH: `${dir}:${process.env.PATH}`,
@@ -1298,37 +1304,64 @@ echo '{"access_token":"fixture"}' > .gemini/oauth_creds.json`,
           LLM_CLI_TOKEN: 'local-dev-bridge',
           OPENAI_API_KEY: 'local-dev-ambient',
         },
-        encoding: 'utf8',
         timeout: 30000,
-        input: cli === 'claude' ? 'local-dev-subscription-token\n' : '',
       },
     );
+    let output = '';
+    let sent = false;
+    child.stdout.on('data', (chunk) => {
+      output += chunk;
+      if (!sent && output.includes('Paste the token claude setup-token printed: ')) {
+        sent = true;
+        child.stdin.write(`${paste}\n`);
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      output += chunk;
+    });
+    const [status] = await once(child, 'close');
+    assert.equal(sent, cli === 'claude');
+    // Only the vendor may show the issued token, once, before the paste prompt.
+    const prompt = output.indexOf('Paste the token claude setup-token printed: ');
+    if (sent) {
+      assert.ok(output.slice(0, prompt).includes(token));
+      output = output.replace(token, '');
+    }
+    assert.ok(!output.includes(paste));
+    assert.ok(!/local-dev-subscription-token|local-dev-ambient|local-dev-bridge/.test(output));
+    return status;
+  };
   for (const [cli, file] of [
     ['codex', 'codex-1.auth.json'],
     ['gemini', 'gemini-1.oauth_creds.json'],
     ['claude', 'claude-1.token'],
   ]) {
-    const result = run(cli);
-    assert.equal(result.status, 0, result.stdout);
-    assert.doesNotMatch(
-      result.stdout,
-      /local-dev-subscription-token|local-dev-ambient|local-dev-bridge/,
-    );
+    assert.equal(await run(cli), 0);
     assert.equal(statSync(join(dir, file)).mode & 0o777, 0o600);
     assert.match(readFileSync(join(dir, file), 'utf8'), /fixture|local-dev-subscription-token/);
   }
+  for (const paste of [token.slice(0, -1), `${token.slice(0, -1)}x`]) {
+    assert.equal(await run('claude', paste), 1);
+    assert.equal(readFileSync(join(dir, 'claude-1.token'), 'utf8'), token);
+  }
+  for (const file of ['claude-1.token', 'codex-1.auth.json']) {
+    assert.equal(
+      readFileSync(join(dir, `${file}.ssh`), 'utf8'),
+      String(statSync(join(dir, file)).ino),
+    );
+  }
   executable('codex', 'exit 1');
-  assert.equal(run('codex').status, 1);
+  assert.equal(await run('codex'), 1);
   assert.match(readFileSync(join(dir, 'codex-1.auth.json'), 'utf8'), /fixture/);
   assert.equal(readFileSync(join(dir, 'restarts'), 'utf8'), 'restart\n'.repeat(3));
   const pending = join(dir, 'release.pending');
   for (const state of ['starting', 'rollback']) {
     writeFileSync(pending, state);
-    assert.equal(run('gemini').status, 1);
+    assert.equal(await run('gemini'), 1);
   }
   const attempt = 'b8013176-c78b-4094-aa56-c30ac3d274ee\n';
   writeFileSync(pending, attempt);
-  assert.equal(run('gemini').status, 0);
+  assert.equal(await run('gemini'), 0);
   assert.equal(readFileSync(pending, 'utf8'), attempt);
   assert.equal(readFileSync(join(dir, 'restarts'), 'utf8'), 'restart\n'.repeat(4));
 });

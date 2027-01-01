@@ -458,7 +458,13 @@ apply_logins() (
           if [ -f "/s/$1" ]; then cp -p "/s/$1" "$tmp/login"; fi
           rm -rf "/r/$2"
           mv "$tmp" "/r/$2"
-        ' sh "$name" "$name.$baseline" </dev/null
+          # An SSH replacement is also the login to keep when the import goes away.
+          if [ "$2" != "$3" ] && [ -f "/s/$1.ssh" ] && [ -f "/s/$1" ] &&
+            [ "$(cat "/s/$1.ssh")" = "$(stat -c %i "/s/$1")" ]; then
+            mkdir -p "/r/$3"
+            cp -p "/r/$2/login" "/r/$3/login"
+          fi
+        ' sh "$name" "$name.$baseline" "$name.$empty" </dev/null
       fi
       : > "$pending"
       if [ -z "$next" ] ||
@@ -472,6 +478,7 @@ apply_logins() (
           else
             rm -f "/s/$1"
           fi
+          rm -f "/s/$1.ssh"
         ' sh "$name" "$name.$expected" </dev/null
       else
         [ "$key" != LLM_CLI_CODEX_AUTH ] || printf '%s' "$next" | base64 -d >/dev/null
@@ -485,6 +492,7 @@ apply_logins() (
           cat > "$tmp"
           chown node:node /s "$tmp"
           mv "$tmp" "/s/$1"
+          rm -f "/s/$1.ssh"
         ' sh "$name"
       fi
     fi

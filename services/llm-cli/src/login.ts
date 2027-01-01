@@ -1,8 +1,10 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { stripVTControlCharacters } from 'node:util';
 import { type Config, loginFile } from './server.ts';
 
 // ORGFOLD-87: docker compose exec gives the CLI the operator's terminal, outside service logs.
@@ -23,12 +25,17 @@ async function login() {
   if (!file) return false;
   const home = await mkdtemp(join(tmpdir(), 'llm-cli-login-'));
   try {
+    // Keep setup-token on a TTY without saving a transcript. Check the paste against this run.
     const args =
-      cli === 'claude' ? ['setup-token'] : cli === 'codex' ? ['login', '--device-auth'] : [];
+      cli === 'claude'
+        ? ['-qec', 'claude setup-token', '/dev/null']
+        : cli === 'codex'
+          ? ['login', '--device-auth']
+          : [];
     if (cli === 'gemini') process.stdout.write('Sign in with Google, then enter /quit.\n');
-    const result = spawnSync(cli, args, {
+    const child = spawn(cli === 'claude' ? 'script' : cli, args, {
       cwd: home,
-      stdio: 'inherit',
+      stdio: ['inherit', cli === 'claude' ? 'pipe' : 'inherit', 'inherit'],
       env: {
         PATH: process.env.PATH,
         HOME: home,
@@ -38,7 +45,13 @@ async function login() {
         NO_BROWSER: 'true',
       },
     });
-    if (result.status !== 0) return false;
+    child.stdout?.pipe(process.stdout, { end: false });
+    let output = '';
+    child.stdout?.on('data', (chunk) => {
+      output = (output + chunk).slice(-4096);
+    });
+    const [status] = await once(child, 'close');
+    if (status !== 0) return false;
     let value: string;
     if (cli === 'claude') {
       // Terminal mode with no output stream keeps pasted input hidden.
@@ -50,7 +63,8 @@ async function login() {
         prompt.close();
         process.stdout.write('\n');
       }
-      if (!/^[A-Za-z0-9._-]{20,512}$/.test(value)) return false;
+      const issued = stripVTControlCharacters(output).match(/\bsk-ant-oat[A-Za-z0-9._-]+/g);
+      if (!/^[A-Za-z0-9._-]{20,512}$/.test(value) || value !== issued?.at(-1)) return false;
     } else {
       const rel = cli === 'codex' ? '.codex/auth.json' : '.gemini/oauth_creds.json';
       value = await readFile(join(home, rel), 'utf8');
@@ -60,8 +74,15 @@ async function login() {
     }
     const stage = await mkdtemp(join(dirname(file), '.login-'));
     try {
-      await writeFile(join(stage, 'login'), value, { mode: 0o600 });
-      await rename(join(stage, 'login'), file);
+      const staged = join(stage, 'login');
+      await writeFile(staged, value, { mode: 0o600 });
+      if (cli !== 'gemini') {
+        // Refreshes keep the inode. Deploy snapshots an SSH-owned file as the unmanaged login.
+        const { ino } = await stat(staged, { bigint: true });
+        await writeFile(join(stage, 'owner'), String(ino), { mode: 0o600 });
+        await rename(join(stage, 'owner'), `${file}.ssh`);
+      }
+      await rename(staged, file);
     } finally {
       await rm(stage, { recursive: true, force: true });
     }
