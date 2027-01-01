@@ -474,6 +474,7 @@
       "id": "llm-cli",
       "title": "AI CLI subscriptions",
       "tier": "core",
+      "plan": false,
       "description": "Vendor CLI subscriptions as an LLM endpoint (docs/llm-providers.md)",
       "modes": ["install"],
       "install": {

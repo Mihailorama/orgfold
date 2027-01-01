@@ -41,6 +41,7 @@ import { useFlag } from '@/lib/flags';
 import { cn } from '@/lib/utils';
 import { Section } from '@/pages/admin';
 import { ModelSection, useAi } from '@/pages/admin-ai';
+import { validReleaseEnvironment } from '../../../../config/infra-commands';
 
 type Mode = 'install' | 'connect' | 'skip';
 type Status = 'up' | 'down' | 'unchecked';
@@ -517,11 +518,7 @@ function TeamToolAccess() {
 // ORGFOLD-98: the release still goes through the operator's SSH deployment.
 function StackRelease({ version }: { version?: string | null }) {
   const [environment, setEnvironment] = useState('');
-  const validEnvironment =
-    /^[a-z0-9][a-z0-9-]*$/.test(environment) &&
-    !['plan', 'add', 'verify', 'apply', 'init-wiki', 'backup', 'verify-backup'].includes(
-      environment,
-    );
+  const validEnvironment = validReleaseEnvironment(environment);
   return (
     <section aria-label="Release">
       <Section

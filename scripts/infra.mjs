@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { companyLogoUrl } from '../config/company-logo.ts';
+import { infraCommands } from '../config/infra-commands.ts';
 // One-command infrastructure setup (docs/setup.md, ADR 0032). Components: config/components.json.
 //   pnpm run infra [-- <env>]                    questions, then bootstrap, deploy, verify
 //   pnpm run infra -- plan [<env>]               (or --dry-run) what would change; changes nothing
@@ -169,6 +170,9 @@ export function* connectionFields(c, ca) {
 const fields = (c, ca) => connectionFields(c, ca ?? {});
 
 export function validateAnswers(a) {
+  // ORGFOLD-87: older answers could explicitly skip the now mandatory bridge.
+  const bridge = a.components?.['llm-cli'];
+  if (bridge?.mode === 'skip') bridge.mode = 'install';
   const errors = [];
   const need = (ok, msg) => ok || errors.push(msg);
   const name = /^[a-z_][a-z0-9_-]*$/;
@@ -877,8 +881,10 @@ const loginUsage = 'pnpm run infra -- login llm-cli <claude|codex|gemini> [envir
 function login(env, cli) {
   if (!env.DEPLOY_HOST || !env.DEPLOY_PATH || !env.COMPOSE_PROFILES?.split(',').includes('llm-cli'))
     die('run pnpm run infra -- add llm-cli first');
+  // An attempt ID means startup finished. Allow login to recover failed verification.
   const remote = `cd ${q(env.DEPLOY_PATH)} &&
-    exec 9>.deploy.lock && flock -n 9 && test ! -f release.pending &&
+    exec 9>.deploy.lock && flock -n 9 &&
+    (test ! -f release.pending || grep -Exq '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' release.pending) &&
     docker compose exec llm-cli node src/login.ts ${q(cli)} &&
     docker compose up -d --no-deps --force-recreate --pull never --wait llm-cli >/dev/null 2>&1`;
   if (ssh(env.DEPLOY_HOST, remote, { tty: true }).status !== 0)
@@ -1157,9 +1163,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
  */
 export function command(words) {
   const rest = [...words];
-  const i = rest.findIndex((w) =>
-    ['plan', 'add', 'login', 'verify', 'apply', 'init-wiki', 'backup', 'verify-backup'].includes(w),
-  );
+  const i = rest.findIndex((w) => infraCommands.includes(w));
   const cmd = i < 0 ? 'setup' : rest.splice(i, 1)[0];
   const only = cmd === 'add' ? rest.splice(i, 1)[0] : undefined;
   const planId = cmd === 'apply' ? rest.splice(i, 1)[0] : undefined;

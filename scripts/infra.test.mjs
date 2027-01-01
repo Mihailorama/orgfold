@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { validReleaseEnvironment } from '../config/infra-commands.ts';
 import { checkComponents } from './check-components.mjs';
 import { docmostMail, solidtimeMail } from './company-mail.mjs';
 import {
@@ -1159,6 +1160,18 @@ test('ORGFOLD-142: a first model setup asks for the selected provider connection
   }
 });
 
+test('ORGFOLD-87: legacy skipped bridges upgrade to install', () => {
+  const a = answers();
+  a.components['llm-cli'] = { mode: 'skip' };
+  assert.deepEqual(validateAnswers(a), []);
+  assert.equal(a.components['llm-cli'].mode, 'install');
+  assert.ok(render(a, {}, { secrets }).env.STACK_MODES.split(',').includes('llm-cli:install'));
+});
+
+test('ORGFOLD-87: the Stack page cannot offer a bridge installation plan', () => {
+  assert.equal(catalog.find((c) => c.id === 'llm-cli').plan, false);
+});
+
 test('ORGFOLD-87: one installed bridge, even for existing answers, with a quiet health probe', () => {
   const component = catalog.find((c) => c.id === 'llm-cli');
   const a = answers();
@@ -1308,6 +1321,16 @@ echo '{"access_token":"fixture"}' > .gemini/oauth_creds.json`,
   assert.equal(run('codex').status, 1);
   assert.match(readFileSync(join(dir, 'codex-1.auth.json'), 'utf8'), /fixture/);
   assert.equal(readFileSync(join(dir, 'restarts'), 'utf8'), 'restart\n'.repeat(3));
+  const pending = join(dir, 'release.pending');
+  for (const state of ['starting', 'rollback']) {
+    writeFileSync(pending, state);
+    assert.equal(run('gemini').status, 1);
+  }
+  const attempt = 'b8013176-c78b-4094-aa56-c30ac3d274ee\n';
+  writeFileSync(pending, attempt);
+  assert.equal(run('gemini').status, 0);
+  assert.equal(readFileSync(pending, 'utf8'), attempt);
+  assert.equal(readFileSync(join(dir, 'restarts'), 'utf8'), 'restart\n'.repeat(4));
 });
 
 test('llm-cli always runs for the console sign-ins; a model set here runs the stack agent', () => {
@@ -1823,6 +1846,12 @@ test('ORGFOLD-98: an init-wiki dry run never reads owner credentials or invokes 
   assert.match(result.stderr, /init-wiki cannot be run with --dry-run/);
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-not-for-output/);
   assert.throws(() => readFileSync(sshLog), { code: 'ENOENT' });
+});
+
+test('ORGFOLD-87: release environments exclude login', () => {
+  assert.equal(command(['login']).cmd, 'login');
+  assert.equal(validReleaseEnvironment('login'), false);
+  assert.equal(validReleaseEnvironment('login-test'), true);
 });
 
 test('the subcommand counts wherever it stands: a misplaced plan stays a dry run', () => {
