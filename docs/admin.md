@@ -146,8 +146,9 @@ the account's role to `user`.
   account and approval. `pnpm run infra -- verify` checks the receiver locally. Mention the bot
   from Zulip to confirm delivery. [Zulip outgoing webhooks](https://zulip.com/help/outgoing-webhooks)
 - **Connect a model**: Stack is available while model setup is deferred. Its **Model** section
-  opens the same form as the setup prompt on `/admin`. **Skip for now** hides that prompt for the
-  browser session. The operator picks a vendor (one card with its logo each: OpenAI,
+  opens the same form as the setup prompt on `/admin`. Connecting a model from that prompt opens
+  Stack. **Skip for now** hides the prompt for the browser session.
+  The operator picks a vendor (one card with its logo each: OpenAI,
   Anthropic, Google), then how: a **ChatGPT subscription** ("Sign in with ChatGPT" shows a sign-in
   link and a one-time code; llm-cli runs `codex login --device-auth` on the server and keeps the
   login, refreshed tokens included), a **Claude subscription** (they run `claude setup-token` on
