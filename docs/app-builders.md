@@ -113,6 +113,7 @@ entry key under `seats` and its `membershipId` as shown below. Keep the other se
 entries when editing the environment.
 
 [ORGFOLD-142](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-142/)
+· [Proposed isolation rules and pilot tests (ADR 0034)](adr/0034-staff-agent-workspaces.md)
 
 ```dotenv
 STAFF_AGENT_DOMAIN=agents.example.com
