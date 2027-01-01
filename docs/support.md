@@ -78,6 +78,10 @@ origin and supply the agent token and webhook secret at the hidden prompts. This
 managed Postgres too. Setup uses that origin for API calls and links, and deploys no local
 Chatwoot containers or Caddy site. Changing the origin requires fresh credentials.
 
+If you edit the env file without setup, set `CHATWOOT_LEGACY_ORIGIN` to the current desk's
+origin before you switch to another desk. Desks number conversations from 1, so without it a new
+conversation with a used number is taken for a repeat and skipped. Setup records it for you.
+
 **Finish either mode.** The account owner creates the inbox, agent and webhook in Chatwoot.
 Use `https://<domain>/api/hooks/chatwoot` with **Message created**. For a new desk, supply
 `CHATWOOT_API_TOKEN` and `CHATWOOT_WEBHOOK_SECRET` on the next run of
