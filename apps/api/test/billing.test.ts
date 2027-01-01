@@ -168,7 +168,8 @@ describe('plans and entitlements', () => {
   });
 
   it('the stack checklist requires Stripe keys only for Stripe billing', () => {
-    expect(paymentsConnected({ BILLING_CONTOUR: 'manual' })).toBe(true);
+    // The shipped plans have no contract price, so no contract can be assigned yet.
+    expect(paymentsConnected({ BILLING_CONTOUR: 'manual' })).toBe(false);
     const stripe = { BILLING_CONTOUR: 'en', STRIPE_SECRET_KEY: 'sk_test_local_fixture' };
     expect(paymentsConnected(stripe)).toBe(false);
     expect(paymentsConnected({ ...stripe, STRIPE_WEBHOOK_SECRET: 'whsec_local_fixture' })).toBe(

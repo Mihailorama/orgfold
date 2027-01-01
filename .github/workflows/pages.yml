@@ -53,7 +53,9 @@ jobs:
       VITE_BOOKING_ORIGIN: ${{ vars.VITE_BOOKING_ORIGIN }}
       VITE_BOOKING_LINK: ${{ vars.VITE_BOOKING_LINK }}
       SITE_DEPLOY_ENV: ${{ vars.SITE_DEPLOY_ENV || 'production' }}
-      # Mirror the API flag overrides and set SITE_DUB_CONFIGURED=1 when Dub has a key.
+      # Mirror the API flag overrides and set SITE_DUB_CONFIGURED=1 when Dub has a key,
+      # SITE_STRIPE_CONFIGURED=1 when Stripe keys are set by hand with billing skipped in setup.
+      SITE_STRIPE_CONFIGURED: ${{ vars.SITE_STRIPE_CONFIGURED }}
       SITE_DUB_CONFIGURED: ${{ vars.SITE_DUB_CONFIGURED }}
       FLAGS_ON: ${{ vars.FLAGS_ON }}
       FLAGS_OFF: ${{ vars.FLAGS_OFF }}

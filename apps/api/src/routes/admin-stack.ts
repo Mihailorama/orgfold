@@ -35,6 +35,7 @@ import {
   iso,
   requireOperator,
 } from './admin-common.ts';
+import { contractPlans } from './admin-orgs.ts';
 
 /**
  * The company's stack in the operator console (docs/admin.md "Stack"): every component of
@@ -185,7 +186,7 @@ export function paymentsConnected(
 ) {
   const provider = plans.contours[config.BILLING_CONTOUR]?.provider;
   return (
-    provider === 'manual' ||
+    (provider === 'manual' && contractPlans.length > 0) ||
     (provider === 'stripe' && Boolean(config.STRIPE_SECRET_KEY && config.STRIPE_WEBHOOK_SECRET))
   );
 }

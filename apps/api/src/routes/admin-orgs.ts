@@ -103,7 +103,7 @@ const contractOf = (planId: string, currency: string) => {
   const c = plans.plans[planId]?.prices[currency]?.[0];
   return c?.model === 'contract' && c.provider === 'manual' ? c : undefined;
 };
-const contractPlans = Object.entries(plans.plans).flatMap(([id, p]) => {
+export const contractPlans = Object.entries(plans.plans).flatMap(([id, p]) => {
   const currencies = Object.keys(p.prices).filter((cur) => contractOf(id, cur));
   return currencies.length ? [{ id, name: p.name, currencies }] : [];
 });

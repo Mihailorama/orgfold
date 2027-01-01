@@ -296,6 +296,12 @@ async def test_apply_event_is_idempotent_and_ignores_older_events(pool: asyncpg.
         ("billing.subscription.activated", f"stripe:{activated.eventId}"),
     ]
 
+    # BILLING_CONTOUR changed: the webhook's contour is a guess, the subscription keeps its own.
+    assert await acts.apply_billing_event(
+        event(org_id, "subscription.renewed", t0, contour="other")
+    )
+    [sub] = await in_org(pool, org_id, "select contour from subscriptions")
+    assert sub["contour"] == activated.contour
     assert await acts.apply_billing_event(event(org_id, "subscription.canceled", t0))
     [sub] = await in_org(pool, org_id, "select status, customer_id from subscriptions")
     assert (sub["status"], sub["customer_id"]) == ("canceled", "cus_1")

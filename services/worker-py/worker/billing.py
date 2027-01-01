@@ -448,7 +448,9 @@ class BillingActivities:
                 values ($1, coalesce($2, $13), $3, $4, $5, coalesce($6, ''), $7, $8, $9, $10,
                   coalesce($11, false), $12, now(), $14, $15)
                 on conflict (org_id) do update set
-                  plan_id = coalesce($2, s.plan_id), status = $3, contour = $4, provider = $5,
+                  plan_id = coalesce($2, s.plan_id), status = $3, provider = $5,
+                  -- A webhook names only the provider: a subscription keeps its own contour.
+                  contour = case when s.provider = $5 then s.contour else $4 end,
                   currency = coalesce($6, s.currency),
                   customer_id = coalesce($7, s.customer_id),
                   provider_subscription_id = coalesce($8, s.provider_subscription_id),

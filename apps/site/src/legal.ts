@@ -96,6 +96,9 @@ export function inUse(
   const { mode, BILLING_CONTOUR } = answers?.components?.[c.id] ?? {};
   if (p.id === 'stripe' && BILLING_CONTOUR && contours?.[BILLING_CONTOUR]?.provider === 'manual')
     return false;
+  // Keys set by hand keep Stripe running with billing skipped in setup.
+  if (p.id === 'stripe' && (env.STRIPE_SECRET_KEY || env.SITE_STRIPE_CONFIGURED === '1'))
+    return true;
   if (mode && p.modes?.includes(mode)) return true;
   // Dub runs independently of billing. PostHog can enable referrals for individual admins.
   if (p.id === 'dub') {
@@ -103,7 +106,8 @@ export function inUse(
     const referrals = (list?: string) => list?.split(',').some((s) => s.trim() === 'referrals');
     if (referrals(env.FLAGS_ON)) return true;
     if (referrals(env.FLAGS_OFF)) return false;
-    return Boolean(env.POSTHOG_KEY) || catalog.flags.referrals.default;
+    const posthog = env.POSTHOG_KEY || answers?.components?.analytics?.mode === 'connect';
+    return Boolean(posthog) || catalog.flags.referrals.default;
   }
   if (p.env?.length || p.modes) return false;
   return mode ? mode !== 'skip' : c.tier === 'core';
