@@ -27,6 +27,9 @@ async function enableTotp(page: Page) {
   await page.getByRole('button', { name: 'Done' }).click();
 }
 
+// Pages poll, so a request may still be inside a route.fetch() when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 test('owner setup opens security and the stack without creating an organization', async ({
   page,
 }) => {
@@ -75,6 +78,27 @@ test('owner setup opens security and the stack without creating an organization'
   await expect(setup.getByText('Connect email')).toBeVisible();
   await expect(setup.getByText('Connect payments')).toBeVisible();
   await expect(setup.getByText('Do it later')).toHaveCount(3);
+
+  // Exercise first-time setup without changing the model for other operators.
+  let connected = false;
+  await page.route('**/api/admin/ai', async (route) => {
+    if (route.request().method() === 'PUT') {
+      connected = true;
+      return route.fulfill({ json: { ok: true } });
+    }
+    const response = await route.fetch();
+    const ai = await response.json();
+    if (connected) {
+      ai.connected = { provider: 'gemini', label: 'Google Gemini API key', model: 'test' };
+    }
+    await route.fulfill({ response, json: ai });
+  });
+  await page.goto('/admin');
+  await page.getByText('Google', { exact: true }).click();
+  await page.getByPlaceholder('Paste the key').fill('local-dev-e2e');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/stack$/);
+  await expect(page.getByRole('button', { name: 'Make a plan' })).toBeVisible();
 });
 
 test('view as user is read-only with a banner; suspend shows members a notice', async ({

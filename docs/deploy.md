@@ -381,9 +381,12 @@ Result on the devserver, 2026-11-07 (Docker 29.6.2, Compose
 - Each deploy took about 40 s wall time on a warm image cache (`deploy.log`).
 - Headers through Caddy: HTTP/2 200, `strict-transport-security`, `content-security-policy` (from
   nginx), `x-content-type-options`, `referrer-policy`, `alt-svc: h3`, no `Server` header;
-  `http://` answers `308` to `https://`. With a custom `HTTPS_PORT`, open the HTTPS URL with
-  the port explicitly. The automatic redirect targets port 443
-  ([ORGFOLD-144](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-144/)).
+  `http://` answers `308` to `https://`.
+
+Run `deploy/test-caddy-redirect.sh` to check the app and S3 redirects in isolation
+([ORGFOLD-144](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-144/)). The redirect keeps the
+path, query and published `HTTPS_PORT`, omitting `:443`. Compose sets the container listener
+to the same port so the staff gate can reach the app at its public URL over Docker DNS.
 
 Found on the way and fixed: (1) inside one `docker compose up`, Compose removed and recreated
 `api`/`worker`/`web` before waiting for `migrate`, so a failing migration took v1 down; the
