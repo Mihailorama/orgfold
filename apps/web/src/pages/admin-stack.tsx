@@ -1169,11 +1169,14 @@ function PlanItem({
   // Reset the review on a status change without remounting the connection forms.
   const [previous, setPrevious] = useState(latest);
   const [plan, setPlan] = useState(latest);
+  // Revisions replaced by this operator's own changes: drafts started on them are still current.
+  const [replaced, setReplaced] = useState<string[]>([]);
   const [stale, setStale] = useState(false);
   if (latest !== previous) {
     setPrevious(latest);
     if (latest.status !== plan.status || latest.current !== plan.current) {
       setPlan(latest);
+      setReplaced([]);
       setStale(false);
     }
   }
@@ -1181,13 +1184,18 @@ function PlanItem({
   useEffect(() => {
     if (shouldFocus) title.current?.focus();
   }, [shouldFocus]);
+  const adopt = (own: Plan) => {
+    setReplaced([...replaced, plan.revision]);
+    setPlan(own);
+    return onDone();
+  };
   const approve = useMutation({
     mutationFn: (revision: string) =>
       api<Plan>(`/api/admin/stack/plans/${plan.id}/approve`, {
         method: 'POST',
         json: { revision },
       }),
-    onSuccess: onDone,
+    onSuccess: adopt,
     onError: (e) => (e.message === NOT_FRESH ? setStale(true) : toast.error(e.message)),
   });
   const open = plan.status === 'ready' || plan.status === 'approved';
@@ -1216,11 +1224,9 @@ function PlanItem({
               action={a}
               c={byId.get(a.component)}
               plan={plan}
+              replaced={replaced}
               editable={open && plan.current}
-              onDone={(saved) => {
-                setPlan(saved);
-                return onDone();
-              }}
+              onDone={adopt}
             />
           ))}
         </ol>
@@ -1278,12 +1284,14 @@ function ActionCard({
   action,
   c,
   plan,
+  replaced,
   editable,
   onDone,
 }: {
   action: Plan['actions'][number];
   c: Component | undefined;
   plan: Plan;
+  replaced: string[];
   editable: boolean;
   onDone: (saved: Plan) => Promise<unknown>;
 }) {
@@ -1309,7 +1317,13 @@ function ActionCard({
       {editable && <Offers offers={action.offers} />}
       {action.fields.length > 0 &&
         (editable ? (
-          <ConnectForm action={action} title={title} plan={plan} onDone={onDone} />
+          <ConnectForm
+            action={action}
+            title={title}
+            plan={plan}
+            replaced={replaced}
+            onDone={onDone}
+          />
         ) : (
           <p className="text-sm text-muted-foreground">
             {action.fields.map((f) => f.label).join('; ')}
@@ -1323,11 +1337,13 @@ function ConnectForm({
   action,
   title,
   plan: { id: planId, revision },
+  replaced,
   onDone,
 }: {
   action: Plan['actions'][number];
   title: string;
   plan: Plan;
+  replaced: string[];
   onDone: (saved: Plan) => Promise<unknown>;
 }) {
   const [draft, setDraft] = useState<{ revision: string; values: Record<string, string> }>();
@@ -1338,7 +1354,7 @@ function ConnectForm({
       api<Plan>(`/api/admin/stack/plans/${planId}/connect/${action.component}`, {
         method: 'PUT',
         json: {
-          revision: draft?.revision,
+          revision: draft && !replaced.includes(draft.revision) ? draft.revision : revision,
           values: Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim())),
         },
       }),

@@ -216,6 +216,33 @@ test('Stack prepares plans and provides setup instructions for the active organi
   expect(conflict.status()).toBe(409);
   await expect(host).toHaveValue('https://analytics.example.com');
 
+  // Saving one connection keeps the draft of another one in the same plan savable.
+  const two = structuredClone(await changed.json());
+  const [first] = two.actions;
+  const fields = first.fields.map((f: { key: string }) => ({ ...f, key: `CRM_${f.key}` }));
+  two.actions.push({ ...first, component: 'crm', fields });
+  const sent: string[] = [];
+  const plansUrl = '**/api/admin/stack/plans';
+  const connectUrl = `**${planUrl}/connect/*`;
+  await page.route(plansUrl, (route) => route.fulfill({ json: [two] }));
+  await page.route(connectUrl, (route) => {
+    sent.push(route.request().postDataJSON().revision);
+    two.revision = `${sent.length}`.repeat(64);
+    return route.fulfill({ json: two });
+  });
+  await page.reload();
+  const hosts = item.getByLabel('PostHog host');
+  await expect(hosts).toHaveCount(2);
+  for (const n of [0, 1]) await hosts.nth(n).fill('https://analytics.example.com');
+  for (const n of [0, 1]) {
+    await item.getByRole('button', { name: 'Save' }).nth(n).click();
+    await expect(hosts.nth(n)).toHaveValue('');
+  }
+  expect(sent).toEqual([(await changed.json()).revision, '1'.repeat(64)]);
+  await page.unroute(plansUrl);
+  await page.unroute(connectUrl);
+  await page.reload();
+
   // A response from a dismissed dialog must leave a newly opened dialog in place.
   const planPath = '**/api/admin/stack/plans';
   let reportSaved!: (id: string) => void;
