@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -14,7 +15,7 @@ import {
 } from 'node:fs';
 import { BlockList, isIPv4 } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { companyLogoUrl } from '../config/company-logo.ts';
@@ -29,8 +30,8 @@ import { companyLogoUrl } from '../config/company-logo.ts';
 // Options: --answers <file> (default deploy/setup/<env>.answers.json; <env> default production),
 // --yes (no questions: connect secrets from INFRA_<KEY> variables, or KEY=value lines on stdin
 // with --secrets-stdin), --rotate <KEY> (repeatable: regenerate a generated secret).
-// The answers file holds choices, hosts and URLs, never a secret. Secrets go only into
-// deploy/env/<env>.enc.env (DEPLOY_ENV_FILE), piped into sops on stdin. Nothing prints a value:
+// The answers file holds choices, hosts and URLs, never a secret. The env and pending
+// install keys are encrypted through sops on stdin. Nothing prints a value:
 // Dry-run plans show key names. SSH: your ssh config and agent (DEPLOY_SSH_CONFIG: another config file).
 import {
   docmostMail,
@@ -311,11 +312,16 @@ function changedBackupHost(ca, current) {
   );
 }
 
+/** @param {{ HTTPS_PORT?: string }} env */
+const httpsPort = (env) => env.HTTPS_PORT || '443';
+
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
 export function render(a, current = {}, { rotate = [], secrets = {}, previous, source } = {}) {
+  const port = httpsPort(current);
   const vars = {
     ...a.server,
     domain: a.domain,
+    httpsPort: port === '443' ? '' : `:${port}`,
     project: a.project,
     repo: a.images.repo,
     tls: a.tls,
@@ -934,7 +940,7 @@ function login(cli) {
 function verify(a, env, { org, mail }) {
   const at = (cmd, input) =>
     ssh(env.DEPLOY_HOST, `cd ${q(env.DEPLOY_PATH)} && ${cmd}`, { capture: true, input });
-  const port = env.HTTPS_PORT ?? '443';
+  const port = httpsPort(env);
   const ca = env.CADDY_TLS === 'internal' ? '--cacert .caddy-root.crt' : '';
   const checks = [
     [
@@ -1482,7 +1488,24 @@ async function main() {
     (a.images.source === 'server'
       ? execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' }).trim()
       : undefined);
-  const out = render(a, current, { rotate, secrets, previous: saved, source });
+  // A rollback restores configuration, but databases may already have consumed these keys.
+  // Only recover missing generated keys for local installs, never a candidate's other settings.
+  const target = fingerprint(JSON.stringify([basename(envFile), a.server.host, a.project]));
+  const recovery = join(dirname(envFile), `.orgfold-candidate-${target}`);
+  const pending = new Map();
+  const inputs = { ...current };
+  for (const c of catalog) {
+    if (!c.install?.retain || !runsLocally(c, modeOf(a, c))) continue;
+    const keys = Object.keys(c.install.env ?? {}).filter(
+      (k) => c.install.retain.includes(k) && c.install.env[k].includes('{hex:') && !current[k],
+    );
+    if (!keys.length) continue;
+    const path = join(recovery, `${c.id}.enc.env`);
+    const prior = decrypt(path);
+    for (const key of keys) if (prior[key]) inputs[key] = prior[key];
+    pending.set(path, { keys, prior });
+  }
+  const out = render(a, inputs, { rotate, secrets, previous: saved, source });
   if (releaseToKeep) out.env.IMAGE_LLM_CLI = current.IMAGE_LLM_CLI;
   if (fixed) {
     const selected = Object.keys(fixed).map((id) => byId[id]);
@@ -1570,6 +1593,16 @@ async function main() {
       staging = mkdtempSync(join(dirname(envFile), '.orgfold-candidate-'));
       deployEnv = join(staging, 'candidate.enc.env');
       encrypt(deployEnv, out.env, envFile);
+      for (const [path, { keys, prior }] of pending) {
+        const values = Object.entries(out.env).filter(([k]) => keys.includes(k));
+        if (values.every(([k, v]) => prior[k] === v)) continue;
+        const temp = join(staging, basename(path));
+        encrypt(temp, Object.fromEntries(values), envFile);
+        mkdirSync(recovery, { recursive: true, mode: 0o700 });
+        // A concurrent first install must not overwrite the keys that won the race.
+        if (Object.keys(prior).length) renameSync(temp, path);
+        else linkSync(temp, path);
+      }
     }
     if (!planId) await bootstrap(a, out.env, interactive);
     if (!releaseToKeep && out.env.COMPOSE_PROFILES.split(',').includes('llm-cli'))
@@ -1621,6 +1654,7 @@ async function main() {
       die('could not record the verified release; inspect the target before retrying');
     if (staging) renameSync(deployEnv, envFile);
     keepCandidate = false;
+    for (const path of pending.keys()) rmSync(path, { force: true });
     if (interactive && !planId && modeOf(a, byId.vault) !== 'skip') {
       vaultPush(a, out.env, out.generated);
     }

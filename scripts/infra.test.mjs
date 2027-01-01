@@ -2,7 +2,7 @@
 // catalog check, answers validation, env rendering, the plan (dry-run) and that no value leaks.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -17,6 +17,7 @@ import {
   freshEnvError,
   installationReview,
   option,
+  parseDotenv,
   plan,
   previewAddress,
   render,
@@ -498,13 +499,12 @@ test('ORGFOLD-99: preserve manual Linear settings, and restore the prior tracker
   assert.equal(disabled.LINEAR_API_KEY, undefined);
 });
 
-test('apply keeps installed images and source setup reuses matching builds on the target', (t) => {
+test('apply retries keep seeded keys and installed images, and source setup reuses matching builds', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orgfold-apply-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const a = answers();
+  const a = { ...answers(), operators: 'ops@example.com' };
   a.server.host = '127.0.0.1';
   a.domain = 'orgfold.localhost';
-  a.tls = 'internal';
   a.images.source = 'server';
   a.components.llm = { mode: 'skip' };
   a.components.gate = { mode: 'install' };
@@ -523,6 +523,7 @@ test('apply keeps installed images and source setup reuses matching builds on th
       .map(([k, v]) => `${k}=${v}\n`)
       .join(''),
   );
+  const installs = ['crm', 'langfuse', 'dbhub', 'paperclip'];
   writeFileSync(
     join(dir, 'plan.json'),
     JSON.stringify({
@@ -531,7 +532,7 @@ test('apply keeps installed images and source setup reuses matching builds on th
       liveVersion: stackConfigRevision(out.env),
       liveModes: out.env.STACK_MODES,
       revision: 'a'.repeat(64),
-      actions: [{ component: 'crm', mode: 'install' }],
+      actions: installs.map((component) => ({ component, mode: 'install' })),
     }),
   );
   const executable = (name, script) =>
@@ -635,6 +636,11 @@ esac`,
     /cp release\.env release\.env\.next/,
   );
   assert.equal(trace().includes('applied'), false);
+  const encoded = /printf %s '([^']+)' \| base64 -d > 'secrets.env.next'/.exec(
+    readFileSync(join(dir, 'remote-scripts'), 'utf8'),
+  )?.[1];
+  assert.ok(encoded);
+  const seeded = parseDotenv(Buffer.from(encoded, 'base64').toString('utf8'));
   const retried = apply('pass');
   assert.equal(retried.status, 0, retried.stderr);
   assert.deepEqual(
@@ -642,6 +648,25 @@ esac`,
     ['claim', 'verify', 'release', 'claim', 'verify', 'accept', 'applied'],
   );
   const verifiedEnv = readFileSync(envFile, 'utf8');
+  const verified = parseDotenv(verifiedEnv);
+  const files = readdirSync(dir, { recursive: true, encoding: 'utf8' });
+  assert.ok(!files.some((file) => file.endsWith('.enc.env')));
+  const output =
+    failed.stdout +
+    failed.stderr +
+    retried.stdout +
+    retried.stderr +
+    readFileSync(answersFile, 'utf8');
+  for (const { id, install } of catalog) {
+    if (!installs.includes(id)) continue;
+    for (const key of install.retain ?? []) {
+      if (!install.env[key]?.includes('{hex:')) continue;
+      assert.ok(seeded[key] && verified[key] === seeded[key], key);
+      assert.ok(!output.includes(seeded[key]), key);
+    }
+  }
+  assert.ok(verified.LANGFUSE_SECRET_KEY === seeded.LANGFUSE_INIT_PROJECT_SECRET_KEY);
+  assert.ok(verified.LANGFUSE_PUBLIC_KEY === seeded.LANGFUSE_INIT_PROJECT_PUBLIC_KEY);
   const setup = JSON.parse(readFileSync(answersFile, 'utf8'));
   setup.product = { name: 'A new name' };
   writeFileSync(answersFile, JSON.stringify(setup));
@@ -1060,6 +1085,23 @@ test('@apiKey follows the env names of config/ai-models.json', () => {
   const config = readFileSync(new URL('../infra/llm-cli/config.json', import.meta.url), 'utf8');
   for (const file of ['claude-1.token', 'codex-1.auth.json'])
     assert.ok(config.includes(file), file);
+});
+
+test('Langfuse public URL and OIDC callback follow the published HTTPS port', () => {
+  const base = answers();
+  const a = {
+    ...base,
+    operators: 'ops@example.com',
+    components: { ...base.components, langfuse: { mode: 'install' } },
+  };
+  for (const port of ['443', '8443']) {
+    /** @type {Record<string, string>} */
+    const env = render(a, { HTTPS_PORT: port }, { secrets }).env;
+    const origin = new URL(`https://langfuse.app.example.com:${port}`).origin;
+    assert.equal(env.LANGFUSE_PUBLIC_URL, origin);
+    assert.equal(env.SSO_LANGFUSE_REDIRECT_URIS, `${origin}/api/auth/callback/custom`);
+    assert.equal(env.LANGFUSE_HOST, 'http://langfuse-web:3000');
+  }
 });
 
 test('Langfuse is opt-in, provisions operator OIDC and keeps local keys separate from connections', () => {

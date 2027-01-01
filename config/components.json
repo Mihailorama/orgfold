@@ -1130,7 +1130,7 @@
         "ramMiB": 1946,
         "site": "LANGFUSE_PUBLIC_URL",
         "env": {
-          "LANGFUSE_PUBLIC_URL": "https://langfuse.{domain}",
+          "LANGFUSE_PUBLIC_URL": "https://langfuse.{domain}{httpsPort}",
           "LANGFUSE_DB_PASSWORD": "{hex:24}",
           "LANGFUSE_CLICKHOUSE_PASSWORD": "{hex:24}",
           "LANGFUSE_SALT": "{hex:32}",
