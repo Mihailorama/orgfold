@@ -512,6 +512,8 @@ test('apply retries keep seeded keys and installed images, and source setup reus
   const envFile = join(dir, 'fake.env');
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const out = render(a, {}, { secrets, source });
+  // Installed before setup wrote the app's address: a plan must still apply (ORGFOLD-86).
+  out.env.HTTPS_PORT = '8443';
   writeFileSync(
     join(dir, 'release-manifest'),
     `RELEASE_VERSION=v1.0.0\nINSTALLER_COMMIT=${source}\nMANIFEST_SHA=${'b'.repeat(64)}\n`,
@@ -648,6 +650,7 @@ esac`,
     ['claim', 'verify', 'release', 'claim', 'verify', 'accept', 'applied'],
   );
   const verifiedEnv = readFileSync(envFile, 'utf8');
+  assert.match(verifiedEnv, /^BETTER_AUTH_URL=https:\/\/orgfold\.localhost:8443$/m);
   const verified = parseDotenv(verifiedEnv);
   const files = readdirSync(dir, { recursive: true, encoding: 'utf8' });
   assert.ok(!files.some((file) => file.endsWith('.enc.env')));

@@ -1524,6 +1524,8 @@ async function main() {
       }
     }
     if (fixed.linear) keys.add('TRACKER');
+    // An upgraded server with a custom port gets the address it already answers on written down.
+    if (!current.BETTER_AUTH_URL) keys.add('BETTER_AUTH_URL');
     const oldModes = modesOf(current.STACK_MODES);
     const newModes = modesOf(out.env.STACK_MODES);
     const modeChanged = catalog.some(
