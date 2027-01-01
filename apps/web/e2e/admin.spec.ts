@@ -188,10 +188,137 @@ test('Stack prepares plans and provides setup instructions for the active organi
   const card = page.getByRole('form', { name: /^Connect / }).filter({
     has: page.locator(`#connect-${id}-POSTHOG_KEY`),
   });
-  await card.getByLabel(/PostHog project API key/).fill('phc_e2e');
+  const projectKey = card.getByLabel(/PostHog project API key/);
+  await projectKey.fill('phc_e2e');
+  const planUrl = `/api/admin/stack/plans/${id}`;
+  const saving = page.waitForResponse(`**${planUrl}/connect/analytics`);
   await card.getByRole('button', { name: 'Save' }).click();
+  const { revision } = await (await saving).json();
   const actions = page.getByRole('list', { name: 'Actions' }).filter({ has: card });
   await expect(actions.getByText('Ready to connect')).toBeVisible();
+
+  // Change the saved plan outside this page after the operator has reviewed it.
+  const origin = new URL(page.url()).origin;
+  const edited = await page.request.put(`${planUrl}/connect/analytics`, {
+    headers: { origin },
+    data: { revision, values: { POSTHOG_KEY: 'phc_other' } },
+  });
+  expect(edited.ok()).toBe(true);
+  // A refresh must not swap the plan under the operator: approval sends the reviewed revision.
+  const after = (await edited.json()).revision;
+  const refreshed = page.waitForResponse(
+    async (res) =>
+      new URL(res.url()).pathname === '/api/admin/stack/plans' &&
+      (await res.json()).some((p: { revision: string }) => p.revision === after),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await refreshed;
+  const approving = page.waitForResponse(`**${planUrl}/approve`);
+  const item = page.getByRole('listitem').filter({ has: page.locator(`#stack-plan-${id}`) });
+  await item.getByRole('button', { name: 'Approve plan' }).click();
+  const approval = await approving;
+  expect(approval.request().postDataJSON()).toEqual({ revision });
+  expect(approval.status()).toBe(409);
+  await expect(
+    page.getByText('The plan changed. Reload the page and review it again.'),
+  ).toBeVisible();
+
+  // Polling an approved plan back to ready must keep the operator's draft in place.
+  const approved = await page.request.post(`${planUrl}/approve`, {
+    headers: { origin },
+    data: { revision: (await edited.json()).revision },
+  });
+  expect(approved.ok()).toBe(true);
+  await page.reload();
+  await expect(item.getByText('Approved', { exact: true })).toBeVisible();
+  const host = card.getByLabel('PostHog host');
+  await host.fill('https://analytics.example.com');
+  const approvedRevision = (await approved.json()).revision;
+  const changed = await page.request.put(`${planUrl}/connect/analytics`, {
+    headers: { origin },
+    data: { revision: approvedRevision, values: { POSTHOG_KEY: 'phc_another' } },
+  });
+  expect(changed.ok()).toBe(true);
+  const approve = item.getByRole('button', { name: 'Approve plan' });
+  await expect(approve).toBeVisible({ timeout: 10_000 });
+  await expect(approve).toBeDisabled(); // the draft hides a value the other session saved
+  await expect(projectKey).toHaveAttribute('placeholder', 'phc_another');
+  await expect(host).toHaveValue('https://analytics.example.com');
+  const retry = page.waitForResponse(`**${planUrl}/connect/analytics`);
+  await card.getByRole('button', { name: 'Save' }).click();
+  const conflict = await retry;
+  expect(conflict.request().postDataJSON().revision).toBe(approvedRevision);
+  expect(conflict.status()).toBe(409);
+  await expect(host).toHaveValue('https://analytics.example.com');
+
+  // Saving one connection keeps the draft of another one in the same plan savable.
+  const two = structuredClone(await changed.json());
+  const [first] = two.actions;
+  const fields = first.fields.map((f: { key: string }) => ({ ...f, key: `CRM_${f.key}` }));
+  two.actions.push({ ...first, component: 'crm', fields });
+  const sent: string[] = [];
+  const plansUrl = '**/api/admin/stack/plans';
+  const connectUrl = `**${planUrl}/connect/*`;
+  await page.route(plansUrl, (route) => route.fulfill({ json: [two] }));
+  await page.route(connectUrl, (route) => {
+    sent.push(route.request().postDataJSON().revision);
+    two.revision = `${sent.length}`.repeat(64);
+    return route.fulfill({ json: two });
+  });
+  await page.reload();
+  const hosts = item.getByLabel('PostHog host');
+  await expect(hosts).toHaveCount(2);
+  for (const n of [0, 1]) await hosts.nth(n).fill('https://analytics.example.com');
+  for (const n of [0, 1]) {
+    await item.getByRole('button', { name: 'Save' }).nth(n).click();
+    await expect(hosts.nth(n)).toHaveValue('');
+  }
+  expect(sent).toEqual([(await changed.json()).revision, '1'.repeat(64)]);
+  await expect(approve).toBeEnabled();
+
+  // Edited and approved again between two polls: the page shows what the command will apply.
+  two.status = 'approved';
+  await page.reload();
+  await expect(item.getByText('Approved', { exact: true })).toBeVisible();
+  const hostField = two.actions[0].fields.find((f: { label: string }) =>
+    f.label.startsWith('PostHog host'),
+  );
+  hostField.entered = 'https://reapproved.example.com';
+  two.revision = 'a'.repeat(64);
+  await expect(hosts.first()).toHaveAttribute('placeholder', hostField.entered);
+  const command = item.getByText(`pnpm run infra -- apply ${id}`);
+  await expect(command).toBeVisible();
+  await hosts.first().fill('https://analytics.example.com');
+  await expect(command).toBeHidden(); // the draft hides what the command would apply
+  await hosts.first().fill('  ');
+  await expect(hosts.first()).toHaveValue('');
+  await expect(command).toBeVisible();
+
+  // Another session edits the plan before this page's approval response arrives: the page must
+  // not go back to the approval that no longer holds.
+  two.status = 'ready';
+  await page.reload();
+  await expect(approve).toBeEnabled();
+  const outdated = { ...structuredClone(two), status: 'approved' };
+  two.revision = 'b'.repeat(64);
+  const seen = page.waitForResponse(
+    async (res) =>
+      new URL(res.url()).pathname === '/api/admin/stack/plans' &&
+      (await res.json())[0].revision === two.revision,
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await seen;
+  const approveUrl = `**${planUrl}/approve`;
+  await page.route(approveUrl, (route) => route.fulfill({ json: outdated }));
+  const answered = page.waitForResponse(approveUrl);
+  await approve.click();
+  await answered;
+  await expect(approve).toBeEnabled();
+  await expect(command).toBeHidden();
+  await page.unroute(approveUrl);
+  await page.unroute(plansUrl);
+  await page.unroute(connectUrl);
+  await page.reload();
 
   // A response from a dismissed dialog must leave a newly opened dialog in place.
   const planPath = '**/api/admin/stack/plans';
@@ -255,7 +382,6 @@ test('Stack prepares plans and provides setup instructions for the active organi
   await expect(page.getByRole('dialog', { name: 'Connect n8n' })).toBeVisible();
 
   // Simulate the previous organization and membership arriving after the session switched.
-  const origin = new URL(page.url()).origin;
   const previousOrg = await page.request.get('/api/auth/organization/get-full-organization');
   const previousMember = await page.request.get('/api/auth/organization/get-active-member');
   expect(previousOrg.ok()).toBe(true);

@@ -100,8 +100,13 @@ the account's role to `user`.
   on the servers from the page. To approve a plan, the operator must have signed in within
   the last 10 minutes and completed the second step in that session with an authenticator
   or backup code. If a trusted device skips that step, sign in with an email code in a
-  private window and open Stack there. Approval checks that the installed configuration
-  still matches the plan and writes `operator.stack_plan.approved`.
+  private window and open Stack there. The page keeps the ready plan you reviewed while
+  polling for status. Unsaved fields survive a change from approved to ready and stay tied
+  to the revision you started editing. Saving connection fields and approving both send a revision,
+  which covers the stack version, request, reply, actions, defaults and encrypted fields.
+  The API locks the plan and checks both the revision and the installed configuration.
+  A mismatch returns 409. Reload and review edits, or ask for a new plan if the stack changed.
+  Successful approval writes `operator.stack_plan.approved`.
   Then `pnpm run infra -- apply <id>` on the admin's machine reads
   the plan over SSH (`apps/api/src/stack-plan.ts` in the API container: SSH is the authorization),
   checks the approval and stack again and shows

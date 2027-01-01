@@ -62,6 +62,7 @@ type Component = {
 type Offer = { name: string; url: string; free: string; checked: string };
 type Plan = {
   id: string;
+  revision: string;
   request: string;
   status: 'drafting' | 'ready' | 'failed' | 'off' | 'approved' | 'applying' | 'applied';
   reply: string | null;
@@ -1153,8 +1154,11 @@ function PlanSection({
   );
 }
 
+type Draft = { revision: string; values: Record<string, string> };
+const isDirty = (d: Draft) => Object.values(d.values).some(Boolean);
+
 function PlanItem({
-  plan,
+  plan: latest,
   byId,
   shouldFocus,
   onDone,
@@ -1165,14 +1169,56 @@ function PlanItem({
   onDone: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  // Reset the review on a status change without remounting the connection forms.
+  const [previous, setPrevious] = useState(latest);
+  const [plan, setPlan] = useState(latest);
+  // Unsaved connection fields by component, each tied to the revision it was started on.
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const unsaved = Object.values(drafts).some(isDirty);
+  const [stale, setStale] = useState(false);
+  if (latest !== previous) {
+    setPrevious(latest);
+    // A ready plan stays as reviewed. An approved one shows what the apply command will use.
+    if (
+      latest.status !== plan.status ||
+      latest.current !== plan.current ||
+      (latest.status === 'approved' && latest.revision !== plan.revision)
+    ) {
+      setPlan(latest);
+      setStale(false);
+    }
+  }
   const title = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (shouldFocus) title.current?.focus();
   }, [shouldFocus]);
-  const [stale, setStale] = useState(false);
+  const adopt = async (own: Plan) => {
+    // Through the list, so a newer state from another session replaces it on the next refresh.
+    const queryKey = ['admin', 'stack', 'plans'];
+    await queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData<Plan[]>(queryKey, (all) =>
+      all?.map((p) => (p.id === own.id ? own : p)),
+    );
+    // This operator's own change keeps their other drafts current.
+    setDrafts((all) =>
+      Object.fromEntries(
+        Object.entries(all).map(([k, d]) => [
+          k,
+          d.revision === plan.revision ? { ...d, revision: own.revision } : d,
+        ]),
+      ),
+    );
+    setPlan(own);
+    return onDone();
+  };
   const approve = useMutation({
-    mutationFn: () => api<Plan>(`/api/admin/stack/plans/${plan.id}/approve`, { method: 'POST' }),
-    onSuccess: onDone,
+    mutationFn: (revision: string) =>
+      api<Plan>(`/api/admin/stack/plans/${plan.id}/approve`, {
+        method: 'POST',
+        json: { revision },
+      }),
+    onSuccess: adopt,
     onError: (e) => (e.message === NOT_FRESH ? setStale(true) : toast.error(e.message)),
   });
   const open = plan.status === 'ready' || plan.status === 'approved';
@@ -1200,9 +1246,11 @@ function PlanItem({
               key={a.component}
               action={a}
               c={byId.get(a.component)}
-              planId={plan.id}
+              plan={plan}
+              draft={drafts[a.component]}
+              onDraft={(d) => setDrafts((all) => ({ ...all, [a.component]: d }))}
               editable={open && plan.current}
-              onDone={onDone}
+              onDone={adopt}
             />
           ))}
         </ol>
@@ -1213,7 +1261,11 @@ function PlanItem({
         </p>
       )}
       {plan.status === 'ready' && plan.current && plan.actions.length > 0 && (
-        <Button size="sm" onClick={() => approve.mutate()} disabled={approve.isPending}>
+        <Button
+          size="sm"
+          onClick={() => approve.mutate(plan.revision)}
+          disabled={approve.isPending || unsaved}
+        >
           Approve plan
         </Button>
       )}
@@ -1234,7 +1286,8 @@ function PlanItem({
           </AlertDescription>
         </Alert>
       )}
-      {plan.status === 'approved' && plan.current && (
+      {/* Unsaved fields hide the approved values, so the command waits for them too. */}
+      {plan.status === 'approved' && plan.current && !unsaved && (
         <div className="space-y-2">
           <p className="text-sm">
             Run the command from the machine where you set up the stack. It uses the approved
@@ -1255,15 +1308,19 @@ function PlanItem({
 function ActionCard({
   action,
   c,
-  planId,
+  plan,
+  draft,
+  onDraft,
   editable,
   onDone,
 }: {
   action: Plan['actions'][number];
   c: Component | undefined;
-  planId: string;
+  plan: Plan;
+  draft: Draft | undefined;
+  onDraft: (draft: Draft) => void;
   editable: boolean;
-  onDone: () => Promise<unknown>;
+  onDone: (saved: Plan) => Promise<unknown>;
 }) {
   const title = c?.title ?? action.component;
   const missing = action.fields.filter((f) => !f.entered && !f.default).length;
@@ -1287,7 +1344,14 @@ function ActionCard({
       {editable && <Offers offers={action.offers} />}
       {action.fields.length > 0 &&
         (editable ? (
-          <ConnectForm action={action} title={title} planId={planId} onDone={onDone} />
+          <ConnectForm
+            action={action}
+            title={title}
+            plan={plan}
+            draft={draft}
+            onDraft={onDraft}
+            onDone={onDone}
+          />
         ) : (
           <p className="text-sm text-muted-foreground">
             {action.fields.map((f) => f.label).join('; ')}
@@ -1300,24 +1364,32 @@ function ActionCard({
 function ConnectForm({
   action,
   title,
-  planId,
+  plan: { id: planId, revision },
+  draft = { revision, values: {} },
+  onDraft,
   onDone,
 }: {
   action: Plan['actions'][number];
   title: string;
-  planId: string;
-  onDone: () => Promise<unknown>;
+  plan: Plan;
+  draft: Draft | undefined;
+  onDraft: (draft: Draft) => void;
+  onDone: (saved: Plan) => Promise<unknown>;
 }) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const { values } = draft;
+  const dirty = isDirty(draft);
   const save = useMutation({
     mutationFn: () =>
       api<Plan>(`/api/admin/stack/plans/${planId}/connect/${action.component}`, {
         method: 'PUT',
-        json: { values: Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim())) },
+        json: {
+          revision: draft.revision,
+          values: Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim())),
+        },
       }),
-    onSuccess: async () => {
-      setValues({});
-      await onDone();
+    onSuccess: async (saved) => {
+      onDraft({ revision: saved.revision, values: {} });
+      await onDone(saved);
       toast('Saved. Keys are encrypted and never shown again.');
     },
     onError: (e) => toast.error(e.message),
@@ -1340,8 +1412,15 @@ function ConnectForm({
               id={id}
               type={f.secret ? 'password' : 'text'}
               autoComplete="off"
+              disabled={save.isPending}
               value={values[f.key] ?? ''}
-              onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+              onChange={(e) =>
+                onDraft({
+                  revision: dirty ? draft.revision : revision,
+                  // A blank value would hide the saved one without counting as an edit.
+                  values: { ...values, [f.key]: e.target.value.trim() && e.target.value },
+                })
+              }
               placeholder={
                 f.entered
                   ? f.secret
@@ -1357,12 +1436,7 @@ function ConnectForm({
         Sent to this server only, not to the agent. Keys are encrypted and used once, when the plan
         runs.
       </p>
-      <Button
-        type="submit"
-        size="sm"
-        variant="outline"
-        disabled={save.isPending || !Object.values(values).some((v) => v.trim())}
-      >
+      <Button type="submit" size="sm" variant="outline" disabled={save.isPending || !dirty}>
         Save
       </Button>
     </form>
