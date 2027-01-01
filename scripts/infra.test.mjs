@@ -1423,6 +1423,10 @@ test('ORGFOLD-166: setup installs Chatwoot and keeps credentials scoped to one d
   assert.match(env.CHATWOOT_SECRET_KEY_BASE, /^[a-f0-9]{128}$/);
   assert.deepEqual(render(a, env, { previous: a }).env, env);
   const tokens = { CHATWOOT_WEBHOOK_SECRET: 'local-dev-hook', CHATWOOT_API_TOKEN: 'local-dev-bot' };
+  const { CHATWOOT_WEBHOOK_SECRET } = tokens;
+  assert.deepEqual(render(a, env, { secrets: { CHATWOOT_WEBHOOK_SECRET } }).missing, [
+    'CHATWOOT_API_TOKEN',
+  ]);
   const wired = render(a, env, { secrets: tokens });
   const text = plan({ a, current: env, next: wired.env, ...wired });
   for (const key of ['CHATWOOT_DB_PASSWORD', 'CHATWOOT_SECRET_KEY_BASE', ...Object.keys(tokens)]) {

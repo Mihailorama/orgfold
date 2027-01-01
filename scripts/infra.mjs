@@ -440,6 +440,13 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     if (modeOf(a, byId.support) === 'install' && nextOrigin) installed.add(nextOrigin);
     if (installed.size) env.CHATWOOT_INSTALL_ORIGINS = [...installed].join(',');
   }
+  // With the webhook alone every triage ends as a dry run and is never repeated.
+  if (
+    modeOf(a, byId.support) === 'install' &&
+    env.CHATWOOT_WEBHOOK_SECRET &&
+    !env.CHATWOOT_API_TOKEN
+  )
+    missing.push('CHATWOOT_API_TOKEN');
   if (modeOf(a, byId.support) !== 'skip' && env.CHATWOOT_PUBLIC_URL) {
     const url = URL.parse(env.CHATWOOT_PUBLIC_URL);
     if (!url) invalid.push('CHATWOOT_PUBLIC_URL');

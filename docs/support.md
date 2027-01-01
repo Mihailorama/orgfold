@@ -81,10 +81,11 @@ Chatwoot containers or Caddy site. Changing the origin requires fresh credential
 If you edit the env file without setup, set `CHATWOOT_LEGACY_ORIGIN` to the current desk's
 origin before you switch to another desk. Desks number conversations from 1, so without it a new
 conversation with a used number is taken for a repeat and skipped. Setup records it for you.
+For the same reason give a new installation its own hostname, never the one of a desk it replaces.
 
 **Finish either mode.** The account owner creates the inbox, agent and webhook in Chatwoot.
 Use `https://<domain>/api/hooks/chatwoot` with **Message created**. For a new desk, supply
-`CHATWOOT_API_TOKEN` and `CHATWOOT_WEBHOOK_SECRET` on the next run of
+`CHATWOOT_API_TOKEN` and `CHATWOOT_WEBHOOK_SECRET` together on the next run of
 `pnpm run infra -- --yes --secrets-stdin` as `KEY=value` lines piped from a secret manager.
 For other settings use [SOPS on stdin](secrets.md#vault-to-deploy), then re-run setup.
 Keep credentials out of answers, shell arguments and logs.
