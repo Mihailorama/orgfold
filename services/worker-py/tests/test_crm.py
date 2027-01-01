@@ -2,11 +2,12 @@
 the workflows on a real Temporal. Users, organizations and subscriptions come from the compose
 Postgres, as in production. The HTTP shapes were checked against Twenty v2.56.1 (docs/crm.md)."""
 
+import hashlib
 import json
 import re
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
@@ -421,6 +422,25 @@ async def test_support_conversation_note_links_back(pool: asyncpg.Pool, files: S
         for t in fake.rows["noteTargets"]
     }
     assert targets == {(note["id"], person["id"], None), (note["id"], None, company["id"])}
+
+
+async def test_queued_crm_stays_on_its_desk(
+    pool: asyncpg.Pool, files: S3, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = "https://old.example.com"
+    monkeypatch.setattr(settings, "CHATWOOT_LEGACY_ORIGIN", old)
+    fake = FakeTwenty({"email": "visitor@example.com"})
+    acts = fake.activities(pool, files, chatwoot=True)
+    legacy = CrmEvent("support.conversation", "chatwoot:1:42", accountId=1, conversationId=42)
+    assert await acts.sync(legacy) == "no-chatwoot"
+    previous = replace(legacy, deskId=hashlib.sha256(old.encode()).hexdigest())
+    assert await acts.sync(previous) == "no-chatwoot"
+    assert not fake.requests
+    desk = hashlib.sha256(b"https://cw.example").hexdigest()
+    current = replace(legacy, eventId=f"{legacy.eventId}-{desk}", deskId=desk)
+    assert await acts.sync(current) == "note"
+    assert await acts.sync(current) == "note"
+    assert [n["appEventId"] for n in fake.rows["notes"]] == [current.eventId]
 
 
 async def test_unverified_identifier_is_not_trusted(pool: asyncpg.Pool, files: S3) -> None:

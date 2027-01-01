@@ -1462,6 +1462,26 @@ test('ORGFOLD-166: setup installs Chatwoot and keeps credentials scoped to one d
   assert.match(validateAnswers(a).join(' '), /CHATWOOT_PUBLIC_URL/);
 });
 
+test('installed Chatwoot keeps its own origins across domain changes and reconnects', () => {
+  const a = answers();
+  a.components.support = { mode: 'install' };
+  const first = render(a).env;
+  // Upgrade from setup before origin history was recorded.
+  delete first.CHATWOOT_INSTALL_ORIGINS;
+  a.domain = 'next.example.com';
+  const next = render(a, first).env;
+  const origins = [first.CHATWOOT_PUBLIC_URL, next.CHATWOOT_PUBLIC_URL];
+  assert.equal(next.CHATWOOT_INSTALL_ORIGINS, origins.join(','));
+  const skipped = render(answers(), next).env;
+  a.components.support = { mode: 'connect', CHATWOOT_PUBLIC_URL: 'https://other.example.com' };
+  const remote = render(a, skipped).env;
+  a.components.support = { mode: 'install' };
+  a.domain = 'latest.example.com';
+  const latest = render(a, remote).env;
+  assert.equal(latest.CHATWOOT_INSTALL_ORIGINS, [...origins, latest.CHATWOOT_PUBLIC_URL].join(','));
+  assert.equal(latest.SUPPORT_ORIGINS, latest.CHATWOOT_PUBLIC_URL);
+});
+
 test('ORGFOLD-166: Rails and Sidekiq share storage, signed hooks reach the API and replies use the public URL', () => {
   const a = answers();
   a.components.support = { mode: 'install' };
@@ -1532,8 +1552,11 @@ test('ORGFOLD-166: Rails and Sidekiq share storage, signed hooks reach the API a
     assert.equal(services.worker.environment[key], current[key]);
   assert.equal(services.worker.environment.CHATWOOT_URL, 'http://chatwoot:3000');
   assert.equal(services.worker.environment.CHATWOOT_PUBLIC_URL, env.CHATWOOT_PUBLIC_URL);
-  for (const service of [services.api, services.worker])
+  for (const service of [services.api, services.worker]) {
     assert.equal(service.environment.CHATWOOT_LEGACY_ORIGIN, env.CHATWOOT_PUBLIC_URL);
+    assert.equal(service.environment.CHATWOOT_INSTALL_ORIGINS, env.CHATWOOT_PUBLIC_URL);
+    assert.equal(service.environment.STACK_MODES, env.STACK_MODES);
+  }
   assert.equal(services.caddy.environment.CHATWOOT_PUBLIC_URL, env.CHATWOOT_PUBLIC_URL);
   assert.equal(services.web.environment.SUPPORT_ORIGINS, env.CHATWOOT_PUBLIC_URL);
 });

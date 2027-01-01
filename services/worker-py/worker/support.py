@@ -102,13 +102,20 @@ def parse_triage(text: str) -> Triage | None:
     )
 
 
+def desk_origins(public_url: str) -> tuple[str, ...]:
+    public = httpx2.URL(public_url)
+    origin = f"{public.scheme}://{public.netloc.decode()}"
+    installed = settings.CHATWOOT_INSTALL_ORIGINS
+    return installed if origin in installed else (origin,)
+
+
 def linked_conversations(texts: list[str], public_url: str) -> list[SupportConversation]:
-    desk = httpx2.URL(public_url.rstrip("/"))
+    origins = {httpx2.URL(url) for url in desk_origins(public_url)}
     found: set[tuple[int, int]] = set()
     for text in texts:
         for origin, account, conversation in CONVERSATION_URL.findall(text):
             try:
-                if httpx2.URL(origin) == desk:
+                if httpx2.URL(origin) in origins:
                     found.add((int(account), int(conversation)))
             except (httpx2.InvalidURL, ValueError):
                 continue
@@ -120,9 +127,15 @@ class Chatwoot:
 
     def __init__(self, url: str, token: str, public_url: str, http: httpx2.AsyncClient) -> None:
         self.url, self.public_url, self.http = url.rstrip("/"), public_url.rstrip("/"), http
-        public = httpx2.URL(public_url)
-        self.origin = f"{public.scheme}://{public.netloc.decode()}"
+        self.origins = desk_origins(public_url)
         self.headers = {"api_access_token": token}
+
+    def owns(self, desk_id: str) -> bool:
+        if desk_id:
+            return any(hashlib.sha256(url.encode()).hexdigest() == desk_id for url in self.origins)
+        return (
+            not settings.CHATWOOT_LEGACY_ORIGIN or settings.CHATWOOT_LEGACY_ORIGIN in self.origins
+        )
 
     def link(self, c: SupportConversation) -> str:
         return f"{self.public_url}/app/accounts/{c.accountId}/conversations/{c.conversationId}"
@@ -202,10 +215,7 @@ class SupportActivities:
             log.info("dry run: CHATWOOT_URL/CHATWOOT_API_TOKEN unset, conversation %s", c)
             return "dry-run"
         # A queued activity may be retried after setup has switched desks.
-        if c.deskId:
-            if c.deskId != hashlib.sha256(cw.origin.encode()).hexdigest():
-                return "off"
-        elif settings.CHATWOOT_LEGACY_ORIGIN and cw.origin != settings.CHATWOOT_LEGACY_ORIGIN:
+        if not cw.owns(c.deskId):
             return "off"
         if self.ai is None or self.model is None or not self.ai_org_id:
             log.info("support triage off (no model or SUPPORT_AI_ORG_ID), conversation %s", c)

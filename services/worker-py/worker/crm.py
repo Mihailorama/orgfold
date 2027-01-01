@@ -67,6 +67,7 @@ class CrmEvent:
     supportKey: str = ""  # S3 key of the contact address (tawk.to)
     solidtimeKey: str = ""  # S3 key of an approved company hours snapshot
     solidtimeCompanyId: str = ""
+    deskId: str = ""  # absent in pre-upgrade histories
 
 
 @dataclass(frozen=True)
@@ -439,7 +440,9 @@ class CrmActivities:
                 "crm: CHATWOOT_URL/CHATWOOT_API_TOKEN unset, conversation %s skipped", e.eventId
             )
             return "no-chatwoot"
-        c = SupportConversation(e.accountId, e.conversationId)
+        if not self.chatwoot.owns(e.deskId):
+            return "no-chatwoot"
+        c = SupportConversation(e.accountId, e.conversationId, e.deskId)
         meta = obj((await self.chatwoot.conversation(c)).get("meta"))
         sender = obj(meta.get("sender"))
         # The identifier is our user id only when the widget's identity hash was verified.

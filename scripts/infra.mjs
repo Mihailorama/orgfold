@@ -425,6 +425,15 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
       env.CHATWOOT_PUBLIC_URL;
     const origin = URL.parse(originalDesk)?.origin;
     if (origin) env.CHATWOOT_LEGACY_ORIGIN = origin;
+
+    // The local database survives domain changes and time spent on a connected desk.
+    const installed = new Set(current.CHATWOOT_INSTALL_ORIGINS?.split(',').filter(Boolean));
+    const previousOrigin = URL.parse(current.CHATWOOT_PUBLIC_URL)?.origin;
+    if (modesOf(current.STACK_MODES).support === 'install' && previousOrigin)
+      installed.add(previousOrigin);
+    const nextOrigin = URL.parse(env.CHATWOOT_PUBLIC_URL)?.origin;
+    if (modeOf(a, byId.support) === 'install' && nextOrigin) installed.add(nextOrigin);
+    if (installed.size) env.CHATWOOT_INSTALL_ORIGINS = [...installed].join(',');
   }
   if (modeOf(a, byId.support) !== 'skip' && env.CHATWOOT_PUBLIC_URL) {
     const url = URL.parse(env.CHATWOOT_PUBLIC_URL);

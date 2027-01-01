@@ -142,6 +142,7 @@ const schema = z
     CHATWOOT_URL: deskUrl,
     CHATWOOT_PUBLIC_URL: deskUrl,
     CHATWOOT_LEGACY_ORIGIN: deskUrl,
+    CHATWOOT_INSTALL_ORIGINS: list.pipe(z.array(z.url({ protocol: /^https?$/ }))),
     /** Secret of the Chatwoot account webhook (Settings -> Integrations -> Webhooks). */
     CHATWOOT_WEBHOOK_SECRET: z.string().optional(),
     TAWK_CHAT_URL: z

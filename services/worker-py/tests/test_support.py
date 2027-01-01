@@ -450,6 +450,31 @@ async def test_close_ignores_links_to_the_previous_desk(pool: asyncpg.Pool, s3: 
     assert fake.posted("/messages") == []
 
 
+async def test_installed_desk_keeps_earlier_links(
+    pool: asyncpg.Pool, s3: S3, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    middle = "https://middle.example.com"
+    current = "https://current.example.com"
+    other = "https://other.example.com"
+    monkeypatch.setattr(settings, "CHATWOOT_LEGACY_ORIGIN", other)
+    monkeypatch.setattr(settings, "CHATWOOT_INSTALL_ORIGINS", (CW, middle, current))
+    comments = [
+        {"body": f"{url}/app/accounts/1/conversations/{cid}"}
+        for url, cid in [(middle, 44), (current, 42), (other, 45)]
+    ]
+    fake = Fake(attrs={"gh_comments": comments})
+    acts, _ = await make(pool, s3, fake, llm(BUG), notify="release")
+    acts.chatwoot = Chatwoot("http://chatwoot:3000", "cw-token", current, fake.client())
+    assert acts.chatwoot.owns(hashlib.sha256(CW.encode()).hexdigest())
+    assert not acts.chatwoot.owns("")
+    assert await acts.issue_closed(SupportIssueClosed("github", "7")) == 3
+    assert {p for m, p, _ in fake.calls if m == "POST"} == {
+        f"/api/v1/accounts/1/conversations/{cid}/messages" for cid in (42, 43, 44)
+    }
+    assert await acts.issue_closed(SupportIssueClosed("github", "7", release="v1")) == 3
+    assert len(fake.posted("/messages")) == 9
+
+
 def test_parsing() -> None:
     t = parse_triage('Sure:\n{"category": "bug", "title": "x@example.com broke", "search": "a"}')
     assert t is not None and t.category == "bug" and "[email]" in t.title

@@ -293,7 +293,38 @@ describe('Chatwoot conversation -> CRM', () => {
       });
     expect((await send()).json()).toEqual({ action: 'started' });
     expect((await send()).json()).toEqual({ action: 'duplicate' });
-    expect((await started(`chatwoot:1:${id}`)).type).toBe('CrmSyncWorkflow');
+    const legacy = `chatwoot:1:${id}`;
+    const original = 'https://first.example.com';
+    const next = 'https://second.example.com';
+    const before = {
+      CHATWOOT_PUBLIC_URL: env.CHATWOOT_PUBLIC_URL,
+      CHATWOOT_LEGACY_ORIGIN: env.CHATWOOT_LEGACY_ORIGIN,
+      CHATWOOT_INSTALL_ORIGINS: env.CHATWOOT_INSTALL_ORIGINS,
+      STACK_MODES: env.STACK_MODES,
+    };
+    try {
+      // The unscoped workflow is still running during a manual or setup-driven upgrade.
+      env.CHATWOOT_PUBLIC_URL = original;
+      env.CHATWOOT_LEGACY_ORIGIN = undefined;
+      expect((await send()).json()).toEqual({ action: 'duplicate' });
+      env.CHATWOOT_LEGACY_ORIGIN = original;
+      expect((await send()).json()).toEqual({ action: 'duplicate' });
+      env.CHATWOOT_PUBLIC_URL = next;
+      expect((await send()).json()).toEqual({ action: 'started' });
+      env.CHATWOOT_PUBLIC_URL = 'https://SECOND.example.com:443/';
+      expect((await send()).json()).toEqual({ action: 'duplicate' });
+      const deskId = createHash('sha256').update(next).digest('hex');
+      const eventId = `${legacy}-${deskId}`;
+      const scoped = await started(eventId);
+      expect(JSON.parse(scoped.input)).toMatchObject({ deskId, eventId });
+      env.STACK_MODES = 'support:install';
+      env.CHATWOOT_PUBLIC_URL = 'https://renamed.example.com';
+      env.CHATWOOT_INSTALL_ORIGINS = [original, env.CHATWOOT_PUBLIC_URL];
+      expect((await send()).json()).toEqual({ action: 'duplicate' });
+    } finally {
+      Object.assign(env, before);
+      expect((await started(legacy)).type).toBe('CrmSyncWorkflow');
+    }
   });
 });
 
