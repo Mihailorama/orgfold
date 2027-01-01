@@ -8,6 +8,7 @@ import { buildApp } from '../src/app.ts';
 import { auth } from '../src/auth.ts';
 import { billingPeriod, entitlementsOf, type Subscription } from '../src/billing/entitlements.ts';
 import { parsePlans, plans } from '../src/billing/plans.ts';
+import { contourOfProvider } from '../src/billing/registry.ts';
 import { stripeProvider } from '../src/billing/stripe.ts';
 import { db, pool } from '../src/db.ts';
 import { allowedOrigins, env } from '../src/env.ts';
@@ -147,6 +148,23 @@ describe('plans and entitlements', () => {
     expect(entitlementsOf(sub({ llmSpendLimits: { USD: 10_000 } })).llmSpendLimit('USD')).toBe(200);
     const free = sub({ planId: 'free', llmSpendLimits: { USD: 50 } });
     expect(entitlementsOf(free).llmSpendLimit('USD')).toBe(1);
+  });
+
+  it('routes webhooks to the selected contour only for its provider', () => {
+    const previous = env.BILLING_CONTOUR;
+    const contours = plans.contours;
+    try {
+      plans.contours = { ...contours, second: { provider: 'stripe', currencies: ['EUR'] } };
+      env.BILLING_CONTOUR = 'second';
+      expect(contourOfProvider('stripe')).toBe('second');
+      expect(contourOfProvider('manual')).toBe('manual');
+      expect(contourOfProvider('unknown')).toBeUndefined();
+      env.BILLING_CONTOUR = 'manual';
+      expect(contourOfProvider('stripe')).toBe('en');
+    } finally {
+      env.BILLING_CONTOUR = previous;
+      plans.contours = contours;
+    }
   });
 
   it('the stack checklist requires Stripe keys only for Stripe billing', () => {

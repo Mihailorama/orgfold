@@ -1,9 +1,11 @@
 // Legal pages generated from config (docs/legal.md): config/legal.json for the company, versions
 // and the processor catalog; config/plans.json for the refund terms per pricing model;
 // config/components.json + the deployment's answers file + the build env for what is in use.
-// Pure functions without imports: the site renders them, scripts/check-legal.mjs (Node, type
+// Pure functions: the site renders them, scripts/check-legal.mjs (Node, type
 // stripping) checks and hashes them. TEMPLATES for a lawyer to review; they never claim
 // compliance with any law.
+
+import catalog from '../../../config/flags.json' with { type: 'json' };
 
 export const DOC_IDS = ['privacy', 'terms', 'refunds', 'cookies', 'imprint'] as const;
 export type DocId = (typeof DOC_IDS)[number];
@@ -92,13 +94,19 @@ export function inUse(
   const c = components.find((x) => x.id === p.component);
   if (!c) return false;
   const { mode, BILLING_CONTOUR } = answers?.components?.[c.id] ?? {};
-  if (p.env?.length && !p.modes) return false; // browser only
-  if (!mode) return c.tier === 'core' && !p.modes;
-  if (p.modes) return p.modes.includes(mode);
-  // Manual invoicing alone activates neither payments nor referral processing.
-  if (c.id === 'billing' && BILLING_CONTOUR && contours?.[BILLING_CONTOUR]?.provider === 'manual')
+  if (p.id === 'stripe' && BILLING_CONTOUR && contours?.[BILLING_CONTOUR]?.provider === 'manual')
     return false;
-  return mode !== 'skip';
+  if (mode && p.modes?.includes(mode)) return true;
+  // Dub runs independently of billing. PostHog can enable referrals for individual admins.
+  if (p.id === 'dub') {
+    if (!env.DUB_API_KEY && env.SITE_DUB_CONFIGURED !== '1') return false;
+    const referrals = (list?: string) => list?.split(',').some((s) => s.trim() === 'referrals');
+    if (referrals(env.FLAGS_ON)) return true;
+    if (referrals(env.FLAGS_OFF)) return false;
+    return Boolean(env.POSTHOG_KEY) || catalog.flags.referrals.default;
+  }
+  if (p.env?.length || p.modes) return false;
+  return mode ? mode !== 'skip' : c.tier === 'core';
 }
 
 /** The text a lock hash covers: everything but the generated lists of tools in use. */
