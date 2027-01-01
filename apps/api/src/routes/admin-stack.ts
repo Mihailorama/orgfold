@@ -156,6 +156,12 @@ async function loadSolidtimeReport() {
 }
 
 const PlanRevision = z.hex().length(64);
+function checkPlanRevision(revision: string, current: string) {
+  if (revision !== current) {
+    throw httpError(409, 'The plan changed. Reload the page and review it again.');
+  }
+}
+
 const Plan = z.object({
   id: z.string(),
   revision: PlanRevision,
@@ -661,9 +667,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         if (plan.status !== 'ready' || !plan.actions?.length) {
           throw httpError(409, 'only a ready plan with actions can be approved');
         }
-        if (req.body.revision !== reviewed.revision) {
-          throw httpError(409, 'The plan changed. Reload the page and review it again.');
-        }
+        checkPlanRevision(req.body.revision, reviewed.revision);
         const connect = structuredClone(plan.connect ?? {});
         for (const action of reviewed.actions) {
           for (const field of action.fields) {
@@ -699,7 +703,10 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         tags: ['admin'],
         hide: true,
         params: Id.extend({ component: z.string() }),
-        body: z.object({ values: z.record(z.string(), z.string().trim().min(1).max(4096)) }),
+        body: z.object({
+          revision: PlanRevision,
+          values: z.record(z.string(), z.string().trim().min(1).max(4096)),
+        }),
         response: { 200: Plan, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
@@ -715,9 +722,11 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
         if (plan.applyRunId || !['ready', 'approved'].includes(plan.status)) {
           throw httpError(409, 'only a plan that has not run yet takes values');
         }
-        if (plan.stackVersion !== stackVersion()) {
+        const reviewed = toPlan(plan);
+        if (!reviewed.current) {
           throw httpError(409, 'the stack changed since this plan was made: ask again');
         }
+        checkPlanRevision(req.body.revision, reviewed.revision);
         const fields = plan.actions?.some((a) => a.component === component && a.mode === 'connect')
           ? connectFields(component)
           : [];

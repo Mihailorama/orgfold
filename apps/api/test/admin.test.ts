@@ -563,7 +563,7 @@ describe('stack (docs/admin.md "Stack")', () => {
     }
     const made = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'connect' });
     expect(made.statusCode).toBe(201);
-    const plan = made.json() as { id: string };
+    const plan = made.json() as { id: string; revision: string };
     expect(plan).toMatchObject({
       status: 'ready',
       request: 'Connect CRM (Twenty)',
@@ -580,10 +580,17 @@ describe('stack (docs/admin.md "Stack")', () => {
       ],
     });
     const enter = (values: object, component = 'crm') =>
-      call(op, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/${component}`, { values });
+      call(op, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/${component}`, {
+        revision: plan.revision,
+        values,
+      });
     expect(
-      (await call(owner, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/crm`, { values: {} }))
-        .statusCode,
+      (
+        await call(owner, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/crm`, {
+          revision: plan.revision,
+          values: {},
+        })
+      ).statusCode,
     ).toBe(403);
     expect((await enter({ TWENTY_API_URL: 'http://plain.example.com' })).statusCode).toBe(400);
     expect((await enter({ NOPE: 'x' })).statusCode).toBe(400);
@@ -610,18 +617,27 @@ describe('stack (docs/admin.md "Stack")', () => {
     expect(same.statusCode).toBe(409);
   });
 
-  it('rejects approval after another session replaces a key with the same visible suffix', async () => {
+  it('rejects a partial save and approval after another session replaces a key with the same visible suffix', async () => {
     const made = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'connect' });
     const path = `/api/admin/stack/plans/${made.json().id}`;
-    const save = (browser: Browser, key: string) =>
+    const save = (browser: Browser, revision: string, key: string) =>
       call(browser, 'PUT', `${path}/connect/crm`, {
+        revision,
         values: { TWENTY_API_URL: 'https://crm.example.com', TWENTY_API_KEY: key },
       });
-    const reviewed = await save(op, 'local-dev-first-key');
-    const changed = await save(beforeEnrolment, 'local-dev-other-key');
+    const reviewed = await save(op, made.json().revision, 'local-dev-first-key');
     expect(reviewed.statusCode).toBe(200);
+    const changed = await save(beforeEnrolment, reviewed.json().revision, 'local-dev-other-key');
     expect(changed.statusCode).toBe(200);
     expect(changed.json().actions).toEqual(reviewed.json().actions);
+    const values = { TWENTY_API_URL: 'https://other.example.com' };
+    const edit = await call(op, 'PUT', `${path}/connect/crm`, {
+      revision: reviewed.json().revision,
+      values,
+    });
+    expect(edit.statusCode).toBe(409);
+    expect(edit.json().error).toMatch(/plan changed/i);
+    expect((await call(op, 'PUT', `${path}/connect/crm`, { values })).statusCode).toBe(400);
     const approve = (revision: string) => post(op, `${path}/approve`, { revision });
     const stale = await approve(reviewed.json().revision);
     expect(stale.statusCode).toBe(409);
@@ -633,10 +649,10 @@ describe('stack (docs/admin.md "Stack")', () => {
   it('claims an approved plan once across CLI processes and locks its connection fields', async () => {
     const made = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'connect' });
     expect(made.statusCode).toBe(201);
-    const plan = made.json() as { id: string };
-    const enter = (values: object) =>
-      call(op, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/crm`, { values });
-    const saved = await enter({
+    const plan = made.json() as { id: string; revision: string };
+    const enter = (revision: string, values: object) =>
+      call(op, 'PUT', `/api/admin/stack/plans/${plan.id}/connect/crm`, { revision, values });
+    const saved = await enter(plan.revision, {
       TWENTY_API_URL: 'https://crm.example.com',
       TWENTY_API_KEY: 'local-dev-twenty-key',
     });
@@ -645,6 +661,8 @@ describe('stack (docs/admin.md "Stack")', () => {
       revision: saved.json().revision,
     });
     expect(approval.statusCode).toBe(200);
+    const edit = () =>
+      enter(approval.json().revision, { TWENTY_API_URL: 'https://other.example.com' });
     const cli = stackCli;
     const approved = await cli('get', plan.id);
     const otherId = randomUUID();
@@ -670,14 +688,14 @@ describe('stack (docs/admin.md "Stack")', () => {
       for (const conflict of conflicts) {
         expect(conflict).toMatchObject({ status: 'rejected', reason: expect.any(Error) });
       }
-      expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).statusCode).toBe(409);
+      expect((await edit()).statusCode).toBe(409);
       expect(await cli('release', plan.id, run)).toMatchObject({ status: 'approved' });
       expect(await cli('get', plan.id)).toMatchObject({ revision: approved.revision });
     } finally {
       await db.update(stackPlans).set({ applyRunId: null }).where(eq(stackPlans.id, plan.id));
       await db.delete(stackPlans).where(eq(stackPlans.id, otherId));
     }
-    expect((await enter({ TWENTY_API_URL: 'https://other.example.com' })).json()).toMatchObject({
+    expect((await edit()).json()).toMatchObject({
       status: 'ready',
     });
   }, 60_000); // Exercises the real SSH-side CLI across independent Node processes.
@@ -693,7 +711,10 @@ describe('stack (docs/admin.md "Stack")', () => {
       method: 'PUT',
       url: `/api/admin/stack/plans/${id}/connect/analytics`,
       headers: { origin, cookie: op.cookie },
-      payload: { values: { POSTHOG_KEY: 'phc_fixture_test_key' } },
+      payload: {
+        revision: created.json().revision,
+        values: { POSTHOG_KEY: 'phc_fixture_test_key' },
+      },
     });
     expect(input.statusCode, input.body).toBe(200);
     const approved = await post(op, `/api/admin/stack/plans/${id}/approve`, {

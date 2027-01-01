@@ -1140,7 +1140,7 @@ function PlanSection({
           <ul className="divide-y" aria-label="Plans">
             {plans.data.map((p) => (
               <PlanItem
-                key={`${p.id}:${p.status === 'ready' && p.current}`}
+                key={p.id}
                 plan={p}
                 byId={byId}
                 shouldFocus={p.id === focusedPlan}
@@ -1166,14 +1166,21 @@ function PlanItem({
   onDone: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
-  // Poll for status changes without swapping a ready plan under the operator's cursor.
-  const [review, setReview] = useState(latest);
-  const plan = latest.status === 'ready' && latest.current ? review : latest;
+  // Reset the review on a status change without remounting the connection forms.
+  const [previous, setPrevious] = useState(latest);
+  const [plan, setPlan] = useState(latest);
+  const [stale, setStale] = useState(false);
+  if (latest !== previous) {
+    setPrevious(latest);
+    if (latest.status !== plan.status || latest.current !== plan.current) {
+      setPlan(latest);
+      setStale(false);
+    }
+  }
   const title = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (shouldFocus) title.current?.focus();
   }, [shouldFocus]);
-  const [stale, setStale] = useState(false);
   const approve = useMutation({
     mutationFn: (revision: string) =>
       api<Plan>(`/api/admin/stack/plans/${plan.id}/approve`, {
@@ -1208,10 +1215,10 @@ function PlanItem({
               key={a.component}
               action={a}
               c={byId.get(a.component)}
-              planId={plan.id}
+              plan={plan}
               editable={open && plan.current}
               onDone={(saved) => {
-                setReview(saved);
+                setPlan(saved);
                 return onDone();
               }}
             />
@@ -1270,13 +1277,13 @@ function PlanItem({
 function ActionCard({
   action,
   c,
-  planId,
+  plan,
   editable,
   onDone,
 }: {
   action: Plan['actions'][number];
   c: Component | undefined;
-  planId: string;
+  plan: Plan;
   editable: boolean;
   onDone: (saved: Plan) => Promise<unknown>;
 }) {
@@ -1302,7 +1309,7 @@ function ActionCard({
       {editable && <Offers offers={action.offers} />}
       {action.fields.length > 0 &&
         (editable ? (
-          <ConnectForm action={action} title={title} planId={planId} onDone={onDone} />
+          <ConnectForm action={action} title={title} plan={plan} onDone={onDone} />
         ) : (
           <p className="text-sm text-muted-foreground">
             {action.fields.map((f) => f.label).join('; ')}
@@ -1315,23 +1322,28 @@ function ActionCard({
 function ConnectForm({
   action,
   title,
-  planId,
+  plan: { id: planId, revision },
   onDone,
 }: {
   action: Plan['actions'][number];
   title: string;
-  planId: string;
+  plan: Plan;
   onDone: (saved: Plan) => Promise<unknown>;
 }) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState<{ revision: string; values: Record<string, string> }>();
+  const values = draft?.values ?? {};
+  const dirty = Object.values(values).some((v) => v.trim());
   const save = useMutation({
     mutationFn: () =>
       api<Plan>(`/api/admin/stack/plans/${planId}/connect/${action.component}`, {
         method: 'PUT',
-        json: { values: Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim())) },
+        json: {
+          revision: draft?.revision,
+          values: Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim())),
+        },
       }),
     onSuccess: async (saved) => {
-      setValues({});
+      setDraft(undefined);
       await onDone(saved);
       toast('Saved. Keys are encrypted and never shown again.');
     },
@@ -1356,7 +1368,12 @@ function ConnectForm({
               type={f.secret ? 'password' : 'text'}
               autoComplete="off"
               value={values[f.key] ?? ''}
-              onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+              onChange={(e) =>
+                setDraft({
+                  revision: dirty && draft ? draft.revision : revision,
+                  values: { ...values, [f.key]: e.target.value },
+                })
+              }
               placeholder={
                 f.entered
                   ? f.secret
@@ -1372,12 +1389,7 @@ function ConnectForm({
         Sent to this server only, not to the agent. Keys are encrypted and used once, when the plan
         runs.
       </p>
-      <Button
-        type="submit"
-        size="sm"
-        variant="outline"
-        disabled={save.isPending || !Object.values(values).some((v) => v.trim())}
-      >
+      <Button type="submit" size="sm" variant="outline" disabled={save.isPending || !dirty}>
         Save
       </Button>
     </form>

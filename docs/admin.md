@@ -101,7 +101,8 @@ the account's role to `user`.
   the last 10 minutes and completed the second step in that session with an authenticator
   or backup code. If a trusted device skips that step, sign in with an email code in a
   private window and open Stack there. The page keeps the ready plan you reviewed while
-  polling for status. Saving connection fields updates that copy. Approval sends its revision,
+  polling for status. Unsaved fields survive a change from approved to ready and stay tied
+  to the revision you started editing. Saving connection fields and approving both send a revision,
   which covers the stack version, request, reply, actions, defaults and encrypted fields.
   The API locks the plan and checks both the revision and the installed configuration.
   A mismatch returns 409. Reload and review edits, or ask for a new plan if the stack changed.

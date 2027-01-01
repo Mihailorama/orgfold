@@ -164,7 +164,8 @@ test('Stack prepares plans and provides setup instructions for the active organi
   const card = page.getByRole('form', { name: /^Connect / }).filter({
     has: page.locator(`#connect-${id}-POSTHOG_KEY`),
   });
-  await card.getByLabel(/PostHog project API key/).fill('phc_e2e');
+  const projectKey = card.getByLabel(/PostHog project API key/);
+  await projectKey.fill('phc_e2e');
   const planUrl = `/api/admin/stack/plans/${id}`;
   const saving = page.waitForResponse(`**${planUrl}/connect/analytics`);
   await card.getByRole('button', { name: 'Save' }).click();
@@ -176,7 +177,7 @@ test('Stack prepares plans and provides setup instructions for the active organi
   const origin = new URL(page.url()).origin;
   const edited = await page.request.put(`${planUrl}/connect/analytics`, {
     headers: { origin },
-    data: { values: { POSTHOG_KEY: 'phc_other' } },
+    data: { revision, values: { POSTHOG_KEY: 'phc_other' } },
   });
   expect(edited.ok()).toBe(true);
   const approving = page.waitForResponse(`**${planUrl}/approve`);
@@ -188,6 +189,32 @@ test('Stack prepares plans and provides setup instructions for the active organi
   await expect(
     page.getByText('The plan changed. Reload the page and review it again.'),
   ).toBeVisible();
+
+  // Polling an approved plan back to ready must keep the operator's draft in place.
+  const approved = await page.request.post(`${planUrl}/approve`, {
+    headers: { origin },
+    data: { revision: (await edited.json()).revision },
+  });
+  expect(approved.ok()).toBe(true);
+  await page.reload();
+  await expect(item.getByText('Approved', { exact: true })).toBeVisible();
+  const host = card.getByLabel('PostHog host');
+  await host.fill('https://analytics.example.com');
+  const approvedRevision = (await approved.json()).revision;
+  const changed = await page.request.put(`${planUrl}/connect/analytics`, {
+    headers: { origin },
+    data: { revision: approvedRevision, values: { POSTHOG_KEY: 'phc_another' } },
+  });
+  expect(changed.ok()).toBe(true);
+  await expect(item.getByRole('button', { name: 'Approve plan' })).toBeVisible({ timeout: 10_000 });
+  await expect(projectKey).toHaveAttribute('placeholder', 'phc_another');
+  await expect(host).toHaveValue('https://analytics.example.com');
+  const retry = page.waitForResponse(`**${planUrl}/connect/analytics`);
+  await card.getByRole('button', { name: 'Save' }).click();
+  const conflict = await retry;
+  expect(conflict.request().postDataJSON().revision).toBe(approvedRevision);
+  expect(conflict.status()).toBe(409);
+  await expect(host).toHaveValue('https://analytics.example.com');
 
   // A response from a dismissed dialog must leave a newly opened dialog in place.
   const planPath = '**/api/admin/stack/plans';
