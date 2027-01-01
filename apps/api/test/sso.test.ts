@@ -94,7 +94,6 @@ const { ensureBucket, presignUpload } = await import('../src/s3.ts');
 const { eq, like } = await import('drizzle-orm');
 const { allowedOrigins, env } = await import('../src/env.ts');
 const { closeTemporal } = await import('../src/temporal.ts');
-const { syncOperators } = await import('../src/operator-guard.ts');
 const { syncSsoClients } = await import('../src/sso.ts');
 const { StaffDraftReceipt, StaffProject, StaffSourceSearch, staffWorkspaceAssignments } =
   await import('../src/staff-sso.ts');
@@ -204,8 +203,9 @@ beforeAll(async () => {
   const op = await signUp(app, opEmail);
   oldOperator = op.cookie;
   operator = await enroll((await signUp(app, opEmail)).cookie);
-  await syncOperators();
   operatorId = op.id;
+  // ORGFOLD-168: SSO works before role promotion. A global sync here demotes other suites' operators.
+  expect((await db.select().from(user).where(eq(user.id, operatorId)))[0]?.role).toBe('user');
   const person = await signUp(app);
   member = person.cookie;
   memberId = person.id;
