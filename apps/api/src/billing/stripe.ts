@@ -87,12 +87,21 @@ export function stripeProvider(opts: {
         ...(input.referral && { referrerOrgId: input.referral.referrerOrgId }),
       };
       // The referrer's promotion code: Stripe applies it only to a first-time customer.
-      const promo = input.referral
-        ? (await stripe.promotionCodes.list({ code: input.referral.promotionCode, limit: 1 }))
-            .data[0]
-        : undefined;
+      let promotionCode: string | undefined;
+      if (input.referral && this.createPromotionCode) {
+        const { promotionCode: code, couponId, referrerOrgId } = input.referral;
+        const existing = await stripe.promotionCodes.list({ code, active: true, limit: 1 });
+        promotionCode =
+          existing.data[0]?.id ??
+          (await this.createPromotionCode({
+            code,
+            couponId,
+            referrerOrgId,
+            key: `referral-${code}`,
+          }));
+      }
       const session = await stripe.checkout.sessions.create({
-        ...(promo && { discounts: [{ promotion_code: promo.id }] }),
+        ...(promotionCode && { discounts: [{ promotion_code: promotionCode }] }),
         mode: 'subscription',
         line_items: lineItems(input.prices, input.seats),
         client_reference_id: input.orgId,
@@ -231,6 +240,7 @@ export function stripeProvider(opts: {
               ...base(e, orgId),
               eventId: session.id, // one grant per paid session, whichever event reports it
               type: 'credits.purchased',
+              amount: session.amount_total ?? undefined,
               planId: session.metadata.planId,
               currency: session.currency?.toUpperCase(),
               customerId: typeof session.customer === 'string' ? session.customer : undefined,
@@ -245,30 +255,15 @@ export function stripeProvider(opts: {
           if (!orgId) return [];
           if (e.type === 'invoice.payment_failed')
             return [{ ...base(e, orgId), type: 'payment.failed' }];
-          const paid = {
-            ...base(e, orgId),
-            amount: invoice.amount_paid,
-            currency: invoice.currency.toUpperCase(),
-            ...(invoice.id && { invoiceId: invoice.id }),
-            ...(typeof invoice.customer === 'string' && { customerId: invoice.customer }),
-          };
-          // A referral converts on the second paid period: the first renewal invoice with an
-          // amount (a $0 trial or 100%-off first invoice converts then too). Later renewals emit
-          // it again; the reward counts each referred org once.
-          const referrerOrgId = meta?.referrerOrgId;
-          const first = invoice.billing_reason === 'subscription_cycle';
           return [
-            { ...paid, type: 'payment.succeeded' },
-            ...(referrerOrgId && first && invoice.amount_paid > 0
-              ? [
-                  {
-                    ...paid,
-                    eventId: `${e.id}:referral`,
-                    type: 'referral.converted' as const,
-                    referrerOrgId,
-                  },
-                ]
-              : []),
+            {
+              ...base(e, orgId),
+              type: 'payment.succeeded',
+              amount: invoice.amount_paid,
+              currency: invoice.currency.toUpperCase(),
+              ...(invoice.id && { invoiceId: invoice.id }),
+              ...(typeof invoice.customer === 'string' && { customerId: invoice.customer }),
+            },
           ];
         }
         // A refund or dispute of a referred org's payment voids its pending referral reward.
@@ -282,18 +277,21 @@ export function stripeProvider(opts: {
                     ? e.data.object.charge
                     : e.data.object.charge.id,
                 );
+          // One-time packs carry the org on the payment intent, even without a subscription.
+          if (charge.metadata?.kind === 'credits' && charge.metadata.orgId) {
+            return [{ ...base(e, charge.metadata.orgId), type: 'referral.voided' }];
+          }
           const customer =
             typeof charge.customer === 'string' ? charge.customer : charge.customer?.id;
           if (!customer) return [];
           const subs = await stripe.subscriptions.list({ customer, status: 'all', limit: 10 });
           return subs.data.flatMap((s) =>
-            s.metadata?.orgId && s.metadata.referrerOrgId
+            s.metadata?.orgId
               ? [
                   {
                     ...base(e, s.metadata.orgId),
                     eventId: `${e.id}:${s.id}`,
                     type: 'referral.voided' as const,
-                    referrerOrgId: s.metadata.referrerOrgId,
                   },
                 ]
               : [],

@@ -43,8 +43,8 @@ engine beyond that file. Everything is behind the `rewards` feature flag (defaul
     `size` and `website`, the keys the onboarding "company details" dialog writes and the API
     validates (`OrgMetadata`, apps/api/src/auth.ts); a test keeps `requiredMetadata` within them.
     Subject: the organization.
-  - `referral.converted`: the second paid period of a referred organization (Referrals below).
-    Subject: the referred organization; the rewarded org is the referrer.
+  - `referral.welcome` and `referral.converted` reward the new organization and the referrer,
+    respectively, on the first paid purchase. Both use the new organization as the subject.
 - `reward`, one of:
   - `{ "kind": "balance_credit", "amount": "5.00", "currency": "USD" }`: money, written with
     the currency's minor-unit digits (`500` JPY, `5.000` KWD; `apps/api/src/billing/money.ts`);
@@ -61,7 +61,7 @@ engine beyond that file. Everything is behind the `rewards` feature flag (defaul
 
 ## Flow
 
-1. The trigger fires after Better Auth committed the change. `triggerRewards()` checks the flag and
+1. The trigger follows a committed account change or a confirmed payment. `triggerRewards()` checks the flag and
    starts `RewardWorkflow` with id `reward-<org>-<rule>-<subject>` and `REJECT_DUPLICATE`. A
    Temporal outage never fails the user's action (Sentry gets the error).
 2. The worker sleeps `holdDays` (a Temporal timer), then **reserves** the grant in one transaction
@@ -104,28 +104,59 @@ over an hour (a workflow that never finished) show there too: mark them applied,
 
 ## Referrals
 
-Flag `referrals` (default off). Two ways, side by side; `DUB_API_KEY` picks:
+Native referrals work with **any billing provider or none**. Enable `referrals` for the link
+and attribution and `rewards` for both grants. Both flags default to off. For local testing set
+`FLAGS_ON=referrals,rewards` on the API and `VITE_FLAGS_ON=referrals` on the web.
 
-|               | Native (install, default)                                                                                                                                                                                                                                                                                                                                                               | Dub Partners (connect)                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Setup         | a coupon in the provider; its id in `rewards.json` `referral.couponId`                                                                                                                                                                                                                                                                                                                  | `DUB_API_KEY` on the API; program, rewards and coupons configured in Dub                                                                     |
-| Link          | `/settings/referrals`: `<app>/sign-in?ref=<code>`. Code and provider promotion code (Stripe: `first_time_transaction`) are created once, on the first view                                                                                                                                                                                                                              | `/settings/referrals`: the org's partner link (`POST /partners`, `tenantId` = org id), created once and kept in `organization.referral_link` |
-| Capture       | `?ref=` (or Dub's `?dub_id=`) stays in the sign-up URL, nothing is stored in the browser; the sign-up sends it as the `referralCode` field (`user.referral_code`, sign-up only: update-user cannot set it)                                                                                                                                                                              | same field: Dub's click id                                                                                                                   |
-| Attribution   | the user's first organization gets `referred_by` = the referring org, once                                                                                                                                                                                                                                                                                                              | `referred_by = 'dub'`, lead sent to Dub (`/track/lead`, customer = org id)                                                                   |
-| Referred side | checkout applies the referrer's promotion code; the provider limits it to a first payment                                                                                                                                                                                                                                                                                               | Dub's dual-sided coupon (on its side)                                                                                                        |
-| Conversion    | the **second paid period**: the subscription's first renewal invoice with an amount (`billing_reason: subscription_cycle`) emits `referral.converted` (`audit_log` row `billing.referral.converted`) and starts the referrer's `RewardWorkflow` (rule `referral`, needs flag `rewards` too). Paying once and leaving earns nothing; a $0 trial or 100%-off first invoice is no obstacle | each paid invoice goes to Dub (`/track/sale`); Dub pays partners. Do not also install Dub's Stripe app, or sales count twice                 |
+### From link to grant
 
-Fraud guards (native): no self-referral (a member of the referring org creating a new org); not the
-same payer (a saved card fingerprint shared by the referrer's and the referred customer, checked
-by the API before the workflow starts); a 30-day hold, after which the referred subscription must
-still be `active` and not set to cancel at period end; a refund or dispute of the referred org's
-payment (`charge.refunded`, `charge.dispute.created`) emits `referral.voided`, which terminates the
-waiting reward workflow; and the rule's cap and one grant per referred org.
-`referral.blockSameEmailDomain` (off by default, since free-mail domains match too) also refuses
-orgs whose owners share an email domain. Referral codes are 10 characters of uppercase letters and
-digits, within the characters Stripe promotion codes accept (letters, digits, dashes). A Dub or provider error never fails the billing
-webhook: Dub calls time out after 3 s and Sentry gets the error (a Dub sale lost that way is not
-retried).
+1. An admin opens `/settings/referrals`. The app creates one code per organization and returns
+   `<app>/sign-in?ref=<code>`. The sign-up URL carries the code without browser storage.
+   Sign-up sets `user.referral_code` once. The user's first organization records the referring
+   organization in `organization.referred_by`. Members cannot refer their own new organization.
+2. The first `payment.succeeded` with a positive amount in minor units or a paid
+   `credits.purchased` counts. A pack needs no subscription or invoice. An adapter may omit the
+   amount for a paid pack. Failed payments, zero amounts and subscription activation alone do
+   nothing. The API looks up attribution locally, so neither checkout metadata nor a renewal is
+   required. It serializes competing purchases on the organization row and records the first
+   receipt as `billing.referral.converted` in the tenant audit log.
+3. For manual invoices, an operator enters the amount actually received in **Set contract**
+   (`PUT /api/admin/orgs/:id/contract`, optional `paidAmount` in major units of the contract
+   currency). Leave it blank until paid. Saving a positive amount sends the same payment event
+   after commit, keyed by organization and period end. A signed contract alone never converts.
+4. The shipped rules grant project capacity in `reward_grants`. The new organization gets one
+   extra project for three months immediately (`referral-welcome`, once). The referrer gets
+   three extra projects for six months after a 30-day hold (`referral`, up to 20 referrals).
+   These entitlements apply on every plan, including free and manual plans. Configure the
+   limits and duration in `config/rewards.json`. Both workflow IDs and grants are unique per
+   rule, recipient and referred organization.
+
+### Eligibility and reversals
+
+The worker checks attribution and self-referral on both sides. Set
+`referral.blockSameEmailDomain` to reject organizations with an owner email domain in common.
+It defaults to off because public mail domains also match. Within one provider and contour,
+matching customer IDs or shared saved-card fingerprints (where supported) block both rewards.
+
+At the end of the hold, an existing subscription must be active and have no scheduled
+cancellation. An organization that pays once and cancels during the hold earns its referrer
+nothing. There is no second-payment requirement. A single paid pack can qualify without a
+subscription. Refunds and disputes (`referral.voided`) stop the pending referrer reward.
+Already applied bonuses stay. Later purchases cannot restart the hold.
+
+### Optional connectors
+
+- **Stripe promotion codes** are off by default. To offer an additional checkout discount,
+  create a Stripe coupon and set `referral.couponId` to its ID in `config/rewards.json`.
+  Stripe Checkout looks up or creates a first-time promotion for the link code. A fully
+  discounted invoice waits for the first positive payment to trigger the native rewards.
+- **Dub Partners** is off by default. Set `DUB_API_KEY` on the API to use Dub's program for
+  new links and attribution. The API stores the partner link from `/partners`, sends the
+  `?dub_id=` click to `/track/lead`, and records `referred_by = 'dub'`. For these organizations
+  Dub handles bonuses and payouts. Paid sales with an amount and currency go to `/track/sale`
+  and skip both native rules. Avoid also installing Dub's Stripe app, which would double-count
+  sales. Dub calls time out after three seconds. Failures are reported to Sentry and lost sales
+  are not retried automatically.
 
 ## Add a rule
 

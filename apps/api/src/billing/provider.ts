@@ -63,8 +63,8 @@ export type CheckoutInput = {
   customerId: string | null;
   /** Page the provider sends the user back to (`?checkout=success|canceled` is appended). */
   returnUrl: string;
-  /** Referred org (docs/growth.md): the referrer's promotion code, echoed back on payments. */
-  referral?: { promotionCode: string; referrerOrgId: string };
+  /** Referred org (docs/growth.md): optional first-payment discount. */
+  referral?: { promotionCode: string; referrerOrgId: string; couponId: string };
 };
 
 export type TopUpInput = {
@@ -97,8 +97,6 @@ export type BillingEvent = {
     | 'payment.failed'
     /** A paid credit pack: the worker grants the plan's pack value once per eventId. */
     | 'credits.purchased'
-    /** A paid invoice of an org that checked out with a referral (docs/growth.md). */
-    | 'referral.converted'
     /** A refund or dispute of a referred org's payment: its pending referral reward is void. */
     | 'referral.voided';
   orgId: string;
@@ -115,10 +113,9 @@ export type BillingEvent = {
   seats?: number;
   /** Contract reference (order form, PO number), from the subscription's metadata. */
   contractRef?: string;
-  /** payment.succeeded: amount in minor units and the invoice; referral.converted: referrer. */
+  /** Amount paid in minor units (optional on paid packs), independent of any credit grant. */
   amount?: number;
   invoiceId?: string;
-  referrerOrgId?: string;
 };
 
 export class WebhookRejected extends Error {}

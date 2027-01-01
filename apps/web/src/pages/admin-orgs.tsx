@@ -18,6 +18,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { api, formatDate } from '@/lib/api';
+import { useFlag } from '@/lib/flags';
 import { dateTime, PAGE, ReasonDialog, Section, selectClass, viewAs, Yes } from '@/pages/admin';
 
 type Llm = { currency: string; spent: number; limit: number };
@@ -343,6 +344,7 @@ function LimitsDialog({ org, onDone }: { org: OrgDetail; onDone: () => Promise<u
 
 /** A negotiated contract (docs/billing.md "Contract"): plan, currency, reference and period. */
 function ContractDialog({ org, onDone }: { org: OrgDetail; onDone: () => Promise<unknown> }) {
+  const referrals = useFlag('referrals');
   const options = org.contractPlans.flatMap((p) =>
     p.currencies.map((c) => ({ value: `${p.id}|${c}`, label: `${p.name} (${c})` })),
   );
@@ -371,6 +373,7 @@ function ContractDialog({ org, onDone }: { org: OrgDetail; onDone: () => Promise
             contractRef: String(form.get('contractRef')),
             periodStart: date('periodStart'),
             periodEnd: date('periodEnd'),
+            paidAmount: form.get('paidAmount') ? Number(form.get('paidAmount')) : undefined,
           },
         });
         toast.success('Contract saved');
@@ -419,6 +422,12 @@ function ContractDialog({ org, onDone }: { org: OrgDetail; onDone: () => Promise
           />
         </div>
       </div>
+      {referrals && (
+        <div className="space-y-2">
+          <Label htmlFor="contract-paid">Amount received for this period (optional)</Label>
+          <Input id="contract-paid" name="paidAmount" type="number" min="0" step="any" />
+        </div>
+      )}
     </ReasonDialog>
   );
 }

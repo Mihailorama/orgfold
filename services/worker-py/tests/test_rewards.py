@@ -44,11 +44,17 @@ async def run(
     api: Api | None = None,
     configured: bool = True,
     suffix: str = "",
+    block_domain: bool = False,
 ) -> Any:
     """Runs one workflow (or several at once) on a fresh worker; `suffix` = a new workflow id."""
     http = httpx2.AsyncClient(transport=httpx2.MockTransport((api or Api()).handle))
     acts = RewardActivities(
-        pool, RULES, http, "http://api:3000" if configured else "", "t0ken" if configured else ""
+        pool,
+        RULES,
+        http,
+        "http://api:3000" if configured else "",
+        "t0ken" if configured else "",
+        block_same_domain=block_domain,
     )
     queue = f"test-{uuid.uuid4()}"
     client = await Client.connect(settings.TEMPORAL_ADDRESS, namespace=settings.TEMPORAL_NAMESPACE)
@@ -267,24 +273,15 @@ async def test_referral_guards(pool: asyncpg.Pool) -> None:
         return org_id
 
     async def referral(referrer: str, referred: str, block: bool = False) -> str:
-        http = httpx2.AsyncClient(transport=httpx2.MockTransport(Api().handle))
-        acts = RewardActivities(pool, RULES, http, "", "", block_same_domain=block)
-        queue = f"test-{uuid.uuid4()}"
-        client = await Client.connect(
-            settings.TEMPORAL_ADDRESS, namespace=settings.TEMPORAL_NAMESPACE
+        await pool.execute(
+            "update organization set referred_by = $2 where id = $1", referred, referrer
         )
-        async with Worker(
-            client,
-            task_queue=queue,
-            workflows=[RewardWorkflow],
-            activities=[acts.reserve, acts.apply, acts.record],
-        ):
-            return await client.execute_workflow(
-                RewardWorkflow.run,
-                RewardRequest(referrer, "referral", referred, f"org:{referred}"),
-                id=f"reward-{referrer}-referral-{referred}",
-                task_queue=queue,
-            )
+        return await run(
+            pool,
+            RewardRequest(referrer, "referral", referred, f"org:{referred}"),
+            configured=False,
+            block_domain=block,
+        )
 
     a = await org("a.example.com", status=None)  # a free referrer
     assert await referral(a, a) == "not eligible"  # self-referral
@@ -292,5 +289,33 @@ async def test_referral_guards(pool: asyncpg.Pool) -> None:
     ending = await org("b.example.com", ending=True)  # paid once, then cancel at period end
     assert await referral(a, ending) == "not eligible"
     assert await referral(a, await org("a.example.com"), block=True) == "not eligible"
-    assert await referral(a, await org("a.example.com")) == "manual"  # guard off; no API link
-    assert await referral(a, await org("c.example.com")) == "manual"
+    assert await referral(a, await org("a.example.com")) == "entitlement"
+    assert await referral(a, await org("c.example.com")) == "entitlement"
+    voided = await org("d.example.com", status=None)
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute("select set_config('app.org_id', $1, true)", voided)
+        await conn.execute(
+            "insert into audit_log (org_id, action) values ($1, 'billing.referral.voided')", voided
+        )
+    assert await referral(a, voided) == "not eligible"
+
+
+async def test_pack_referral_without_provider_or_subscription(pool: asyncpg.Pool) -> None:
+    """The two API requests after a paid pack, with the hold elapsed and no API link."""
+    a, b = await new_org(pool), await new_org(pool)
+    await pool.execute("update organization set referred_by = $2 where id = $1", b, a)
+    requests = [
+        RewardRequest(b, "referral-welcome", b, f"org:{b}"),
+        RewardRequest(a, "referral", b, f"org:{b}"),
+    ]
+    assert await run(pool, requests, configured=False) == ["entitlement", "entitlement"]
+    assert await run(pool, requests, configured=False, suffix="-retry") == [
+        "not eligible",
+        "not eligible",
+    ]
+    for request in requests:
+        [grant] = await grants(pool, request.orgId)
+        assert grant["status"] == "applied"
+        assert grant["audit"] == "reward.applied"
+        assert grant["expires_at"] > datetime.now(UTC)
+        assert json.loads(grant["reward"]) == RULES[request.ruleId]["reward"]

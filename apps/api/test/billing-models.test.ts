@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { aiCalls, auditLog, subscriptions, usageCounters, withOrg } from '@app/db';
+import { aiCalls, auditLog, organization, subscriptions, usageCounters, withOrg } from '@app/db';
 import { eq } from 'drizzle-orm';
 import * as OTPAuth from 'otpauth';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -266,6 +266,36 @@ describe('contracts (operator console)', () => {
     expect(detail.contractPlans.map((p: { id: string }) => p.id)).toEqual(['enterprise']);
   });
 
+  it('only confirmed contract payments convert referrals', async () => {
+    const { org } = await ownerWithOrg();
+    const { org: referrer } = await ownerWithOrg();
+    await db.update(organization).set({ referredBy: referrer }).where(eq(organization.id, org));
+    const contract = {
+      planId: 'enterprise',
+      currency: 'USD',
+      contractRef: 'PO-1',
+      periodStart: start.toISOString(),
+      periodEnd: end.toISOString(),
+    };
+    const conversions = () =>
+      withOrg(db, org, (tx) =>
+        tx.select().from(auditLog).where(eq(auditLog.action, 'billing.referral.converted')),
+      );
+    env.FLAGS_ON.push('referrals', 'rewards');
+    try {
+      expect((await put(org, { ...contract, paidAmount: 1.001 })).statusCode).toBe(400);
+      expect((await put(org, contract)).statusCode).toBe(204);
+      started.push(`billing-contract-${org}-${end.getTime()}`);
+      expect(await conversions()).toHaveLength(0);
+      expect((await put(org, { ...contract, paidAmount: 12.5 })).statusCode).toBe(204);
+      expect(await conversions()).toMatchObject([
+        { target: `manual:contract-${org}-${end.getTime()}-paid` },
+      ]);
+    } finally {
+      env.FLAGS_ON.splice(-2);
+    }
+  });
+
   it('only manual, and never next to an active provider subscription (no double billing)', async () => {
     const { org } = await ownerWithOrg();
     const contract = {
@@ -501,7 +531,7 @@ describe('prepaid credit packs (flag billing-credits)', () => {
     };
     for (const type of ['checkout.session.completed', 'checkout.session.async_payment_succeeded']) {
       const [event] = await deliver(type, session);
-      expect(event).not.toHaveProperty('amount');
+      expect(event?.amount).toBe(session.amount_total); // payment for referrals, not the grant
       expect([event]).toMatchObject([
         {
           type: 'credits.purchased',

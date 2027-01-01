@@ -132,7 +132,7 @@ const schema = z
     /** Shared with the worker: it asks /internal/rewards to apply money rewards through the
      * billing provider (docs/growth.md). Empty = route off; such rewards wait for operators. */
     INTERNAL_API_TOKEN: z.string().optional(),
-    /** Connect Dub Partners instead of Stripe-native referrals (docs/growth.md); empty = native. */
+    /** Connect Dub Partners instead of native referrals (docs/growth.md); empty = native. */
     DUB_API_KEY: z.string().optional(),
     /** Only for tests; empty = https://api.dub.co. */
     DUB_API_URL: z.union([z.url(), z.literal('')]).optional(),

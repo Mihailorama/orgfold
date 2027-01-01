@@ -31,6 +31,7 @@ import {
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { entitlementsOf, type LimitOverrides, llmSpend } from '../billing/entitlements.ts';
+import { fromMinor, toMinor } from '../billing/money.ts';
 import { type Limit, plans } from '../billing/plans.ts';
 import { providerOf } from '../billing/registry.ts';
 import { db } from '../db.ts';
@@ -47,7 +48,7 @@ import {
   requireOperator,
   WithReason,
 } from './admin-common.ts';
-import { costCurrencies } from './billing.ts';
+import { costCurrencies, recordBillingEvent } from './billing.ts';
 
 const PAID = ['active', 'past_due'] as ('active' | 'past_due')[];
 
@@ -615,7 +616,13 @@ export const adminOrgRoutes: FastifyPluginAsyncZod = async (app) => {
     contractRef: z.string().trim().min(1).max(200),
     periodStart: z.iso.datetime(),
     periodEnd: z.iso.datetime(),
+    paidAmount: z.number().nonnegative().max(1e9).optional(),
   })
+    .refine(
+      (b) =>
+        b.paidAmount === undefined ||
+        fromMinor(toMinor(b.paidAmount, b.currency), b.currency) === b.paidAmount,
+    )
     .refine((b) => Date.parse(b.periodStart) < Date.parse(b.periodEnd), 'periodEnd before start')
     // A period that already ended would never get its past_due timer (it runs before commit).
     .refine((b) => Date.parse(b.periodEnd) > Date.now(), 'periodEnd must be in the future');
@@ -636,7 +643,7 @@ export const adminOrgRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!contractOf(b.planId, b.currency)) {
         throw httpError(400, `${b.planId} has no manual contract price in ${b.currency}`);
       }
-      await withOrg(db, id, async (tx) => {
+      const contract = await withOrg(db, id, async (tx) => {
         const [org] = await tx
           .select()
           .from(organization)
@@ -671,7 +678,21 @@ export const adminOrgRoutes: FastifyPluginAsyncZod = async (app) => {
         // Before commit: Temporal down = no contract. A timer whose row then rolls back finds no
         // matching period at its end and does nothing.
         await startContractPeriod({ orgId: id, periodEnd: row.currentPeriodEnd.toISOString() });
+        return row;
       });
+      // A signed contract alone says nothing about payment. One receipt per paid period.
+      if (b.paidAmount) {
+        await recordBillingEvent({
+          type: 'payment.succeeded',
+          provider: contract.provider,
+          contour: contract.contour,
+          eventId: `contract-${id}-${contract.currentPeriodEnd.getTime()}-paid`,
+          orgId: id,
+          occurredAt: contract.updatedAt.toISOString(),
+          amount: toMinor(b.paidAmount, b.currency),
+          currency: b.currency,
+        });
+      }
       return reply.code(204).send(null);
     },
   );

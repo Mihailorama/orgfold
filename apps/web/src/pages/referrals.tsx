@@ -28,7 +28,7 @@ export function ReferralsPage() {
     <PageContainer width="narrow">
       <PageHeader
         title="Referrals"
-        description="Share your link. A new organization that signs up with it gets a discount on its first payment; your organization gets a credit once it pays."
+        description="Share your link. Both organizations can earn a reward when the new organization makes its first payment."
       />
       {referral.isError ? (
         <p className="text-sm text-muted-foreground">Referrals are not available.</p>

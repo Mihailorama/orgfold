@@ -1,7 +1,6 @@
-// Referrals (docs/growth.md): link, attribution at sign-up, self-referral, checkout discount, the
-// invoice.paid conversion and the referrer's reward; Dub Partners with a mocked fetch.
+// Native referrals need no payment adapter. Stripe and Dub are optional connector tests.
 import { randomUUID } from 'node:crypto';
-import { organization, subscriptions, user, withOrg } from '@app/db';
+import { auditLog, organization, subscriptions, user, withOrg } from '@app/db';
 import { WorkflowNotFoundError } from '@temporalio/client';
 import { eq } from 'drizzle-orm';
 import Stripe from 'stripe';
@@ -10,8 +9,10 @@ import { buildApp } from '../src/app.ts';
 import { plans } from '../src/billing/plans.ts';
 import { attachReferral, checkoutReferral, onReferralEvent } from '../src/billing/referrals.ts';
 import { providerFor } from '../src/billing/registry.ts';
+import { rewards } from '../src/billing/rewards.ts';
 import { db, pool } from '../src/db.ts';
 import { allowedOrigins, env } from '../src/env.ts';
+import { recordBillingEvent } from '../src/routes/billing.ts';
 import { closeTemporal, rewardWorkflowId, temporal } from '../src/temporal.ts';
 import { signUp as codeSignUp } from './sign-in.ts';
 
@@ -19,7 +20,13 @@ const app = await buildApp();
 const origin = allowedOrigins[0]!;
 const ip = () => `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 250)).join('.')}`;
 const flags = (...on: string[]) => env.FLAGS_ON.splice(0, env.FLAGS_ON.length, ...on);
+const stripeKeys = {
+  STRIPE_SECRET_KEY: env.STRIPE_SECRET_KEY,
+  STRIPE_WEBHOOK_SECRET: env.STRIPE_WEBHOOK_SECRET,
+};
 afterEach(() => {
+  Object.assign(env, stripeKeys);
+  if (rewards.referral) delete rewards.referral.couponId;
   flags();
   env.DUB_API_KEY = undefined;
   vi.restoreAllMocks();
@@ -54,14 +61,17 @@ const workflowExists = async (id: string) =>
     .then(() => true)
     .catch((err) => (err instanceof WorkflowNotFoundError ? false : Promise.reject(err)));
 
-describe('native referrals (Stripe promotion codes)', () => {
+describe('native referrals', () => {
   it('flag off: no referral page and no attribution', async () => {
     const owner = await signUp();
     await createOrg(owner);
     expect((await getReferral(owner)).statusCode).toBe(404);
   });
 
-  it('link -> sign-up -> org attributed -> discounted checkout -> paid invoice rewards the referrer', async () => {
+  it('link -> sign-up -> first payment starts both rewards without a payment provider', async () => {
+    env.STRIPE_SECRET_KEY = env.STRIPE_WEBHOOK_SECRET = undefined;
+    expect(() => providerFor('en')).toThrow();
+    expect(rewards.referral?.couponId).toBeUndefined();
     flags('referrals', 'rewards');
     const referrer = await signUp();
     const a = await createOrg(referrer);
@@ -73,7 +83,79 @@ describe('native referrals (Stripe promotion codes)', () => {
     const referred = await signUp(code);
     const b = await createOrg(referred);
     expect(await referredBy(b)).toBe(a);
-    expect(await checkoutReferral(b)).toEqual({ promotionCode: code, referrerOrgId: a });
+    expect(await checkoutReferral(b)).toBeUndefined();
+    const rewardId = rewardWorkflowId({ orgId: a, ruleId: 'referral', subject: b });
+    const welcomeId = rewardWorkflowId({ orgId: b, ruleId: 'referral-welcome', subject: b });
+    const payment = {
+      type: 'payment.succeeded' as const,
+      orgId: b,
+      eventId: randomUUID(),
+      provider: 'manual',
+      contour: 'en',
+      occurredAt: new Date().toISOString(),
+      currency: 'USD',
+      amount: 100,
+    };
+    await onReferralEvent({ ...payment, type: 'payment.failed' });
+    await onReferralEvent({ ...payment, amount: 0 });
+    await onReferralEvent({ ...payment, type: 'credits.purchased', amount: 0 });
+    expect(await workflowExists(rewardId)).toBe(false);
+    expect(await workflowExists(welcomeId)).toBe(false);
+
+    await recordBillingEvent(payment);
+    for (const id of [rewardId, welcomeId]) expect(await workflowExists(id)).toBe(true);
+    await recordBillingEvent(payment); // same receipt
+    await recordBillingEvent({ ...payment, eventId: randomUUID() }); // next period
+    const conversions = await withOrg(db, b, (tx) =>
+      tx
+        .select({ target: auditLog.target })
+        .from(auditLog)
+        .where(eq(auditLog.action, 'billing.referral.converted')),
+    );
+    expect(conversions).toEqual([{ target: `manual:${payment.eventId}` }]);
+  });
+
+  it('counts a paid credit pack without a subscription or a provider adapter', async () => {
+    flags('referrals', 'rewards');
+    const owner = await signUp();
+    const a = await createOrg(owner);
+    const code = new URL((await getReferral(owner)).json().link).searchParams.get('ref')!;
+    const b = await createOrg(await signUp(code));
+    await onReferralEvent({
+      provider: 'other',
+      contour: 'private',
+      eventId: randomUUID(),
+      customerId: 'customer',
+      type: 'credits.purchased',
+      orgId: b,
+      occurredAt: new Date().toISOString(),
+    });
+    expect(
+      await workflowExists(rewardWorkflowId({ orgId: a, ruleId: 'referral', subject: b })),
+    ).toBe(true);
+    expect(
+      await workflowExists(rewardWorkflowId({ orgId: b, ruleId: 'referral-welcome', subject: b })),
+    ).toBe(true);
+  });
+
+  it('Stripe connector: optional promotion, first invoice, refund and same payer', async () => {
+    flags('referrals', 'rewards');
+    const owner = await signUp();
+    const a = await createOrg(owner);
+    const code = new URL((await getReferral(owner)).json().link).searchParams.get('ref')!;
+    const b = await createOrg(await signUp(code));
+    expect(await checkoutReferral(b)).toBeUndefined();
+    const couponId = 'co_example_referral';
+    rewards.referral!.couponId = couponId;
+    expect(await checkoutReferral(b)).toEqual({ promotionCode: code, referrerOrgId: a, couponId });
+    expect(
+      await providerFor('en').createPromotionCode!({
+        code,
+        couponId,
+        referrerOrgId: a,
+        key: `referral-${code}`,
+      }),
+    ).toBeTruthy();
     // stripe-mock accepts the session with the promotion code and the referrer in metadata.
     const checkout = await providerFor('en').checkout!({
       orgId: b,
@@ -107,7 +189,7 @@ describe('native referrals (Stripe promotion codes)', () => {
           currency: 'usd',
           billing_reason: reason,
           customer,
-          parent: { subscription_details: { metadata: { orgId: b, referrerOrgId: a } } },
+          parent: { subscription_details: { metadata: { orgId: b } } },
         },
       },
     });
@@ -123,15 +205,15 @@ describe('native referrals (Stripe promotion codes)', () => {
         ip: '',
       });
     };
-    // The first invoice never converts (paid once, refund-and-leave); the second paid period
-    // does, with an amount (a $0 trial first invoice is no obstacle).
-    const created = await events(invoice(2900, 'subscription_create'));
-    expect(created.map((e) => e.type)).toEqual(['payment.succeeded']);
-    expect((await events(invoice(0))).map((e) => e.type)).toEqual(['payment.succeeded']);
-    const paid = await events(invoice(2900));
-    expect(paid.map((e) => e.type)).toEqual(['payment.succeeded', 'referral.converted']);
-    for (const e of paid) await onReferralEvent(e);
     const rewardId = rewardWorkflowId({ orgId: a, ruleId: 'referral', subject: b });
+    const [zero] = await events(invoice(0));
+    await onReferralEvent(zero!);
+    expect(await workflowExists(rewardId)).toBe(false);
+    // No promotion metadata or special renewal event is needed.
+    const paid = await events(invoice(2900, 'subscription_create'));
+    expect(paid.map((e) => e.type)).toEqual(['payment.succeeded']);
+    expect((await events(invoice(2900))).map((e) => e.type)).toEqual(['payment.succeeded']);
+    await onReferralEvent(paid[0]!);
     expect(await workflowExists(rewardId)).toBe(true);
 
     // A refund or dispute cancels the reward while it waits out its hold.
@@ -140,16 +222,24 @@ describe('native referrals (Stripe promotion codes)', () => {
       object: 'event',
       type: 'charge.refunded',
       created: Math.floor(Date.now() / 1000),
-      data: { object: { id: 'ch_1', object: 'charge', customer: 'cus_b' } },
+      data: {
+        object: {
+          id: 'ch_1',
+          object: 'charge',
+          customer: 'cus_b',
+          metadata: { kind: 'credits', orgId: b },
+        },
+      },
     };
-    expect(Array.isArray(await events(refund))).toBe(true); // maps through the subscriptions
-    await onReferralEvent({ ...paid[1]!, eventId: 'evt_refund', type: 'referral.voided' });
+    const [voided] = await events(refund);
+    expect(voided).toMatchObject({ type: 'referral.voided', orgId: b });
+    await onReferralEvent(voided!);
     const run = await (await temporal()).workflow.getHandle(rewardId).describe();
     expect(run.status.name).toBe('TERMINATED');
 
     // Same payer: a paying referrer whose saved card is the referred customer's (stripe-mock
     // returns the same card for every customer) gets nothing.
-    const c = await createOrg(await signUp());
+    const c = await createOrg(await signUp(code));
     await withOrg(db, a, (tx) =>
       tx.insert(subscriptions).values({
         orgId: a,
@@ -191,7 +281,7 @@ describe('native referrals (Stripe promotion codes)', () => {
 
 describe('Dub Partners (DUB_API_KEY)', () => {
   it('links, leads and sales go to Dub', async () => {
-    flags('referrals');
+    flags('referrals', 'rewards');
     env.DUB_API_KEY = 'dub_test';
     const calls: { url: string; body: Record<string, unknown> }[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -235,8 +325,33 @@ describe('Dub Partners (DUB_API_KEY)', () => {
     });
     expect(calls.at(-1)).toMatchObject({
       url: 'https://api.dub.co/track/sale',
-      body: { customerExternalId: b, amount: 2900, currency: 'usd', invoiceId: 'in_1' },
+      body: {
+        customerExternalId: b,
+        amount: 2900,
+        currency: 'usd',
+        invoiceId: 'in_1',
+        paymentProcessor: 'stripe',
+      },
     });
+    await onReferralEvent({
+      provider: 'manual',
+      contour: 'en',
+      eventId: 'evt_manual',
+      type: 'payment.succeeded',
+      orgId: b,
+      occurredAt: new Date().toISOString(),
+      amount: 3500,
+      currency: 'EUR',
+    });
+    expect(calls.at(-1)?.body).toMatchObject({
+      customerExternalId: b,
+      paymentProcessor: 'custom',
+      amount: 3500,
+      invoiceId: 'evt_manual',
+    });
+    expect(
+      await workflowExists(rewardWorkflowId({ orgId: b, ruleId: 'referral-welcome', subject: b })),
+    ).toBe(false);
   });
 
   it('a Dub outage fails neither the referral page nor the billing webhook', async () => {
