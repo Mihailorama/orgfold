@@ -54,7 +54,7 @@ export type LegalConfig = {
   processorsByContract?: boolean;
 };
 type Component = { id: string; tier: string };
-type Answers = { components?: Record<string, { mode?: string }> };
+type Answers = { components?: Record<string, { mode?: string; BILLING_CONTOUR?: string }> };
 type Plans = { plans: Record<string, { prices?: Record<string, unknown> }> };
 
 export type Section = {
@@ -86,14 +86,19 @@ export function inUse(
   components: Component[],
   env: Record<string, string | undefined>,
   answers?: Answers,
+  contours?: Record<string, { provider: string }>,
 ): boolean {
   if (p.env?.length && p.env.every((k) => Boolean(env[k]))) return true;
   const c = components.find((x) => x.id === p.component);
   if (!c) return false;
-  const mode = answers?.components?.[c.id]?.mode;
+  const { mode, BILLING_CONTOUR } = answers?.components?.[c.id] ?? {};
   if (p.env?.length && !p.modes) return false; // browser only
   if (!mode) return c.tier === 'core' && !p.modes;
-  return p.modes ? p.modes.includes(mode) : mode !== 'skip';
+  if (p.modes) return p.modes.includes(mode);
+  // Manual invoicing alone activates neither payments nor referral processing.
+  if (c.id === 'billing' && BILLING_CONTOUR && contours?.[BILLING_CONTOUR]?.provider === 'manual')
+    return false;
+  return mode !== 'skip';
 }
 
 /** The text a lock hash covers: everything but the generated lists of tools in use. */

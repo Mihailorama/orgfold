@@ -51,6 +51,13 @@ const models = JSON.parse(read('config/ai-models.json'));
 const billingContours = JSON.parse(read('config/plans.json')).contours;
 const billingProvider = (ca) => billingContours[ca?.BILLING_CONTOUR]?.provider;
 const billingLabels = byId.billing.providers;
+export function billingLabel(id, contours = billingContours) {
+  const { provider } = contours[id];
+  const label = billingLabels[provider];
+  return Object.values(contours).filter((c) => c.provider === provider).length > 1
+    ? `${label} (${id})`
+    : label;
+}
 function stripeWebhook(a, env) {
   const port = env.HTTPS_PORT || '443';
   return `Stripe webhook: https://${a.domain}${port === '443' ? '' : `:${port}`}/api/billing/webhooks/stripe`;
@@ -630,7 +637,7 @@ export function installationReview({ a, current, next, serverMiB, serverVcpus, d
   const connected = components
     .filter((c) => modeOf(a, c) === 'connect')
     .map((c) =>
-      c.id === 'billing' ? `${c.title} (${billingLabels[billingProvider(next)]})` : c.title,
+      c.id === 'billing' ? `${c.title} (${billingLabel(next.BILLING_CONTOUR)})` : c.title,
     );
   const previous = modesOf(current.STACK_MODES);
   const removed = components
@@ -946,6 +953,8 @@ function verify(a, env, { org, mail }) {
     if (!cmd) continue;
     if (c.id === 'smtp' && !mail)
       console.log('  skipped smtp       no test mail (--mail sends one)');
+    else if (c.id === 'billing')
+      checks.push([c.id, `${cmd} - ${q(a.components.billing.BILLING_CONTOUR ?? '')}`]);
     else checks.push([c.id, c.id === 'llm' && org ? `${cmd} ${q(org)}` : cmd]);
   }
   let failed = 0;
@@ -1037,9 +1046,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
         const label = (value) => ({
           value,
           label:
-            f.key === 'BILLING_CONTOUR'
-              ? billingLabels[billingContours[value].provider]
-              : (PROVIDER_LABEL[value] ?? value),
+            f.key === 'BILLING_CONTOUR' ? billingLabel(value) : (PROVIDER_LABEL[value] ?? value),
         });
         const initial = ca[f.key] ?? f.default?.replace(/\{(\w+)\}/g, (_, k) => ca[k] ?? '');
         ca[f.key] = list
@@ -1674,7 +1681,7 @@ export function summary(a, env, release) {
   for (const c of catalog.filter((c) => c.available !== false)) {
     if (c.id === 'billing' && modeOf(a, c) === 'connect') {
       const provider = billingProvider(a.components.billing);
-      by.connect.push(`  ${c.id.padEnd(10)} ${billingLabels[provider]}`);
+      by.connect.push(`  ${c.id.padEnd(10)} ${billingLabel(a.components.billing.BILLING_CONTOUR)}`);
       if (provider === 'stripe') by.connect.push(`  ${stripeWebhook(a, env)}`);
       continue;
     }

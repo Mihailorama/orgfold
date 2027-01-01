@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { checkComponents } from './check-components.mjs';
 import { docmostMail, solidtimeMail } from './company-mail.mjs';
 import {
+  billingLabel,
   catalog,
   checkPlan,
   command,
@@ -558,6 +559,7 @@ case "$command" in
   *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
   *'backup pgbackrest check'*) echo check-backup >> "$ORGFOLD_TEST_DIR/trace";;
   *'api/src api node --input-type=module-typescript'*)
+    case "$command" in *" - 'en'") ;; *) exit 1 ;; esac
     cmp - apps/api/src/billing-selfcheck.ts
     echo check-billing >> "$ORGFOLD_TEST_DIR/trace";;
   *'tar -'*'-C "$scratch"'*) sh -c "$command";;
@@ -1475,6 +1477,17 @@ test('ORGFOLD-167: setup asks for Stripe secrets only on the Stripe contour', ()
   assert.match(validateAnswers(a).join(), /BILLING_CONTOUR/);
 });
 
+test('billing labels distinguish contours sharing a provider', () => {
+  const contours = {
+    us: { provider: 'stripe' },
+    eu: { provider: 'stripe' },
+    offline: { provider: 'manual' },
+  };
+  assert.equal(billingLabel('us', contours), 'Stripe (us)');
+  assert.equal(billingLabel('eu', contours), 'Stripe (eu)');
+  assert.equal(billingLabel('offline', contours), 'Manual only');
+});
+
 test('ORGFOLD-167: verify reads Stripe prices and signs a no-op webhook without leaking errors', () => {
   const probe = readFileSync('apps/api/src/billing-selfcheck.ts', 'utf8');
   const fixture = `
@@ -1495,8 +1508,8 @@ test('ORGFOLD-167: verify reads Stripe prices and signs a no-op webhook without 
       return Response.json({ received: events.length });
     };
   `;
-  const run = (env) => {
-    const result = spawnSync(process.execPath, ['--input-type=module-typescript'], {
+  const run = (env, expected = env.BILLING_CONTOUR) => {
+    const result = spawnSync(process.execPath, ['--input-type=module-typescript', '-', expected], {
       cwd: 'apps/api/src',
       input: fixture + probe,
       encoding: 'utf8',
@@ -1510,6 +1523,8 @@ test('ORGFOLD-167: verify reads Stripe prices and signs a no-op webhook without 
   assert.equal(run({ ...stripe, STRIPE_SECRET_KEY: 'sk_test_invalid' }), 1);
   assert.equal(run({ ...stripe, STRIPE_WEBHOOK_SECRET: 'whsec_invalid' }), 1);
   assert.equal(run({ BILLING_CONTOUR: 'manual' }), 0);
+  assert.equal(run({ BILLING_CONTOUR: 'manual' }, 'en'), 1);
+  assert.equal(run(stripe, 'manual'), 1);
 });
 
 test('ORGFOLD-86: the wizard connects off-site S3 and preserves the repository key', () => {

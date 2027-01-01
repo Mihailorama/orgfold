@@ -88,6 +88,22 @@ test('a browser tool is in use with its env; a server tool with its component', 
   assert.equal(inUse(app, components, {}), true); // core
 });
 
+test('manual billing omits payment and referral processors from privacy and cookies', () => {
+  const contours = { ...plans.contours, offline: plans.contours.manual };
+  const docs = (BILLING_CONTOUR, catalog = config) => {
+    const answers = { components: { billing: { mode: 'connect', BILLING_CONTOUR } } };
+    const used = catalog.processors.filter((p) => inUse(p, components, {}, answers, contours));
+    return legalDocs(catalog, used, plans);
+  };
+  for (const id of ['manual', 'offline']) {
+    const { privacy, cookies } = docs(id);
+    assert.doesNotMatch(JSON.stringify([privacy, cookies]), /Stripe|Dub Partners/);
+  }
+  assert.match(JSON.stringify(docs('en').privacy), /Stripe/);
+  const referrals = withOverride(config, '{"processors":[{"id":"dub","modes":["connect"]}]}');
+  assert.match(JSON.stringify(docs('manual', referrals).cookies), /Dub Partners/);
+});
+
 test('refund terms follow the pricing models; the cookie policy lists only tools in use', () => {
   assert.ok(pricingModels(plans).has('flat'));
   const contract = {

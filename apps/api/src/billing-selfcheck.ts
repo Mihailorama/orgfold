@@ -5,7 +5,8 @@ import { contour } from './billing/plans.ts';
 // ORGFOLD-167: run inside the API container. Never print provider responses or SDK errors.
 async function check() {
   const { BILLING_CONTOUR, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, PORT } = process.env;
-  const { provider } = contour(BILLING_CONTOUR ?? '');
+  if (!BILLING_CONTOUR || BILLING_CONTOUR !== process.argv[2]) return false;
+  const { provider } = contour(BILLING_CONTOUR);
   if (provider === 'manual') return !STRIPE_SECRET_KEY && !STRIPE_WEBHOOK_SECRET;
   if (provider !== 'stripe' || !STRIPE_SECRET_KEY || !STRIPE_WEBHOOK_SECRET) return false;
 

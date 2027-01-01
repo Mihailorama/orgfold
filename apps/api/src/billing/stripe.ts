@@ -149,9 +149,9 @@ export function stripeProvider(opts: {
       await stripe.subscriptions.update(sub.providerSubscriptionId, { cancel_at_period_end: true });
     },
 
-    // Test-mode keys (sk_test_...) see their objects under /test in the dashboard.
+    // Both standard and restricted test keys use the test dashboard.
     dashboardUrl(sub) {
-      const base = `https://dashboard.stripe.com${opts.secretKey.startsWith('sk_test_') ? '/test' : ''}`;
+      const base = `https://dashboard.stripe.com${/^[sr]k_test_/.test(opts.secretKey) ? '/test' : ''}`;
       if (sub.providerSubscriptionId) return `${base}/subscriptions/${sub.providerSubscriptionId}`;
       return sub.customerId ? `${base}/customers/${sub.customerId}` : null;
     },

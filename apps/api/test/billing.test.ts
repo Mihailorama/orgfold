@@ -7,9 +7,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { buildApp } from '../src/app.ts';
 import { auth } from '../src/auth.ts';
 import { billingPeriod, entitlementsOf, type Subscription } from '../src/billing/entitlements.ts';
-import { plans } from '../src/billing/plans.ts';
+import { parsePlans, plans } from '../src/billing/plans.ts';
+import { stripeProvider } from '../src/billing/stripe.ts';
 import { db, pool } from '../src/db.ts';
 import { allowedOrigins, env } from '../src/env.ts';
+import { paymentsConnected } from '../src/routes/admin-stack.ts';
 import { costCurrency } from '../src/routes/billing.ts';
 import { billingWorkflowId, closeTemporal, temporal } from '../src/temporal.ts';
 import { signUp as codeSignUp } from './sign-in.ts';
@@ -147,7 +149,33 @@ describe('plans and entitlements', () => {
     expect(entitlementsOf(free).llmSpendLimit('USD')).toBe(1);
   });
 
-  it('config is consistent with the AI model registry and the contours', () => {
+  it('the stack checklist requires Stripe keys only for Stripe billing', () => {
+    expect(paymentsConnected({ BILLING_CONTOUR: 'manual' })).toBe(true);
+    const stripe = { BILLING_CONTOUR: 'en', STRIPE_SECRET_KEY: 'sk_test_local_fixture' };
+    expect(paymentsConnected(stripe)).toBe(false);
+    expect(paymentsConnected({ ...stripe, STRIPE_WEBHOOK_SECRET: 'whsec_local_fixture' })).toBe(
+      true,
+    );
+  });
+
+  it('dashboard links follow test and live mode for restricted and standard keys', () => {
+    for (const prefix of ['rk', 'sk']) {
+      for (const mode of ['test', 'live']) {
+        const provider = stripeProvider({
+          contour: 'en',
+          secretKey: `${prefix}_${mode}_local_fixture`,
+          webhookSecret: 'whsec_local_fixture',
+        });
+        const base = `https://dashboard.stripe.com${mode === 'test' ? '/test' : ''}`;
+        expect(provider.dashboardUrl(sub({ customerId: 'cus_1' }))).toBe(`${base}/customers/cus_1`);
+        expect(provider.dashboardUrl(sub({ providerSubscriptionId: 'sub_1' }))).toBe(
+          `${base}/subscriptions/sub_1`,
+        );
+      }
+    }
+  });
+
+  it('config is consistent with the AI model registry', () => {
     const models = JSON.parse(
       readFileSync(new URL('../../../config/ai-models.json', import.meta.url), 'utf8'),
     );
@@ -161,14 +189,22 @@ describe('plans and entitlements', () => {
         expect(plan.limits.llmSpendMonthly[cur], `${id} LLM limit in ${cur}`).toBeDefined();
         expect(plan.llmSpendMax[cur]! >= plan.limits.llmSpendMonthly[cur]!).toBe(true);
       }
-      if (id === plans.defaultPlan) continue;
-      for (const c of Object.values(plans.contours)) {
+    }
+  });
+
+  const fixture = parsePlans(
+    readFileSync(new URL('./fixtures/plans.json', import.meta.url), 'utf8'),
+  );
+  it.each([plans, fixture])('checks Stripe IDs except for manual contracts (%#)', (config) => {
+    for (const [id, plan] of Object.entries(config.plans)) {
+      if (id === config.defaultPlan) continue;
+      for (const c of Object.values(config.contours)) {
         for (const cur of c.currencies) {
           const price = plan.prices[cur];
           expect(price, `${id} price in ${cur}`).toBeDefined();
-          // Stripe charges a price object.
-          if (c.provider === 'stripe') {
-            for (const part of price!) expect(part.providerPriceId).toBeTruthy();
+          for (const part of price!) {
+            const provider = part.model === 'contract' ? part.provider : c.provider;
+            if (provider === 'stripe') expect(part.providerPriceId).toBeTruthy();
           }
         }
       }
