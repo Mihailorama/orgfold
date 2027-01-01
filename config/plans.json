@@ -7,6 +7,10 @@
     "en": {
       "provider": "stripe",
       "currencies": ["USD", "EUR"]
+    },
+    "manual": {
+      "provider": "manual",
+      "currencies": ["USD", "EUR"]
     }
   },
   "plans": {

@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
+import { plans } from '../billing/plans.ts';
 import { db, pool } from '../db.ts';
 import { env, stackVersion } from '../env.ts';
 import { isEnabled } from '../flags.ts';
@@ -34,6 +35,7 @@ import {
   iso,
   requireOperator,
 } from './admin-common.ts';
+import { contractPlans } from './admin-orgs.ts';
 
 /**
  * The company's stack in the operator console (docs/admin.md "Stack"): every component of
@@ -178,6 +180,17 @@ const toPlan = (p: PlanRow): z.infer<typeof Plan> => ({
   approvedAt: iso(p.approvedAt),
   appliedAt: iso(p.appliedAt),
 });
+
+export function paymentsConnected(
+  config: Pick<typeof env, 'BILLING_CONTOUR' | 'STRIPE_SECRET_KEY' | 'STRIPE_WEBHOOK_SECRET'>,
+  hasContracts = contractPlans.length > 0,
+) {
+  const provider = plans.contours[config.BILLING_CONTOUR]?.provider;
+  return (
+    (provider === 'manual' && hasContracts) ||
+    (provider === 'stripe' && Boolean(config.STRIPE_SECRET_KEY && config.STRIPE_WEBHOOK_SECRET))
+  );
+}
 
 /** STACK_MODES=postgres:install,smtp:connect,... (written by scripts/infra.mjs). */
 export function parseModes(raw: string | undefined) {
@@ -388,7 +401,7 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           name: env.APP_NAME,
           address: new URL(env.BETTER_AUTH_URL).origin,
           mailFrom: env.MAIL_FROM ?? null,
-          paymentsConnected: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
+          paymentsConnected: paymentsConnected(env),
         },
         reported: modes.size > 0,
         releaseVersion: ReleaseVersion.safeParse(release).data ?? null,

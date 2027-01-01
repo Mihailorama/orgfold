@@ -33,9 +33,11 @@ export function providerFor(contourId: string, id = contour(contourId).provider)
   return p;
 }
 
-/** Contour whose provider has this id (webhook URLs name the provider, not the contour). */
+/** Webhook URLs name only the provider. Prefer the deployment's selection when it matches. */
 export const contourOfProvider = (providerId: string) =>
-  Object.entries(plans.contours).find(([, c]) => c.provider === providerId)?.[0];
+  plans.contours[env.BILLING_CONTOUR]?.provider === providerId
+    ? env.BILLING_CONTOUR
+    : Object.entries(plans.contours).find(([, c]) => c.provider === providerId)?.[0];
 
 /** The provider of an existing subscription. */
 export const providerOf = (sub: { contour: string; provider: string }) =>

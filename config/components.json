@@ -1112,9 +1112,37 @@
       "id": "billing",
       "title": "Billing",
       "tier": "optional",
-      "description": "Stripe billing (docs/billing.md)",
-      "modes": ["connect", "skip"],
-      "available": false
+      "group": "base",
+      "plan": false,
+      "ask": "Set up billing?",
+      "description": "Stripe or manual contracts",
+      "modes": ["skip", "connect"],
+      "labels": { "skip": "Skip billing", "connect": "Connect billing" },
+      "providers": { "stripe": "Stripe", "manual": "Manual only" },
+      "connect": [
+        {
+          "key": "BILLING_CONTOUR",
+          "prompt": "Billing provider",
+          "secret": false
+        },
+        {
+          "key": "STRIPE_SECRET_KEY",
+          "provider": "stripe",
+          "prompt": "Stripe secret key",
+          "secret": true,
+          "validate": "^(sk|rk)_(test|live)_[a-zA-Z0-9_]+$"
+        },
+        {
+          "key": "STRIPE_WEBHOOK_SECRET",
+          "provider": "stripe",
+          "prompt": "Stripe webhook signing secret",
+          "secret": true,
+          "validate": "^whsec_[a-zA-Z0-9_]+$"
+        }
+      ],
+      "verify": {
+        "connect": "docker compose exec -T -w /app/apps/api/src api node --input-type=module-typescript"
+      }
     },
     {
       "id": "langfuse",

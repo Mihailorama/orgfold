@@ -9,9 +9,9 @@ Design and alternatives: [ADR 0019](adr/0019-billing.md), pricing models
   `llmSpendMax`; feature flags), prices per currency (one or more components with a pricing
   `model`, see [Pricing models](#pricing-models)) with the provider's price id, and the
   billing **contours** (a contour names one provider and its currencies; the template ships
-  `en` = Stripe in USD/EUR). `PLANS_FILE` (API and worker) points at another file. Versioned
-  with the
-  code; the API and the worker both read it. The web never hard-codes a price: the billing page
+  `en` for Stripe and `manual` for external invoicing, both in USD/EUR).
+  The API and worker both read this versioned file. Set `PLANS_FILE` on both to use another
+  file. The web never hard-codes a price: the billing page
   gets plans and prices from `GET /api/billing`.
 - `subscriptions` table: the organization's current plan, status (`incomplete`, `active`,
   `past_due`, `canceled`), period, provider references and admin-raised LLM limits. A tenant
@@ -267,9 +267,26 @@ Alert `LlmSpendLimitHit` in `infra/otel/alerts.yml` fires when calls are being r
 
 ## Setup per contour
 
-The contour of new subscriptions is `BILLING_CONTOUR` (`en` in the template); an org that already has a
-subscription keeps its contour. Set `AI_CONTOUR` on the API too, so the billing page shows the
-LLM spend in the currencies of your models.
+Choose **Connect billing** during [setup](setup.md) or run `pnpm run infra -- add billing`.
+The wizard sets `BILLING_CONTOUR` for new subscriptions. It leaves plans, prices and existing
+subscriptions alone. Keep the deployed `config/plans.json` in sync with the setup checkout.
+Set `AI_CONTOUR` on the API too, so the billing page shows LLM spend in your models' currencies.
+
+For unattended setup, set `components.billing` in the answers file to
+`{"mode":"connect","BILLING_CONTOUR":"en"}` for Stripe or
+`{"mode":"connect","BILLING_CONTOUR":"manual"}` for **Manual only**.
+Pass Stripe credentials as `KEY=value` lines on stdin with `--yes --secrets-stdin`.
+Setup pipes them into SOPS. Never put them in the answers file or command arguments.
+
+**Skip billing** is the default. It preserves settings managed by hand until you opt in.
+After connecting Stripe through setup, switching to manual or skipping removes the Stripe
+credentials from the deployed environment. Resolve active Stripe subscriptions first.
+Changing the setup choice does not cancel them.
+
+### `manual` for external invoices
+
+**Manual only** needs no key or webhook. Add a [manual contract price](#contract) to the
+relevant plan and currency before assigning the contract in the operator console.
 
 ### `en`: Stripe
 
@@ -282,9 +299,15 @@ LLM spend in the currencies of your models.
    `customer.subscription.created`, `customer.subscription.updated`,
    `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`, and for credit
    packs `checkout.session.completed`, `checkout.session.async_payment_succeeded`.
-4. Env (API; forwarded by `compose.prod.yaml`, set in `deploy/env/<env>.enc.env`):
-   `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (the endpoint's signing secret);
-   leave `STRIPE_API_URL` empty. Signatures are checked with the SDK's `constructEventAsync`.
+4. Choose **Stripe** and enter `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (the endpoint's
+   signing secret) in the hidden prompts. Leave `STRIPE_API_URL` empty. The deployment receipt
+   repeats the webhook URL.
+
+After deployment, `pnpm run infra -- verify` uses the key to list at most one price. A
+restricted key needs read access to prices for this check. The probe then signs an ignored
+event and posts it to the API inside the container. A successful response must report zero
+events. This checks local signature handling without creating a payment or starting a workflow.
+Send a test event from Stripe to check public delivery and the signing secret registered there.
 
 Payment-provider merchant onboarding is outside the template: the merchant entity, the
 provider contract and its review of your site, and any local tax or receipt rules your market

@@ -1,6 +1,6 @@
 import Stripe from 'stripe';
 import { toMinor } from './money.ts';
-import { componentByProviderPriceId, type PriceComponent } from './plans.ts';
+import { componentByProviderPriceId, type PriceComponent, plans } from './plans.ts';
 import { type BillingEvent, type BillingProvider, WebhookRejected } from './provider.ts';
 
 /** Checkout/subscription items: metered prices take no quantity, per-seat prices the seats. */
@@ -48,8 +48,11 @@ export function stripeProvider(opts: {
     if (!orgId || !item) return []; // not created by our checkout
     const known = sub.items.data.map((i) => ({ i, ...componentByProviderPriceId(i.price.id) }));
     const seats = known.find((k) => k.component?.model === 'per_seat')?.i.quantity;
+    // The contour it was bought on: the webhook's own one follows the current BILLING_CONTOUR.
+    const bought = sub.metadata.contour;
     const state = {
       ...base(e, orgId),
+      ...(bought && plans.contours[bought]?.provider === 'stripe' && { contour: bought }),
       planId: known.find((k) => k.planId)?.planId ?? sub.metadata.planId,
       ...(seats !== undefined && { seats }),
       ...(sub.metadata.contractRef && { contractRef: sub.metadata.contractRef }),
@@ -84,6 +87,7 @@ export function stripeProvider(opts: {
       const metadata = {
         orgId: input.orgId,
         planId: input.planId,
+        contour: opts.contour,
         ...(input.referral && { referrerOrgId: input.referral.referrerOrgId }),
       };
       // The referrer's promotion code: Stripe applies it only to a first-time customer.
@@ -149,9 +153,9 @@ export function stripeProvider(opts: {
       await stripe.subscriptions.update(sub.providerSubscriptionId, { cancel_at_period_end: true });
     },
 
-    // Test-mode keys (sk_test_...) see their objects under /test in the dashboard.
+    // Both standard and restricted test keys use the test dashboard.
     dashboardUrl(sub) {
-      const base = `https://dashboard.stripe.com${opts.secretKey.startsWith('sk_test_') ? '/test' : ''}`;
+      const base = `https://dashboard.stripe.com${/^[sr]k_test_/.test(opts.secretKey) ? '/test' : ''}`;
       if (sub.providerSubscriptionId) return `${base}/subscriptions/${sub.providerSubscriptionId}`;
       return sub.customerId ? `${base}/customers/${sub.customerId}` : null;
     },

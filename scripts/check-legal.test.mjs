@@ -88,6 +88,60 @@ test('a browser tool is in use with its env; a server tool with its component', 
   assert.equal(inUse(app, components, {}), true); // core
 });
 
+test('Dub follows referral availability independently of the billing contour', () => {
+  const dub = config.processors.find((p) => p.id === 'dub');
+  const key = { SITE_DUB_CONFIGURED: '1' };
+  const enabled = { ...key, FLAGS_ON: 'other, referrals' };
+  for (const BILLING_CONTOUR of ['manual', 'en']) {
+    const answers = { components: { billing: { mode: 'connect', BILLING_CONTOUR } } };
+    const active = (env) => inUse(dub, components, env, answers, plans.contours);
+    assert.equal(active(enabled), true);
+    assert.equal(active({ FLAGS_ON: 'referrals' }), false);
+    assert.equal(active(key), false);
+    assert.equal(active({ ...key, POSTHOG_KEY: '1' }), true);
+    assert.equal(active({ ...key, POSTHOG_KEY: '1', FLAGS_OFF: 'referrals' }), false);
+    assert.equal(active({ ...enabled, FLAGS_OFF: 'referrals' }), true);
+    const used = config.processors.filter((p) =>
+      inUse(p, components, enabled, answers, plans.contours),
+    );
+    const { privacy, cookies } = legalDocs(config, used, plans);
+    for (const page of [privacy, cookies]) {
+      assert.match(JSON.stringify(page), /Dub Partners/);
+      if (BILLING_CONTOUR === 'manual') assert.doesNotMatch(JSON.stringify(page), /Stripe/);
+    }
+  }
+  assert.equal(inUse(dub, components, enabled), true);
+  const posthogOn = { components: { analytics: { mode: 'connect' } } };
+  assert.equal(inUse(dub, components, key, posthogOn), true);
+  assert.equal(inUse(dub, components, { DUB_API_KEY: '1', FLAGS_ON: 'referrals' }), true);
+});
+
+test('Stripe keys set by hand are disclosed while setup skips billing', () => {
+  const stripe = config.processors.find((p) => p.id === 'stripe');
+  const byHand = { SITE_STRIPE_CONFIGURED: '1' };
+  for (const BILLING_CONTOUR of [undefined, 'manual']) {
+    const skipped = { components: { billing: { mode: 'skip', BILLING_CONTOUR } } };
+    assert.equal(inUse(stripe, components, {}, skipped, plans.contours), false);
+    assert.equal(inUse(stripe, components, byHand, skipped, plans.contours), true);
+  }
+});
+
+test('manual billing omits payment and referral processors from privacy and cookies', () => {
+  const contours = { ...plans.contours, offline: plans.contours.manual };
+  const docs = (BILLING_CONTOUR, catalog = config) => {
+    const answers = { components: { billing: { mode: 'connect', BILLING_CONTOUR } } };
+    const used = catalog.processors.filter((p) => inUse(p, components, {}, answers, contours));
+    return legalDocs(catalog, used, plans);
+  };
+  for (const id of ['manual', 'offline']) {
+    const { privacy, cookies } = docs(id);
+    assert.doesNotMatch(JSON.stringify([privacy, cookies]), /Stripe|Dub Partners/);
+  }
+  assert.match(JSON.stringify(docs('en').privacy), /Stripe/);
+  const referrals = withOverride(config, '{"processors":[{"id":"dub","modes":["connect"]}]}');
+  assert.match(JSON.stringify(docs('manual', referrals).cookies), /Dub Partners/);
+});
+
 test('refund terms follow the pricing models; the cookie policy lists only tools in use', () => {
   assert.ok(pricingModels(plans).has('flat'));
   const contract = {

@@ -71,6 +71,8 @@ A page lists a processor when:
   `pnpm run infra` answers, no secrets) is one of its `modes` (any mode but `skip` for a tool
   without `env`). PostHog, for example, is listed for the worker's AI events when `analytics` is
   connected even if the web has no PostHog key. Without an answers file only `core` counts.
+  Stripe with keys set by hand while setup skips billing is listed with
+  `SITE_STRIPE_CONFIGURED=1` in the site build.
 
 The refund policy has a section per pricing model in `config/plans.json` (subscriptions, usage,
 prepaid credits, contracts; docs/billing.md), plus the consumer withdrawal note unless `b2bOnly`.

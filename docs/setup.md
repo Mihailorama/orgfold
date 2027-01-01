@@ -83,7 +83,8 @@ Setup asks only for the base. Add other components later from Stack or with
    `internal` for an intranet that trusts Caddy's local CA.
 5. Postgres and S3 (install on the server or connect yours). Connect mail now or choose
    **Do it later** and use the one-time owner setup link. With Postgres on the server, you can
-   also connect [off-site backups](backups.md#connect-a-bucket-in-setup). Enter secrets in hidden fields.
+   also connect [off-site backups](backups.md#connect-a-bucket-in-setup). Billing is optional
+   with either database choice. Enter secrets in hidden fields.
 6. For a new interactive setup, the default is to build API, worker and web images from the
    checkout's committed Git revision on the target server (ORGFOLD-134). Commit product
    changes before setup. The installer transfers the committed source over SSH and records
@@ -104,6 +105,7 @@ on the server, **connect** one you already have, or **skip** it.
 | S3        | SeaweedFS (`s3` profile), `s3.<domain>` | endpoint, bucket, keys (AWS, R2, ...)                   | -                            |
 | SMTP      | -                                       | `SMTP_URL`, verified sender                             | First sign-in via setup link |
 | Backups   | -                                       | Private off-site S3 bucket for Postgres and files       | No automatic backups         |
+| Billing   | -                                       | Stripe or manual contracts                              | Skip provider setup          |
 | Analytics | Umami (`analytics`), `umami.<domain>`   | PostHog key and host                                    | off                          |
 | LLM       | -                                       | Provider API, CLI subscription or separate GPU endpoint | AI features off              |
 | Vault     | Vaultwarden (`vault`), `vault.<domain>` | Bitwarden Cloud or your Vaultwarden                     | -                            |
@@ -116,6 +118,13 @@ the hostname, HTTPS port, region, bucket name, addressing style and two access k
 no manually configured overlay, setup warns and deploys with `--skip-backup`. For managed
 Postgres, configure recovery with your database provider.
 [ORGFOLD-86 · Off-site backups](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/)
+
+For **billing**, leave **Skip billing** selected to decide later. Run
+`pnpm run infra -- add billing` to change it. Choose **Connect billing** and then **Stripe**
+or **Manual only**. Stripe setup shows the webhook URL before asking for the key and signing
+secret, then repeats the URL on the deployment receipt. Manual contracts need neither secret.
+See [billing setup](billing.md#setup-per-contour) for webhook events and unattended setup.
+[🟡 P1 · ORGFOLD-167 · Billing in setup](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-167/)
 
 For managed **application S3**, enter the complete endpoint, including any path prefix, for example
 `https://storage.example.com/storage/v1/s3`. Enter the complete browser upload endpoint too.
@@ -278,7 +287,8 @@ or resolve a conflict with Caddy on 80 or 443. See [server installation defaults
 7. **Verify**: the deploy's health probe through Caddy, then each component's check on the
    server: `python -m worker.selfcheck s3` (put/get/delete), `smtp` (one test mail to the sender
    address, only on the first run, when the SMTP settings change, or with `--mail`), `llm` (a one-token call through the AI gateway, logged in `ai_calls`), Postgres,
-   Umami and Vaultwarden health, and `pgbackrest check` for connected backups.
+   Umami and Vaultwarden health, and `pgbackrest check` for connected backups. Stripe setup
+   checks read access to prices and sends a signed test event to the local webhook route.
    `pnpm run infra -- verify` runs them again any time. The LLM
    check needs an organization (the call is billed to it): sign up, then
    `pnpm run infra -- verify --org <organization id>`.

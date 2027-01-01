@@ -27,7 +27,10 @@ function answers() {
 }
 
 export const legal = withOverride(config as LegalConfig, process.env.SITE_LEGAL_JSON);
-const used = legal.processors.filter((p) => inUse(p, catalog.components, process.env, answers()));
+const deployment = answers();
+const used = legal.processors.filter((p) =>
+  inUse(p, catalog.components, process.env, deployment, plans.contours),
+);
 const examples = exampleValues(legal, used);
 if (examples.length)
   throw new Error(

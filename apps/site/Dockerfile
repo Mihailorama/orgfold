@@ -23,6 +23,8 @@ ARG VITE_RELEASE=dev VITE_POSTHOG_KEY= VITE_POSTHOG_HOST= VITE_UMAMI_SCRIPT_URL=
     VITE_CHATWOOT_BASE_URL= VITE_CHATWOOT_WEBSITE_TOKEN= VITE_TELEGRAM_SUPPORT_BOT=
 # deploy/setup/<SITE_DEPLOY_ENV>.answers.json: installed/connected components (docs/legal.md).
 ARG SITE_DEPLOY_ENV=production
+# Payment and referral disclosures use API flag overrides and key presence only.
+ARG SITE_STRIPE_CONFIGURED= SITE_DUB_CONFIGURED= FLAGS_ON= FLAGS_OFF= POSTHOG_KEY=
 # "Book a demo" (Cal.diy / Cal.com, docs/crm.md): shown with both set and the `booking` flag on
 # (VITE_FLAGS_ON=booking; the site decides flags at build time, apps/site/src/flags.ts).
 ARG VITE_BOOKING_ORIGIN= VITE_BOOKING_LINK= VITE_FLAGS_ON= VITE_FLAGS_OFF=

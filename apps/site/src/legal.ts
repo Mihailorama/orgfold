@@ -1,9 +1,11 @@
 // Legal pages generated from config (docs/legal.md): config/legal.json for the company, versions
 // and the processor catalog; config/plans.json for the refund terms per pricing model;
 // config/components.json + the deployment's answers file + the build env for what is in use.
-// Pure functions without imports: the site renders them, scripts/check-legal.mjs (Node, type
+// Pure functions: the site renders them, scripts/check-legal.mjs (Node, type
 // stripping) checks and hashes them. TEMPLATES for a lawyer to review; they never claim
 // compliance with any law.
+
+import catalog from '../../../config/flags.json' with { type: 'json' };
 
 export const DOC_IDS = ['privacy', 'terms', 'refunds', 'cookies', 'imprint'] as const;
 export type DocId = (typeof DOC_IDS)[number];
@@ -54,7 +56,7 @@ export type LegalConfig = {
   processorsByContract?: boolean;
 };
 type Component = { id: string; tier: string };
-type Answers = { components?: Record<string, { mode?: string }> };
+type Answers = { components?: Record<string, { mode?: string; BILLING_CONTOUR?: string }> };
 type Plans = { plans: Record<string, { prices?: Record<string, unknown> }> };
 
 export type Section = {
@@ -86,14 +88,34 @@ export function inUse(
   components: Component[],
   env: Record<string, string | undefined>,
   answers?: Answers,
+  contours?: Record<string, { provider: string }>,
 ): boolean {
   if (p.env?.length && p.env.every((k) => Boolean(env[k]))) return true;
   const c = components.find((x) => x.id === p.component);
   if (!c) return false;
-  const mode = answers?.components?.[c.id]?.mode;
-  if (p.env?.length && !p.modes) return false; // browser only
-  if (!mode) return c.tier === 'core' && !p.modes;
-  return p.modes ? p.modes.includes(mode) : mode !== 'skip';
+  const { mode, BILLING_CONTOUR } = answers?.components?.[c.id] ?? {};
+  if (
+    p.id === 'stripe' &&
+    mode !== 'skip' && // a skipped component keeps its old answers
+    BILLING_CONTOUR &&
+    contours?.[BILLING_CONTOUR]?.provider === 'manual'
+  )
+    return false;
+  // Keys set by hand keep Stripe running with billing skipped in setup.
+  if (p.id === 'stripe' && (env.STRIPE_SECRET_KEY || env.SITE_STRIPE_CONFIGURED === '1'))
+    return true;
+  if (mode && p.modes?.includes(mode)) return true;
+  // Dub runs independently of billing. PostHog can enable referrals for individual admins.
+  if (p.id === 'dub') {
+    if (!env.DUB_API_KEY && env.SITE_DUB_CONFIGURED !== '1') return false;
+    const referrals = (list?: string) => list?.split(',').some((s) => s.trim() === 'referrals');
+    if (referrals(env.FLAGS_ON)) return true;
+    if (referrals(env.FLAGS_OFF)) return false;
+    const posthog = env.POSTHOG_KEY || answers?.components?.analytics?.mode === 'connect';
+    return Boolean(posthog) || catalog.flags.referrals.default;
+  }
+  if (p.env?.length || p.modes) return false;
+  return mode ? mode !== 'skip' : c.tier === 'core';
 }
 
 /** The text a lock hash covers: everything but the generated lists of tools in use. */

@@ -53,6 +53,13 @@ jobs:
       VITE_BOOKING_ORIGIN: ${{ vars.VITE_BOOKING_ORIGIN }}
       VITE_BOOKING_LINK: ${{ vars.VITE_BOOKING_LINK }}
       SITE_DEPLOY_ENV: ${{ vars.SITE_DEPLOY_ENV || 'production' }}
+      # Mirror the API flag overrides and set SITE_DUB_CONFIGURED=1 when Dub has a key,
+      # SITE_STRIPE_CONFIGURED=1 when Stripe keys are set by hand with billing skipped in setup.
+      SITE_STRIPE_CONFIGURED: ${{ vars.SITE_STRIPE_CONFIGURED }}
+      SITE_DUB_CONFIGURED: ${{ vars.SITE_DUB_CONFIGURED }}
+      FLAGS_ON: ${{ vars.FLAGS_ON }}
+      FLAGS_OFF: ${{ vars.FLAGS_OFF }}
+      POSTHOG_KEY: ${{ vars.POSTHOG_KEY && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
