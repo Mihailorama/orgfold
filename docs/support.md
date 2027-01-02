@@ -17,7 +17,7 @@ Help menu (web) ─┐
 email inbox ─────┼─> Chatwoot conversation ──webhook──> POST /api/hooks/chatwoot
 Telegram bot ────┘                                       (signature checked)
                                                          └─> Temporal SupportTriageWorkflow
-                                                             (id support-triage-<acct>-<conv>)
+                                                             (id support-triage-<acct>-<conv>[-<desk>])
 worker: read messages from Chatwoot -> classify (LLM gateway, audited) ->
   bug / feature_request: search open tracker items -> duplicate? "+1 user" comment : new item
   question: draft answer;  billing: hand to a human;  spam: flag
@@ -27,17 +27,89 @@ tracker item closed or released ──webhook──> POST /api/hooks/{plane,gith
   -> private note in every linked conversation (+ optional customer message)
 ```
 
-| Piece                  | Where                                                          |
-| ---------------------- | -------------------------------------------------------------- |
-| Help menu + widget     | `apps/web/src/lib/support.ts`, `HelpMenu` in `pages/shell.tsx` |
-| Widget identity (HMAC) | `GET /api/support/identity` (`apps/api/src/routes/support.ts`) |
-| Webhook receivers      | `POST /api/hooks/chatwoot`, `/plane`, `/github` (same file)    |
-| Triage + return path   | `services/worker-py/worker/support.py`, `workflows.py`         |
-| Tracker (one client)   | `services/worker-py/worker/tracker.py`                         |
-| Prompts (versioned)    | `prompts/support.triage/system.v1.md`, `duplicate.v1.md`       |
-| Containers             | `docker compose --profile support` (`docker-compose.yml`)      |
+| Piece                  | Where                                                             |
+| ---------------------- | ----------------------------------------------------------------- |
+| Help menu + widget     | `apps/web/src/lib/support.ts`, `HelpMenu` in `pages/shell.tsx`    |
+| Widget identity (HMAC) | `GET /api/support/identity` (`apps/api/src/routes/support.ts`)    |
+| Webhook receivers      | `POST /api/hooks/chatwoot`, `/plane`, `/github` (same file)       |
+| Triage + return path   | `services/worker-py/worker/support.py`, `workflows.py`            |
+| Tracker (one client)   | `services/worker-py/worker/tracker.py`                            |
+| Prompts (versioned)    | `prompts/support.triage/system.v1.md`, `duplicate.v1.md`          |
+| Containers             | `support` profile in `compose.prod.yaml` and `docker-compose.yml` |
 
-## Run it
+## Production setup
+
+Choose **Service desk (Chatwoot)** in [setup](setup.md) or run `pnpm run infra -- add support`.
+Skip is the default. [🟡 P1 · ORGFOLD-166 · Service desk setup](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-166/)
+
+**Install** needs the stack's Postgres and DNS for `support.<domain>`. Setup generates the
+database password and Rails secret in the SOPS env. Preserve that file and the age key
+separately. Setup keeps the Rails key across disable and re-enable. The first install can
+restart Postgres to add pgvector. Deploy builds the `postgres` target of
+`infra/backup/Dockerfile` on the server when the backup overlay is absent. The backup image
+already has pgvector. Both use the existing Postgres 17 data volume.
+
+The `chatwoot-db` and `chatwoot-prepare` jobs create the role, database and extensions and
+apply migrations before Rails and Sidekiq start. They share Redis database 2 and the stack's
+S3 credentials. The `chatwoot-storage` job ensures the bucket exists and tests writing,
+reading and deleting a temporary object. For managed S3, create a private bucket first and grant the stack access.
+Use `CHATWOOT_STORAGE_BUCKET` in the encrypted env to override `chatwoot`. The backup overlay
+includes this bucket by default. Include it yourself if you override `BACKUP_APP_BUCKETS`.
+Set `CHATWOOT_SMTP_ADDRESS`, `CHATWOOT_SMTP_PORT`, `CHATWOOT_SMTP_USERNAME` and
+`CHATWOOT_SMTP_PASSWORD` for invitations and outbound mail. The sender defaults to `MAIL_FROM`.
+
+**App on a private address** (an intranet, or `internal` certificates): Chatwoot refuses to call
+private addresses, so triage and CRM sync would stay silent. Set
+`CHATWOOT_ALLOW_PRIVATE_NETWORK=true` in the encrypted env, deploy, and use
+`http://api:3000/api/hooks/chatwoot` as the webhook URL below. Desk administrators can then point
+webhooks at any address on that network, so leave it off when the app has a public address.
+
+**Create the first administrator over SSH.** Caddy blocks the public
+[installation routes](https://github.com/chatwoot/chatwoot/blob/v4.19.1/config/routes.rb)
+so only someone with server access can claim the desk. On your computer, substitute the
+deployment host and path and keep the tunnel open during onboarding.
+
+```sh
+desk_ip=$(ssh deploy@app.example.com 'cd /opt/app && docker compose exec -T chatwoot hostname -i')
+ssh -N -L "127.0.0.1:3300:$desk_ip:3000" deploy@app.example.com
+```
+
+Open `http://127.0.0.1:3300/installation/onboarding`, create the first account, then close
+the tunnel. Sign in at `https://support.<domain>` with Chatwoot's own login
+([CE has no staff SSO](sso.md)). The worker uses `http://chatwoot:3000` internally and
+`CHATWOOT_PUBLIC_URL` for links in tracker items.
+
+**Connect** an existing desk by creating the webhook and agent below first. Enter the HTTPS
+origin and supply the agent token and webhook secret at the hidden prompts. This works with
+managed Postgres too. Setup uses that origin for API calls and links, and deploys no local
+Chatwoot containers or Caddy site. Changing the origin requires fresh credentials.
+
+If you edit the env file without setup, set `CHATWOOT_LEGACY_ORIGIN` to the current desk's
+origin before you switch to another desk. Desks number conversations from 1, so without it a new
+conversation with a used number is taken for a repeat and skipped. Setup records it for you.
+For the same reason give a new installation its own hostname, never the one of a desk it replaces.
+
+**Finish either mode.** The account owner creates the inbox, agent and webhook in Chatwoot.
+Use `https://<domain>/api/hooks/chatwoot` with **Message created**. For a new desk, supply
+`CHATWOOT_API_TOKEN` and `CHATWOOT_WEBHOOK_SECRET` together on the next run of
+`pnpm run infra -- --yes --secrets-stdin` as `KEY=value` lines piped from a secret manager.
+For other settings use [SOPS on stdin](secrets.md#vault-to-deploy), then re-run setup.
+Keep credentials out of answers, shell arguments and logs.
+
+For triage, set `SUPPORT_AI_ORG_ID`, `AI_SUPPORT_TRIAGE_PROVIDER` and
+`AI_SUPPORT_TRIAGE_MODEL`. Configure [tracker access](#trackers) and its [signed return
+webhook](#return-path) at `https://<domain>/api/hooks/plane` or
+`https://<domain>/api/hooks/github`. Customer notifications stay off by default.
+For the Help widget set the inbox's public `VITE_CHATWOOT_WEBSITE_TOKEN` and private
+`CHATWOOT_HMAC_TOKEN`. Setup supplies the public base URL and CSP origin. Rebuild the web
+image with the two public `VITE_` settings if you use registry images.
+
+`pnpm run infra -- verify` checks the [Chatwoot API](https://github.com/chatwoot/chatwoot/blob/v4.19.1/app/controllers/api_controller.rb)
+for healthy Postgres and Redis, and that the agent token is accepted once it is set. To test delivery, send a new bug report with an attachment
+to a test inbox, check the private triage note and tracker link, then close the linked test
+item and check that the private outcome note reaches the same conversation.
+
+## Run locally
 
 ```sh
 docker compose --profile support up -d      # chatwoot (UI :3300), chatwoot-sidekiq
@@ -72,10 +144,6 @@ docker compose --profile support up -d      # chatwoot (UI :3300), chatwoot-side
 - `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true`: Chatwoot blocks webhooks to private addresses by
   default, and the API is `http://api:3000` on the compose network. Turn it off when the API has
   a public URL.
-- Production: set `CHATWOOT_DB_PASSWORD` (its database shares the server with app data),
-  `CHATWOOT_SECRET_KEY_BASE` (`openssl rand -hex 64`), `CHATWOOT_FRONTEND_URL`
-  (its public HTTPS URL; Telegram and email need it) and the SMTP variables. Put it behind the
-  same reverse proxy as the app.
 
 **Upgrading an install that ran the earlier layout** (own `chatwoot-postgres`, files in the
 `chatwoot-storage` volume). Before updating the checkout, dump the database:
@@ -90,13 +158,14 @@ Chatwoot services), and they are not in the backup until copied to the bucket an
 
 ## Set up Chatwoot (UI, once)
 
-1. Open `http://localhost:3300`, create the admin account and the first account (sign-up is
-   otherwise off: `ENABLE_ACCOUNT_SIGNUP=false`). Invite agents under Settings -> Agents.
+1. In production, follow [first-admin setup](#production-setup) or sign in to your existing desk.
+   Locally open `http://localhost:3300` and create the first administrator and account.
+   Sign-up is otherwise off (`ENABLE_ACCOUNT_SIGNUP=false`). Invite agents under Settings -> Agents.
 2. **Website inbox** (Settings -> Inboxes -> Website): any name, your app's domain. Copy the
    **website token** to `VITE_CHATWOOT_WEBSITE_TOKEN`. Under Configuration, turn on **Enforce
    user identity validation** and copy the **HMAC token** to `CHATWOOT_HMAC_TOKEN` (API).
-3. **Webhook** (Settings -> Integrations -> Webhooks): URL `http://api:3000/api/hooks/chatwoot`
-   (or the public API URL), event **Message created** (plus **Conversation created** if the CRM
+3. **Webhook** (Settings -> Integrations -> Webhooks): URL `https://<domain>/api/hooks/chatwoot`
+   (locally `http://api:3000/api/hooks/chatwoot`), event **Message created** (plus **Conversation created** if the CRM
    sync is on: each new conversation becomes a note on the person, docs/crm.md). Copy its secret (shown in the webhook's
    edit form, or `GET /api/v1/accounts/{id}/webhooks`) to `CHATWOOT_WEBHOOK_SECRET` (API).
 4. **Bot user**: invite an agent such as `triage-bot@example.com`, add it to every inbox, sign
@@ -122,7 +191,8 @@ incoming message of a conversation, whatever the inbox).
   `CHATWOOT_SMTP_*` variables (locally they go to the stack's Mailpit, UI on :8025).
 - **Telegram**: create a bot with [@BotFather](https://t.me/BotFather), then Settings ->
   Inboxes -> Telegram and paste the bot token. Chatwoot registers the bot's webhook at
-  `CHATWOOT_FRONTEND_URL`, so it must be reachable over public HTTPS.
+  the desk's frontend URL (`CHATWOOT_PUBLIC_URL` in production, `CHATWOOT_FRONTEND_URL` in local
+  Compose), so it must be reachable over public HTTPS.
 - **API inbox**: for any other source you build later (see docs/TODO.md: social mentions).
 
 ### Web app
@@ -160,8 +230,8 @@ one in PostHog). Thumbs on AI answers and the PostHog AI-feedback survey are unc
 `<X-Chatwoot-Timestamp>.<raw body>` with the webhook secret, timestamp within 5 minutes, constant
 time compare; no secret configured = 401). A `message_created` event with `message_type:
 incoming` that is not private starts `SupportTriageWorkflow` with id
-`support-triage-<account>-<conversation>` and `REJECT_DUPLICATE`: one triage per conversation,
-later messages are no-ops. Workflow arguments are the two ids; the worker reads the text from
+`support-triage-<account>-<conversation>[-<desk>]` and `REJECT_DUPLICATE`: one triage per conversation,
+later messages are no-ops. Workflow arguments are ids. The worker reads the text from
 Chatwoot, so no message content is in Temporal's history.
 
 The worker activity (`support_triage`, 3 attempts):

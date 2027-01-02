@@ -20,6 +20,10 @@ test('ORGFOLD-98: failed acceptance restores the verified images, env, and Caddy
   executable(
     'docker',
     `case "$*" in
+  'build -q --target postgres -f infra/backup/Dockerfile.next infra/backup')
+    grep -q 'AS postgres' infra/backup/Dockerfile.next
+    test "$DEPLOY_TEST_MIGRATE" != fail-pgvector
+    echo sha256:${'d'.repeat(64)};;
   'compose ps -q --status running backup') if [ -f running-backup ]; then echo running; fi;;
   'compose build backup') grep -qx 'COMPOSE_FILE=compose.yaml:compose.backup.yaml' .env;;
   'compose up '*pushgateway' backup') echo start >> backup.log; touch running-backup;;
@@ -599,6 +603,35 @@ esac`,
     /--force-recreate --wait --wait-timeout 600 otel-collector prometheus grafana alertmanager/,
   );
 
+  // ORGFOLD-166: assemble the optional desk on the target, including rollback inputs.
+  target = join(root, 'support');
+  staffConfig = 'COMPOSE_PROFILES=db,support\nCHATWOOT_PUBLIC_URL=https://support.example.test\n';
+  run('old.example.test', 'a', ['--version', 'v1', '--skip-backup']);
+  assert.match(read('.env'), /^CHATWOOT_POSTGRES_IMAGE=sha256:d{64}$/m);
+  assert.match(
+    read('sites/support.caddy'),
+    /respond \/installation\/\* 403\s+reverse_proxy chatwoot:3000/,
+  );
+  assert.match(read('db-init.sh'), /IF NOT EXISTS vector[\s\S]*IF NOT EXISTS pg_stat_statements/);
+  const proxy = 'infra/chatwoot/storage-proxy.rb';
+  assert.equal(read(proxy), readFileSync(proxy, 'utf8'));
+  const failedBuild = deploy(
+    'old.example.test',
+    'b',
+    ['--version', 'v2', '--skip-backup'],
+    'fail-pgvector',
+  );
+  assert.notEqual(failedBuild.status, 0);
+  assert.equal(read('backup.log'), 'migrate\n');
+  staffConfig = 'COMPOSE_PROFILES=db\n';
+  run('old.example.test', 'b', ['--version', 'v2', '--skip-backup']);
+  assert.doesNotMatch(read('.env'), /CHATWOOT_POSTGRES_IMAGE/);
+  assert.throws(() => read('sites/support.caddy'), { code: 'ENOENT' });
+  rmSync(join(target, proxy));
+  run('old.example.test', 'a', ['--rollback']);
+  assert.equal(read(proxy), readFileSync(proxy, 'utf8'));
+  assert.equal(read('sites/support.caddy'), readFileSync('deploy/sites/support.caddy', 'utf8'));
+
   // ORGFOLD-86: the first connection on a populated host must back up before migrating.
   target = join(root, 'add-backups');
   staffConfig = 'COMPOSE_PROFILES=db\n';
@@ -624,7 +657,9 @@ esac`,
   assert.notEqual(firstFailure.status, 0);
   assert.match(read('backup.log'), /start\ndiff\n$/);
   target = join(root, 'fresh-backups');
+  staffConfig += 'COMPOSE_PROFILES=db,support\n';
   run('old.example.test', 'a', ['--version', 'v1']);
+  assert.doesNotMatch(read('.env'), /CHATWOOT_POSTGRES_IMAGE/);
   assert.equal(read('backup.log'), 'migrate\n');
   assert.doesNotMatch(read('deploy.log'), /backup skipped/);
 });

@@ -10,7 +10,8 @@
 # gate (oauth2-proxy: the staff sign-in gate, docs/sso.md), openhands and bolt (app builders behind
 # the gate, docs/app-builders.md), hermes (a personal agent for staff behind the gate,
 # docs/app-builders.md), allure and reportportal (test reports, docs/test-reports.md),
-# openseo (SEO research behind the gate, docs/marketing.md), docmost (team wiki, docs/wiki.md).
+# openseo (SEO research behind the gate, docs/marketing.md), docmost (team wiki, docs/wiki.md),
+# support (Chatwoot CE, docs/support.md).
 # `pnpm run infra` (docs/setup.md) writes the env file and picks the profiles for you.
 # Licenses of every image: docs/LICENSES.md.
 
@@ -182,6 +183,7 @@ services:
       VAULT_PUBLIC_URL: ${VAULT_PUBLIC_URL:-}
       UMAMI_PUBLIC_URL: ${UMAMI_PUBLIC_URL:-}
       CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-}
+      CHATWOOT_PUBLIC_URL: ${CHATWOOT_PUBLIC_URL:-}
       GATE_PUBLIC_URL: ${GATE_PUBLIC_URL:-}
       OPS_PUBLIC_URL: ${OPS_PUBLIC_URL:-}
       GRAFANA_PUBLIC_URL: ${GRAFANA_PUBLIC_URL:-}
@@ -315,6 +317,10 @@ services:
       - PASSKEY_RP_ID
       - CHATWOOT_WEBHOOK_SECRET
       - CHATWOOT_HMAC_TOKEN
+      - CHATWOOT_URL
+      - CHATWOOT_PUBLIC_URL
+      - CHATWOOT_LEGACY_ORIGIN
+      - CHATWOOT_INSTALL_ORIGINS
       - GITHUB_WEBHOOK_SECRET
       - PLANE_WEBHOOK_SECRET
       - PLANE_PROJECT_ID
@@ -417,12 +423,16 @@ services:
       - WEBHOOK_DISABLE_AFTER_FAILURES
       - WEBHOOK_RETENTION_DAYS
       # service desk triage (docs/support.md)
+      - STACK_MODES
       - CHATWOOT_URL
       - CHATWOOT_PUBLIC_URL
+      - CHATWOOT_LEGACY_ORIGIN
+      - CHATWOOT_INSTALL_ORIGINS
       - CHATWOOT_API_TOKEN
       - TRACKER
       - GITHUB_TOKEN
       - GITHUB_REPO
+      - GITHUB_API_URL
       - PLANE_API_URL
       - PLANE_APP_URL
       - PLANE_WORKSPACE
@@ -720,7 +730,8 @@ services:
   postgres:
     <<: *filesystem-init
     profiles: [db]
-    image: postgres:17-alpine
+    # Deploy selects the same Postgres 17 with pgvector for support. The backup image includes it.
+    image: ${CHATWOOT_POSTGRES_IMAGE:-postgres:17-alpine}
     logging: *logging
     mem_limit: 512m
     restart: unless-stopped
@@ -860,6 +871,105 @@ services:
       retries: 30
     depends_on:
       umami-db: { condition: service_completed_successfully }
+
+  # --- support: Chatwoot CE only (ORGFOLD-166, docs/support.md). Only the DB one-shot
+  # gets the server password. Chatwoot migrates its own database before either process starts.
+  chatwoot-db:
+    <<: *unprivileged
+    profiles: [support]
+    image: postgres:17-alpine
+    logging: *logging
+    mem_limit: 64m
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: app
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      DB_PASSWORD: ${CHATWOOT_DB_PASSWORD:-}
+      DB_NAME: chatwoot
+    entrypoint: ["/bin/sh", "/db-init.sh"]
+    volumes: ["./db-init.sh:/db-init.sh:ro"]
+    depends_on:
+      postgres: { condition: service_healthy, required: false }
+
+  # Provision and exercise the separate bucket before accepting attachments.
+  chatwoot-storage:
+    <<: *unprivileged
+    profiles: [support]
+    image: ${IMAGE_WORKER:?no release, deploy with scripts/deploy.mjs}
+    logging: *logging
+    mem_limit: 256m
+    command: ["python", "-m", "worker.selfcheck", "s3"]
+    environment:
+      - DATABASE_URL=
+      - S3_ENDPOINT
+      - S3_REGION=${S3_REGION:-us-east-1}
+      - S3_BUCKET=${CHATWOOT_STORAGE_BUCKET:-chatwoot}
+      - S3_ACCESS_KEY_ID
+      - S3_SECRET_ACCESS_KEY
+    depends_on:
+      s3: { condition: service_healthy, required: false }
+
+  chatwoot-prepare:
+    <<: &chatwoot
+      profiles: [support]
+      image: chatwoot/chatwoot:v4.19.1-ce@sha256:04895c7bd0550d9e74b45b7202787b56f7ee4e891ebbde0c429c8c32901b97cf
+      mem_limit: 1g
+      logging: *logging
+      environment:
+        RAILS_ENV: production
+        NODE_ENV: production
+        INSTALLATION_ENV: docker
+        SECRET_KEY_BASE: ${CHATWOOT_SECRET_KEY_BASE:-}
+        FRONTEND_URL: ${CHATWOOT_PUBLIC_URL:-}
+        POSTGRES_HOST: postgres
+        POSTGRES_USERNAME: chatwoot
+        POSTGRES_PASSWORD: ${CHATWOOT_DB_PASSWORD:-}
+        POSTGRES_DATABASE: chatwoot
+        REDIS_URL: redis://redis:6379/2
+        RAILS_LOG_TO_STDOUT: "true"
+        ENABLE_ACCOUNT_SIGNUP: "false" # first admin via the onboarding page, then invite agents
+        ACTIVE_STORAGE_SERVICE: s3_compatible
+        STORAGE_ENDPOINT: ${S3_ENDPOINT:-https://s3.${S3_REGION:-us-east-1}.amazonaws.com}
+        STORAGE_REGION: ${S3_REGION:-us-east-1}
+        STORAGE_BUCKET_NAME: ${CHATWOOT_STORAGE_BUCKET:-chatwoot}
+        STORAGE_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+        STORAGE_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+        STORAGE_FORCE_PATH_STYLE: "true"
+        DISABLE_TELEMETRY: "true"
+        ENABLE_PUSH_RELAY_SERVER: "false"
+        # Only for an app on a private address (docs/support.md): lets Chatwoot call it.
+        SAFE_FETCH_ALLOW_PRIVATE_NETWORK: ${CHATWOOT_ALLOW_PRIVATE_NETWORK:-false}
+        MAILER_SENDER_EMAIL: ${CHATWOOT_MAILER_SENDER:-${MAIL_FROM:-}}
+        SMTP_ADDRESS: ${CHATWOOT_SMTP_ADDRESS:-}
+        SMTP_PORT: ${CHATWOOT_SMTP_PORT:-587}
+        SMTP_ENABLE_STARTTLS_AUTO: ${CHATWOOT_SMTP_STARTTLS:-true}
+        SMTP_USERNAME: ${CHATWOOT_SMTP_USERNAME:-}
+        SMTP_PASSWORD: ${CHATWOOT_SMTP_PASSWORD:-}
+      volumes: [./infra/chatwoot/storage-proxy.rb:/app/config/initializers/storage_proxy.rb:ro]
+    depends_on:
+      chatwoot-db: { condition: service_completed_successfully }
+      chatwoot-storage: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    command: ["bundle", "exec", "rails", "db:chatwoot_prepare"]
+
+  chatwoot:
+    <<: *chatwoot
+    restart: unless-stopped
+    depends_on: { chatwoot-prepare: { condition: service_completed_successfully } }
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api >/dev/null"]
+      interval: 10s
+      start_period: 90s
+      retries: 12
+
+  chatwoot-sidekiq:
+    <<: *chatwoot
+    restart: unless-stopped
+    depends_on: { chatwoot-prepare: { condition: service_completed_successfully } }
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
 
   # --- profile crm: Twenty (AGPL-3.0 + app exception, unmodified; docs/crm.md, ADR 0026) at
   # CRM_PUBLIC_URL. Role + database `twenty` on the app's Postgres (twenty-db; the backups cover
@@ -1487,6 +1597,7 @@ services:
       - S3_BUCKET=${S3_BUCKET:-attachments}
       - AI_CONTENT_BUCKET=${AI_CONTENT_BUCKET:-ai-calls}
       - DOCMOST_S3_BUCKET=${DOCMOST_S3_BUCKET:-docmost}
+      - CHATWOOT_STORAGE_BUCKET=${CHATWOOT_STORAGE_BUCKET:-chatwoot}
       - PAPERCLIP_S3_BUCKET=${PAPERCLIP_S3_BUCKET:-paperclip}
       - PAPERCLIP_S3_ACCESS_KEY_ID
       - PAPERCLIP_S3_SECRET_ACCESS_KEY

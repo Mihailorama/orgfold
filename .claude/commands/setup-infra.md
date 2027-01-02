@@ -19,7 +19,9 @@ command the human runs next. Stop there.
    (the domain's owner decides: `app.` or the bare domain) and the Let's Encrypt e-mail (or
    `internal`), then the base components (`group: base`): Postgres and S3 install or connect, and
    mail (connect or defer). With Postgres on the server, offer an existing off-site S3 bucket
-   for backups or skip. The release is always the newest. Other components are not part of
+   for backups or skip. Offer Chatwoot (skip by default, connect an existing desk, or install
+   with on-server Postgres). For install, check `support.<domain>` and explain the first-admin
+   tunnel and webhook setup in docs/support.md. The release is always the newest. Other components are not part of
    setup: when the human wants one (a CRM, analytics, a vault), it is `pnpm run infra -- add <id>`
    after setup, with its RAM and what it turns on. Check that the domain and the subdomains the
    choices need resolve (`dig +short <name>`) and say which are missing. Save the counts as

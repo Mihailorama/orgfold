@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { aiCalls, auditLog, projects, verification, withOrg } from '@app/db';
 import {
   CreateBucketCommand,
@@ -831,6 +831,43 @@ describe('service desk (Chatwoot)', () => {
     expect(history).toContain(String(c.conversationId)); // decoded: the check can fail
     expect(history).not.toContain('customer text');
     await handle.terminate('test cleanup');
+  });
+
+  it('keeps in-flight triage on the original desk and scopes reused ids to each new desk', async () => {
+    const id = Math.floor(Math.random() * 1e9);
+    const workflow = (await temporal()).workflow;
+    const c = { accountId: 1, conversationId: id };
+    const legacy = await workflow.start('SupportTriageWorkflow', {
+      taskQueue: env.TEMPORAL_TASK_QUEUE,
+      workflowId: `support-triage-1-${id}`,
+      args: [c],
+    });
+    const original = env.CHATWOOT_PUBLIC_URL;
+    const previous = env.CHATWOOT_LEGACY_ORIGIN;
+    const started = [legacy.workflowId];
+    const send = async (url: string) => {
+      env.CHATWOOT_PUBLIC_URL = url;
+      const { action } = (await chatwoot(message(id))).json();
+      if (action === 'started') started.push(supportTriageWorkflowId(c));
+      return action;
+    };
+    try {
+      env.CHATWOOT_LEGACY_ORIGIN = undefined;
+      expect(await send('https://first.example.com')).toBe('duplicate');
+      env.CHATWOOT_LEGACY_ORIGIN = 'https://first.example.com';
+      expect(await send('https://first.example.com/')).toBe('duplicate');
+      expect(await send('https://second.example.com')).toBe('started');
+      expect(await send('https://SECOND.example.com:443/')).toBe('duplicate');
+      const deskId = createHash('sha256').update('https://second.example.com').digest('hex');
+      const scoped = workflow.getHandle(`${legacy.workflowId}-${deskId}`);
+      expect(await historyText(scoped)).toContain(`"deskId":"${deskId}"`);
+      expect(await send('https://third.example.com')).toBe('started');
+      expect(await send('https://first.example.com')).toBe('duplicate');
+    } finally {
+      env.CHATWOOT_PUBLIC_URL = original;
+      env.CHATWOOT_LEGACY_ORIGIN = previous;
+      for (const key of started) await workflow.getHandle(key).terminate('test cleanup');
+    }
   });
 
   it('starts the return path for closed GitHub issues with the support label', async () => {

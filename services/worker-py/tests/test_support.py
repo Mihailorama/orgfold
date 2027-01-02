@@ -3,6 +3,7 @@
 The gateway is real (Postgres + S3 from the compose stack), so the ai_calls audit is checked too.
 """
 
+import hashlib
 import json
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -426,13 +427,71 @@ async def test_github_close_notes_every_linked_conversation(pool: asyncpg.Pool, 
     assert "not planned" in later[-1]["content"]
 
 
+async def test_queued_triage_stays_on_its_desk(
+    pool: asyncpg.Pool, s3: S3, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Fake()
+    acts, _ = await make(pool, s3, fake, llm(BUG))
+    old = "https://old.example.com"
+    monkeypatch.setattr(settings, "CHATWOOT_LEGACY_ORIGIN", old)
+    previous = SupportConversation(1, 42, hashlib.sha256(old.encode()).hexdigest())
+    current = SupportConversation(1, 42, hashlib.sha256(CW.encode()).hexdigest())
+    assert await acts.triage(C) == "off"
+    assert await acts.triage(previous) == "off"
+    assert not fake.calls
+    assert await acts.triage(current) == "bug"
+
+
+async def test_close_ignores_links_to_the_previous_desk(pool: asyncpg.Pool, s3: S3) -> None:
+    fake = Fake()
+    acts, _ = await make(pool, s3, fake, llm(BUG), notify="close")
+    acts.chatwoot = Chatwoot(CW, "cw-token", "https://new.example.com/", fake.client())
+    assert await acts.issue_closed(SupportIssueClosed("github", "7")) == 0
+    assert fake.posted("/messages") == []
+
+
+async def test_installed_desk_keeps_earlier_links(
+    pool: asyncpg.Pool, s3: S3, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    middle = "https://middle.example.com"
+    current = "https://current.example.com"
+    other = "https://other.example.com"
+    monkeypatch.setattr(settings, "CHATWOOT_LEGACY_ORIGIN", other)
+    monkeypatch.setattr(settings, "CHATWOOT_INSTALL_ORIGINS", (CW, middle, current))
+    comments = [
+        {"body": f"{url}/app/accounts/1/conversations/{cid}"}
+        for url, cid in [(middle, 44), (current, 42), (other, 45)]
+    ]
+    fake = Fake(attrs={"gh_comments": comments})
+    acts, _ = await make(pool, s3, fake, llm(BUG), notify="release")
+    acts.chatwoot = Chatwoot("http://chatwoot:3000", "cw-token", current, fake.client())
+    assert acts.chatwoot.owns(hashlib.sha256(CW.encode()).hexdigest())
+    assert not acts.chatwoot.owns("")
+    assert await acts.issue_closed(SupportIssueClosed("github", "7")) == 3
+    assert {p for m, p, _ in fake.calls if m == "POST"} == {
+        f"/api/v1/accounts/1/conversations/{cid}/messages" for cid in (42, 43, 44)
+    }
+    assert await acts.issue_closed(SupportIssueClosed("github", "7", release="v1")) == 3
+    assert len(fake.posted("/messages")) == 9
+
+
 def test_parsing() -> None:
     t = parse_triage('Sure:\n{"category": "bug", "title": "x@example.com broke", "search": "a"}')
     assert t is not None and t.category == "bug" and "[email]" in t.title
     assert parse_triage('{"category": "rant"}') is None
     assert parse_triage("{not json}") is None
-    texts = [f"{LINK} and {LINK}", "<p>http://cw/app/accounts/2/conversations/5</p>"]
-    assert linked_conversations(texts) == [SupportConversation(1, 42), SupportConversation(2, 5)]
+    texts = [
+        f"{LINK} and {LINK}",
+        "<p>http://cw/app/accounts/2/conversations/6</p>",
+        "<p>http://CHATWOOT.test:80/app/accounts/2/conversations/5</p>",
+        f"{CW}:8080/app/accounts/1/conversations/6",
+        "https://chatwoot.test/app/accounts/1/conversations/7",
+        f"https://other.example.com/?next={CW}/app/accounts/1/conversations/8",
+    ]
+    assert linked_conversations(texts, CW) == [
+        SupportConversation(1, 42),
+        SupportConversation(2, 5),
+    ]
 
 
 async def test_workflow_runs_once_per_conversation(pool: asyncpg.Pool) -> None:

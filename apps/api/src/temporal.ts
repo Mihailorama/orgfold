@@ -66,11 +66,29 @@ export async function startProjectCreated(event: ProjectCreated) {
 
 /** Service desk (docs/support.md). Ids only: the worker reads message content from Chatwoot. */
 export type SupportConversation = { accountId: number; conversationId: number };
-export const supportTriageWorkflowId = (c: SupportConversation) =>
-  `support-triage-${c.accountId}-${c.conversationId}`;
+function deskIds(legacy: string) {
+  const current = URL.parse(env.CHATWOOT_PUBLIC_URL || env.CHATWOOT_URL || '')?.origin;
+  // A renamed install still owns the workflows started under its first origin.
+  const origin =
+    current &&
+    env.STACK_MODES?.split(',').includes('support:install') &&
+    env.CHATWOOT_INSTALL_ORIGINS.includes(current)
+      ? env.CHATWOOT_INSTALL_ORIGINS[0]
+      : current;
+  const deskId = origin && createHash('sha256').update(origin).digest('hex');
+  // Setup records the desk that owns the unscoped ids. Without that record (a manual upgrade)
+  // ids stay unscoped, so a redelivered event is still a duplicate.
+  const scoped = env.CHATWOOT_LEGACY_ORIGIN && origin !== env.CHATWOOT_LEGACY_ORIGIN;
+  return { id: deskId && scoped ? `${legacy}-${deskId}` : legacy, deskId };
+}
+const triageIds = (c: SupportConversation) =>
+  deskIds(`support-triage-${c.accountId}-${c.conversationId}`);
+export const supportTriageWorkflowId = (c: SupportConversation) => triageIds(c).id;
 /** One triage per conversation: the first incoming message starts it, later ones are no-ops. */
-export const startSupportTriage = (c: SupportConversation) =>
-  startOnce('SupportTriageWorkflow', supportTriageWorkflowId(c), c);
+export async function startSupportTriage(c: SupportConversation) {
+  const { id, deskId } = triageIds(c);
+  return startOnce('SupportTriageWorkflow', id, { ...c, deskId });
+}
 
 /** Stack console (docs/admin.md "Plan a change"). Id only: the worker reads the request from the row. */
 export type StackPlan = { planId: string };
@@ -135,6 +153,7 @@ export type CrmEvent = {
   signal?: string;
   accountId?: number;
   conversationId?: number;
+  deskId?: string;
   /** Booking: the S3 key of the webhook's booking fields, written by the API (routes/crm.ts). */
   bookingKey?: string;
   supportKey?: string;
@@ -142,11 +161,10 @@ export type CrmEvent = {
   solidtimeCompanyId?: string;
 };
 export const crmWorkflowId = (eventId: string) => `crm-${eventId}`;
-export async function crmExecutionStatus(eventId: string) {
+export const crmExecutionStatus = (eventId: string) => executionStatus(crmWorkflowId(eventId));
+async function executionStatus(workflowId: string) {
   try {
-    const { status } = await (await temporal()).workflow
-      .getHandle(crmWorkflowId(eventId))
-      .describe();
+    const { status } = await (await temporal()).workflow.getHandle(workflowId).describe();
     return status.name;
   } catch (err) {
     if (err instanceof WorkflowNotFoundError) return null;
@@ -162,13 +180,18 @@ export async function crmDeliveryStatus(eventId: string) {
 }
 export const crmEventSeen = async (eventId: string) => (await crmDeliveryStatus(eventId)) !== null;
 /** The worker writes to the CRM, or only logs without TWENTY_API_URL/KEY (dry run). */
-export const startCrmSync = (e: CrmEvent) =>
-  startOnce(
+export async function startCrmSync(e: CrmEvent) {
+  if (e.kind === 'support.conversation') {
+    const { id, deskId } = deskIds(e.eventId);
+    e = { ...e, eventId: id, deskId };
+  }
+  return startOnce(
     'CrmSyncWorkflow',
     crmWorkflowId(e.eventId),
     e,
     e.kind === 'solidtime.report' || e.kind === 'tawk.chat',
   );
+}
 
 /**
  * Contract with services/worker-py (worker/tracker.py): a redacted tracker item whose title and

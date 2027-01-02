@@ -690,12 +690,61 @@
       "id": "support",
       "title": "Service desk (Chatwoot)",
       "tier": "optional",
+      "group": "base",
+      "plan": false,
       "description": "Chatwoot service desk and tracker (docs/support.md)",
-      "modes": ["install", "connect", "skip"],
-      "available": false,
+      "modes": ["skip", "install", "connect"],
+      "requires": { "install": ["postgres:install"] },
       "install": {
-        "ramMiB": 2048
-      }
+        "profile": "support",
+        "ramMiB": 2048,
+        "site": "CHATWOOT_PUBLIC_URL",
+        "env": {
+          "CHATWOOT_PUBLIC_URL": "https://support.{domain}{httpsPort}",
+          "CHATWOOT_URL": "http://chatwoot:3000",
+          "CHATWOOT_DB_PASSWORD": "{hex:24}",
+          "CHATWOOT_SECRET_KEY_BASE": "{hex:64}"
+        },
+        "rotate": ["CHATWOOT_DB_PASSWORD"],
+        "retain": ["CHATWOOT_SECRET_KEY_BASE", "CHATWOOT_STORAGE_BUCKET"]
+      },
+      "connect": [
+        {
+          "key": "CHATWOOT_PUBLIC_URL",
+          "prompt": "Chatwoot HTTPS address",
+          "secret": false,
+          "validate": "^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$"
+        },
+        {
+          "key": "CHATWOOT_API_TOKEN",
+          "prompt": "Chatwoot agent access token",
+          "secret": true,
+          "validate": "^[^$\\s'\"\\\\]+$"
+        },
+        {
+          "key": "CHATWOOT_WEBHOOK_SECRET",
+          "prompt": "Chatwoot webhook secret",
+          "secret": true,
+          "validate": "^[^$\\s'\"\\\\]+$"
+        }
+      ],
+      "keys": [
+        "CHATWOOT_LEGACY_ORIGIN",
+        "CHATWOOT_INSTALL_ORIGINS",
+        "CHATWOOT_HMAC_TOKEN",
+        "CHATWOOT_ACCOUNT_ID",
+        "CHATWOOT_ADMIN_API_TOKEN",
+        "CHATWOOT_STORAGE_BUCKET",
+        "CHATWOOT_ALLOW_PRIVATE_NETWORK",
+        "CHATWOOT_MAILER_SENDER",
+        "CHATWOOT_SMTP_ADDRESS",
+        "CHATWOOT_SMTP_PORT",
+        "CHATWOOT_SMTP_STARTTLS",
+        "CHATWOOT_SMTP_USERNAME",
+        "CHATWOOT_SMTP_PASSWORD",
+        "VITE_CHATWOOT_WEBSITE_TOKEN"
+      ],
+      "verify": "docker compose exec -T api node --input-type=module -e 'const r=await fetch(new URL(\"/api\",process.env.CHATWOOT_URL),{redirect:\"error\",signal:AbortSignal.timeout(10000)}); const s=await r.json(); if(!r.ok || s.queue_services!==\"ok\" || s.data_services!==\"ok\") process.exit(1)' >/dev/null 2>&1 || exit 1; docker compose exec -T worker python -c 'import os,httpx2; t=os.environ.get(\"CHATWOOT_API_TOKEN\"); t and httpx2.get(os.environ[\"CHATWOOT_URL\"].rstrip(\"/\")+\"/api/v1/profile\",headers={\"api_access_token\":t},timeout=10).raise_for_status()' >/dev/null 2>&1 || { echo 'Chatwoot refused CHATWOOT_API_TOKEN'; exit 1; }"
     },
     {
       "id": "gate",

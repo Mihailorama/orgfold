@@ -161,7 +161,7 @@ const FILES = {
 };
 const head = `set -eu
 # The installed .env selects its overlays, even if the shell exports a value.
-unset COMPOSE_FILE DOCMOST_COMPANY_MAIL
+unset COMPOSE_FILE DOCMOST_COMPANY_MAIL CHATWOOT_POSTGRES_IMAGE
 mkdir -p ${q(dir)}
 cd ${q(dir)}
 `;
@@ -185,7 +185,7 @@ const snapshots = `save_config() (
   umask 077
   archive=$1
   set -- compose.yaml Caddyfile temporal-setup.sh temporal-dynamicconfig.yaml db-init.sh sites
-  for f in compose.backup.yaml infra/backup infra/otel infra/grafana ${paperclipFiles.join(' ')}; do
+  for f in compose.backup.yaml infra/backup infra/chatwoot infra/otel infra/grafana ${paperclipFiles.join(' ')}; do
     if [ -e "$f" ]; then set -- "$@" "$f"; fi
   done
   tar --exclude='*.next' -cf "$archive.next" secrets.env release.env "$@"
@@ -219,7 +219,7 @@ restore_config() (
     rm -f compose.backup.yaml
     find infra/backup -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   fi
-  for dir in infra/otel infra/grafana; do
+  for dir in infra/chatwoot infra/otel infra/grafana; do
     if [ -d "$from/$dir" ]; then
       mkdir -p "$dir"
       find "$dir" -depth -mindepth 1 -print | while IFS= read -r f; do
@@ -742,6 +742,8 @@ const monitoringDirs = [
   'infra/grafana/dashboards',
   'infra/grafana/provisioning/dashboards',
 ];
+const installsSupport = profiles.includes('support');
+if (installsSupport) FILES['infra/chatwoot/storage-proxy.rb'] = 'infra/chatwoot/storage-proxy.rb';
 if (profiles.includes('observability')) {
   for (const dir of monitoringDirs) {
     for (const name of releaseFiles(dir)) {
@@ -790,7 +792,7 @@ ${
 }
 trap 'exit 2' EXIT
 umask 022
-mkdir -p infra/backup/bin ${profiles.includes('observability') ? monitoringDirs.map(q).join(' ') : ''}
+mkdir -p infra/backup/bin ${installsSupport ? 'infra/chatwoot' : ''} ${profiles.includes('observability') ? monitoringDirs.map(q).join(' ') : ''}
 ${Object.entries(FILES)
   .map(([to, from]) =>
     put(`${to}.next`, to === 'compose.yaml' && staff ? staff.compose : releaseFile(from)),
@@ -810,6 +812,14 @@ ${images.caldiy ? `grep -q '^IMAGE_CALDIY=' release.env.next || printf '%s\\n' $
 (umask 077; cat secrets.env.next release.env.next > .env.next)
 ${staff ? 'docker compose -f compose.yaml.next --env-file .env.next config --quiet </dev/null' : ''}
 docker compose -f compose.yaml.next --env-file .env.next pull --quiet --policy missing --ignore-buildable </dev/null
+${
+  installsSupport && !env.COMPOSE_FILE?.split(':').includes('compose.backup.yaml')
+    ? `# The backup overlay already supplies pgvector. Otherwise pin the server build before activation.
+pg_image=$(docker build -q --target postgres -f infra/backup/Dockerfile.next infra/backup </dev/null)
+printf '%s\\n' "$pg_image" | grep -Eq '^sha256:[0-9a-f]{64}$'
+printf '\\nCHATWOOT_POSTGRES_IMAGE=%s\\n' "$pg_image" >> secrets.env.next`
+    : ''
+}
 if grep -q '^STAFF_AGENT_SEATS=.' secrets.env.next; then
   docker compose -f compose.yaml.next --env-file .env.next run --no-deps --pull never --rm -T --entrypoint node api --input-type=module -e ${q(staffApiContract)} </dev/null >/dev/null 2>&1 ||
     { echo "candidate API image does not enforce current staff membership" >&2; exit 2; }

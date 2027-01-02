@@ -8,6 +8,7 @@ message, SUPPORT_NOTIFY_ON_CLOSE=true|release).
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 from temporalio import activity
 
-from worker import pii, prompts
+from worker import pii, prompts, settings
 from worker.activities import ModelChoice
 from worker.ai import Gateway, Message
 from worker.tracker import GitHub, Item, Tracker, obj
@@ -35,7 +36,9 @@ CATEGORIES = ("question", "bug", "feature_request", "billing", "spam")
 # Filed categories -> tracker producer (config/tracker.json: labels, Plane state or Intake).
 FILED = {"bug": "support-bug", "feature_request": "support-feature-request"}
 # The conversation URL is the link: it survives tracker HTML sanitizers and humans can click it.
-CONVERSATION_URL = re.compile(r"/app/accounts/(\d+)/conversations/(\d+)")
+CONVERSATION_URL = re.compile(
+    r"""(?:^|[\s<>("'])(https?://[^\s/<>?#"']+)/app/accounts/(\d+)/conversations/(\d+)\b"""
+)
 # Widget context (apps/web/src/lib/support.ts) that is copied into the issue.
 CONTEXT_KEYS = ("request_kind", "org_id", "page", "replay_url", "trace_id")
 RESOLVED_MESSAGE = (
@@ -49,6 +52,7 @@ class SupportConversation:
 
     accountId: int
     conversationId: int
+    deskId: str = ""  # absent in pre-upgrade histories
 
 
 @dataclass(frozen=True)
@@ -98,8 +102,23 @@ def parse_triage(text: str) -> Triage | None:
     )
 
 
-def linked_conversations(texts: list[str]) -> list[SupportConversation]:
-    found = {(int(a), int(c)) for t in texts for a, c in CONVERSATION_URL.findall(t)}
+def desk_origins(public_url: str) -> tuple[str, ...]:
+    public = httpx2.URL(public_url)
+    origin = f"{public.scheme}://{public.netloc.decode()}"
+    installed = settings.CHATWOOT_INSTALL_ORIGINS
+    return installed if origin in installed else (origin,)
+
+
+def linked_conversations(texts: list[str], public_url: str) -> list[SupportConversation]:
+    origins = {httpx2.URL(url) for url in desk_origins(public_url)}
+    found: set[tuple[int, int]] = set()
+    for text in texts:
+        for origin, account, conversation in CONVERSATION_URL.findall(text):
+            try:
+                if httpx2.URL(origin) in origins:
+                    found.add((int(account), int(conversation)))
+            except (httpx2.InvalidURL, ValueError):
+                continue
     return [SupportConversation(a, c) for a, c in sorted(found)]
 
 
@@ -108,7 +127,15 @@ class Chatwoot:
 
     def __init__(self, url: str, token: str, public_url: str, http: httpx2.AsyncClient) -> None:
         self.url, self.public_url, self.http = url.rstrip("/"), public_url.rstrip("/"), http
+        self.origins = desk_origins(public_url)
         self.headers = {"api_access_token": token}
+
+    def owns(self, desk_id: str) -> bool:
+        if desk_id:
+            return any(hashlib.sha256(url.encode()).hexdigest() == desk_id for url in self.origins)
+        return (
+            not settings.CHATWOOT_LEGACY_ORIGIN or settings.CHATWOOT_LEGACY_ORIGIN in self.origins
+        )
 
     def link(self, c: SupportConversation) -> str:
         return f"{self.public_url}/app/accounts/{c.accountId}/conversations/{c.conversationId}"
@@ -187,6 +214,9 @@ class SupportActivities:
         if cw is None:
             log.info("dry run: CHATWOOT_URL/CHATWOOT_API_TOKEN unset, conversation %s", c)
             return "dry-run"
+        # A queued activity may be retried after setup has switched desks.
+        if not cw.owns(c.deskId):
+            return "off"
         if self.ai is None or self.model is None or not self.ai_org_id:
             log.info("support triage off (no model or SUPPORT_AI_ORG_ID), conversation %s", c)
             return "off"
@@ -290,7 +320,8 @@ class SupportActivities:
         if item is None or (not e.release and item.group == "open"):  # reopened since, or not ours
             return 0
         resolved = bool(e.release) or item.group == "completed"
-        conversations = linked_conversations(item.texts)
+        public_url = self.chatwoot.public_url if self.chatwoot else settings.CHATWOOT_PUBLIC_URL
+        conversations = linked_conversations(item.texts, public_url)
         if e.release:
             note = f"Linked issue {item.url} is live in {e.release}."
         elif resolved:

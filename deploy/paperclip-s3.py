@@ -96,7 +96,7 @@ def main() -> None:
         env.get("AI_CONTENT_BUCKET", "ai-calls"),
         env.get("DOCMOST_S3_BUCKET", "docmost"),
         "langfuse",
-        "chatwoot",
+        env.get("CHATWOOT_STORAGE_BUCKET", "chatwoot"),
     }
     if bucket in reserved:
         raise SystemExit(
