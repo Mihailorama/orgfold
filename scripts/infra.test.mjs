@@ -1408,6 +1408,19 @@ test('ORGFOLD-166: setup installs Chatwoot and keeps credentials scoped to one d
   assert.equal(support.plan, false);
   assert.equal(support.modes[0], 'skip');
   assert.equal(spawnSync('sh', ['-n', '-c', support.verify]).status, 0);
+  // A healthy desk that refuses the agent token must fail the check.
+  const verify = (tokenStatus) =>
+    spawnSync(
+      'sh',
+      [
+        '-c',
+        `docker() { case "$*" in *worker*) return ${tokenStatus};; esac; }; ${support.verify}`,
+      ],
+      { encoding: 'utf8' },
+    );
+  assert.equal(verify(0).status, 0);
+  assert.equal(verify(1).status, 1);
+  assert.match(verify(1).stdout, /CHATWOOT_API_TOKEN/);
   const a = answers();
   a.components.support = { mode: 'install' };
   assert.deepEqual(validateAnswers(a), []);

@@ -105,7 +105,7 @@ For the Help widget set the inbox's public `VITE_CHATWOOT_WEBSITE_TOKEN` and pri
 image with the two public `VITE_` settings if you use registry images.
 
 `pnpm run infra -- verify` checks the [Chatwoot API](https://github.com/chatwoot/chatwoot/blob/v4.19.1/app/controllers/api_controller.rb)
-for healthy Postgres and Redis. To test delivery, send a new bug report with an attachment
+for healthy Postgres and Redis, and that the agent token is accepted once it is set. To test delivery, send a new bug report with an attachment
 to a test inbox, check the private triage note and tracker link, then close the linked test
 item and check that the private outcome note reaches the same conversation.
 

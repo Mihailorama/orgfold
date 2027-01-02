@@ -744,7 +744,7 @@
         "CHATWOOT_SMTP_PASSWORD",
         "VITE_CHATWOOT_WEBSITE_TOKEN"
       ],
-      "verify": "docker compose exec -T api node --input-type=module -e 'const r=await fetch(new URL(\"/api\",process.env.CHATWOOT_URL),{redirect:\"error\",signal:AbortSignal.timeout(10000)}); const s=await r.json(); if(!r.ok || s.queue_services!==\"ok\" || s.data_services!==\"ok\") process.exit(1)' >/dev/null 2>&1 || exit 1"
+      "verify": "docker compose exec -T api node --input-type=module -e 'const r=await fetch(new URL(\"/api\",process.env.CHATWOOT_URL),{redirect:\"error\",signal:AbortSignal.timeout(10000)}); const s=await r.json(); if(!r.ok || s.queue_services!==\"ok\" || s.data_services!==\"ok\") process.exit(1)' >/dev/null 2>&1 || exit 1; docker compose exec -T worker python -c 'import os,httpx2; t=os.environ.get(\"CHATWOOT_API_TOKEN\"); t and httpx2.get(os.environ[\"CHATWOOT_URL\"].rstrip(\"/\")+\"/api/v1/profile\",headers={\"api_access_token\":t},timeout=10).raise_for_status()' >/dev/null 2>&1 || { echo 'Chatwoot refused CHATWOOT_API_TOKEN'; exit 1; }"
     },
     {
       "id": "gate",
