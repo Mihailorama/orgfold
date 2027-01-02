@@ -83,15 +83,15 @@ async def check_smtp(to: str | None) -> str:
 
 
 def _send_span() -> str:
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
-    from worker.errors import SafeSpanExporter
-
-    # Use the worker's actual exporter configuration without instrumenting an AI call.
+    # The worker's exporter settings, without an AI call. Setup also pipes this file into workers
+    # of older releases, so it uses only what they have.
     provider = TracerProvider(resource=Resource({"service.name": "worker"}))
-    provider.add_span_processor(SimpleSpanProcessor(SafeSpanExporter(timeout=10)))
+    provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(timeout=10)))
     try:
         with provider.get_tracer("worker").start_as_current_span("orgfold.selfcheck") as span:
             return f"{span.get_span_context().trace_id:032x}"

@@ -1173,7 +1173,7 @@
           "validate": "^sk-lf-[A-Za-z0-9_-]+$"
         }
       ],
-      "verify": "docker compose exec -T worker python -m worker.selfcheck langfuse"
+      "verify": "docker compose exec -T worker python - langfuse"
     }
   ],
   "organizationIntegrations": [

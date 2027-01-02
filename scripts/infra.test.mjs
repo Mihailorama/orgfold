@@ -554,6 +554,7 @@ case "$command" in
   *stack-plan.ts*" claim "*) echo claim >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" release "*) echo release >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
   *stack-plan.ts*" applied "*) echo applied >> "$ORGFOLD_TEST_DIR/trace"; echo '{}';;
+  *'worker python - langfuse'*) cmp -s - services/worker-py/worker/selfcheck.py;;
   *'twenty curl'*|*'solidtime curl'*) echo verify >> "$ORGFOLD_TEST_DIR/trace"; test "$ORGFOLD_TEST_VERIFY" = pass;;
   *'backup pgbackrest check'*) echo check-backup >> "$ORGFOLD_TEST_DIR/trace";;
   *'tar -'*'-C "$scratch"'*) sh -c "$command";;

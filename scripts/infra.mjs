@@ -966,8 +966,12 @@ function verify(a, env, { org, mail }) {
   }
   let failed = 0;
   for (const [id, cmd] of checks) {
-    // An approved component plan keeps its existing API image. Send the probe from this checkout.
-    const input = id === 'tawk' ? read('apps/api/src/tawk-selfcheck.ts') : undefined;
+    // A component added later keeps the running images. Send the probe from this checkout.
+    const probe = {
+      tawk: 'apps/api/src/tawk-selfcheck.ts',
+      langfuse: 'services/worker-py/worker/selfcheck.py',
+    }[id];
+    const input = probe && read(probe);
     const r = at(cmd, input);
     const last = `${r.stdout}${r.stderr}`.trim().split('\n').at(-1)?.slice(0, 160) ?? '';
     const state = r.status === 0 ? 'ok' : r.status === 3 && id !== 'smtp' ? 'skipped' : 'FAILED';
