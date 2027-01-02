@@ -473,15 +473,23 @@
     {
       "id": "llm-cli",
       "title": "AI CLI subscriptions",
-      "tier": "optional",
+      "tier": "core",
+      "plan": false,
       "description": "Vendor CLI subscriptions as an LLM endpoint (docs/llm-providers.md)",
-      "modes": ["install", "skip"],
-      "available": false,
+      "modes": ["install"],
       "install": {
         "profile": "llm-cli",
-        "ramMiB": 2048
+        "ramMiB": 2048,
+        "env": {
+          "IMAGE_LLM_CLI": "{llmCliImage}",
+          "LLM_CLI_TOKEN": "{hex:32}",
+          "LLM_CLI_HERMES_TOKEN": "{hex:32}"
+        }
       },
-      "keys": ["IMAGE_LLM_CLI", "LLM_CLI_TOKEN", "LLM_CLI_HERMES_TOKEN", "LLM_CLI_SECRETS_DIR"]
+      "keys": ["LLM_CLI_SECRETS_DIR"],
+      "verify": {
+        "install": "docker compose exec -T llm-cli node -e 'fetch(\"http://127.0.0.1:8080/healthz\",{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1))' >/dev/null 2>&1 || exit 1"
+      }
     },
     {
       "id": "linear",

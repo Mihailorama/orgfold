@@ -6,22 +6,23 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { BlockList, isIPv4 } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { companyLogoUrl } from '../config/company-logo.ts';
+import { infraCommands } from '../config/infra-commands.ts';
 // One-command infrastructure setup (docs/setup.md, ADR 0032). Components: config/components.json.
 //   pnpm run infra [-- <env>]                    questions, then bootstrap, deploy, verify
 //   pnpm run infra -- plan [<env>]               (or --dry-run) what would change; changes nothing
 //   pnpm run infra -- add <component> [<env>]    ask about one component, then apply
+//   pnpm run infra -- login llm-cli <cli> [<env>]  sign in on the server
 //   pnpm run infra -- verify [<env>] [--org <id>]  health probe + each component's check
 //   pnpm run infra -- backup [<env>]             back up Postgres and app objects
 //   pnpm run infra -- verify-backup [<env>]      restore Postgres to a scratch copy and verify
@@ -75,22 +76,16 @@ const toDotenv = (env) =>
     .map(([k, v]) => `${k}=${v}\n`)
     .join('');
 
-/**
- * Subscriptions a model can run on (llm-cli, docs/llm-providers.md): the secret that holds the
- * login and the file llm-cli reads it from (infra/llm-cli/config.json). Logins happen on this
- * machine, like any agent's setup: `claude setup-token`, `codex login --device-auth`.
- */
+// Keep existing installer-managed logins working. Interactive ones stay in the mounted directory.
 const LOGINS = {
-  claude: {
-    key: 'LLM_CLI_CLAUDE_TOKEN',
-    file: 'claude-1.token',
-    prompt: 'Paste the token claude setup-token printed',
-  },
-  codex: { key: 'LLM_CLI_CODEX_AUTH', file: 'codex-1.auth.json' },
+  claude: { key: 'LLM_CLI_CLAUDE_TOKEN' },
+  codex: { key: 'LLM_CLI_CODEX_AUTH' },
+  gemini: {},
 };
 const PROVIDER_LABEL = {
   claude_cli: 'Claude CLI subscription (text and structured replies)',
   codex_cli: 'ChatGPT CLI subscription (text and structured replies)',
+  gemini_cli: 'Gemini CLI subscription (text and structured replies)',
   anthropic: 'Anthropic API key',
   openai: 'OpenAI API key',
   gemini: 'Google Gemini API key',
@@ -99,7 +94,7 @@ const PROVIDER_LABEL = {
 /** Files the llm-cli image is built from, on the server: it holds vendor CLIs, never published. */
 const LLM_CLI_FILES = [
   'services/llm-cli/Dockerfile',
-  ...readdirSync(join(ROOT, 'services/llm-cli/src')).map((f) => `services/llm-cli/src/${f}`),
+  ...['cli', 'login', 'main', 'pool', 'server'].map((f) => `services/llm-cli/src/${f}.ts`),
   'infra/llm-cli/config.json',
 ];
 const sourceLlmCliPaths = [
@@ -129,7 +124,11 @@ function choices(key, ca) {
   if (key === 'AI_CONTOUR') return Object.keys(models.contours);
   const rows = (models.contours[ca.AI_CONTOUR] ?? []).filter((r) => {
     const p = models.providers[r.provider];
-    return r.purposes.includes('project.summary') && p && (p.kind !== 'cli' || p.cli in LOGINS);
+    return (
+      r.purposes.includes('project.summary') &&
+      p &&
+      (p.kind !== 'cli' || Object.hasOwn(LOGINS, p.cli))
+    );
   });
   if (key === 'AI_PROJECT_SUMMARY_PROVIDER') return [...new Set(rows.map((r) => r.provider))];
   if (key === 'AI_PROJECT_SUMMARY_MODEL')
@@ -145,9 +144,7 @@ export function expandField(f, ca) {
   const p = models.providers[id] ?? {};
   if (p.kind === 'cli') {
     const l = LOGINS[p.cli];
-    return l
-      ? [{ key: l.key, prompt: l.prompt ?? `${p.cli} login`, secret: true, login: p.cli }]
-      : [];
+    return l?.key ? [{ key: l.key, secret: true, login: p.cli }] : [];
   }
   const env = id.toUpperCase();
   return [
@@ -173,6 +170,9 @@ export function* connectionFields(c, ca) {
 const fields = (c, ca) => connectionFields(c, ca ?? {});
 
 export function validateAnswers(a) {
+  // ORGFOLD-87: older answers could explicitly skip the now mandatory bridge.
+  const bridge = a.components?.['llm-cli'];
+  if (bridge?.mode === 'skip') bridge.mode = 'install';
   const errors = [];
   const need = (ok, msg) => ok || errors.push(msg);
   const name = /^[a-z_][a-z0-9_-]*$/;
@@ -300,6 +300,7 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     domain: a.domain,
     project: a.project,
     repo: a.images.repo,
+    llmCliImage: llmCliTag(a.project, source),
     tls: a.tls,
   };
   const env = {};
@@ -378,6 +379,7 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
         }
         v = parsed ? parsed.origin : '';
       }
+      if (f.login && v === undefined) continue;
       if (v === undefined) missing.push(f.key);
       else if (
         f.validate &&
@@ -390,7 +392,7 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   // A model set here (`add llm`, --yes) also runs the stack console's agent, when the registry
   // allows it there. Usually the operator connects it in the console instead (docs/admin.md).
   owned.add('AI_STACK_PLAN_PROVIDER').add('AI_STACK_PLAN_MODEL');
-  for (const l of Object.values(LOGINS)) owned.add(l.key);
+  for (const l of Object.values(LOGINS)) if (l.key) owned.add(l.key);
   const llm = a.components?.llm ?? {};
   if (modeOf(a, byId.llm) === 'connect') {
     const [provider, model] = [llm.AI_PROJECT_SUMMARY_PROVIDER, llm.AI_PROJECT_SUMMARY_MODEL];
@@ -402,19 +404,9 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
       env.AI_STACK_PLAN_MODEL = model;
     }
   }
-  // llm-cli always runs: the console's first step signs in to a Claude or ChatGPT subscription
-  // there (its image holds vendor CLIs, so it is built on the server, never published).
-  profiles.push('llm-cli');
-  generated.push('LLM_CLI_TOKEN');
-  owned.add('LLM_CLI_TOKEN');
-  const formerHermesAdminKey = !current.LLM_CLI_HERMES_TOKEN;
-  const keepToken =
-    current.LLM_CLI_TOKEN && !rotate.includes('LLM_CLI_TOKEN') && !formerHermesAdminKey;
-  env.LLM_CLI_TOKEN = keepToken ? current.LLM_CLI_TOKEN : randomBytes(32).toString('hex');
-  generated.push('LLM_CLI_HERMES_TOKEN');
-  owned.add('LLM_CLI_HERMES_TOKEN');
-  env.LLM_CLI_HERMES_TOKEN = current.LLM_CLI_HERMES_TOKEN || randomBytes(32).toString('hex');
-  env.IMAGE_LLM_CLI = llmCliTag(a.project, source);
+  // Before the inference-only token, Hermes had the admin token. Retire that old token once.
+  if (current.LLM_CLI_TOKEN && !current.LLM_CLI_HERMES_TOKEN)
+    env.LLM_CLI_TOKEN = randomBytes(32).toString('hex');
   // The worker refuses every model without a contour; the console's choice needs one too.
   env.AI_CONTOUR ||= Object.keys(models.contours)[0];
   // The operator console's admins (docs/admin.md), asked at setup.
@@ -502,7 +494,7 @@ const ramOf = (a) =>
   catalog.reduce(
     (sum, c) => sum + (runsLocally(c, modeOf(a, c)) ? (c.install?.ramMiB ?? 0) : 0),
     0,
-  ) + byId['llm-cli'].install.ramMiB; // always on: subscription sign-ins (render)
+  );
 
 function configuredStaffSeats(env) {
   if (!env.STAFF_AGENT_DOMAIN || !env.STAFF_AGENT_SEATS) return 0;
@@ -622,7 +614,6 @@ export function installationReview({ a, current, next, serverMiB, serverVcpus, d
     '',
     updating ? 'Will run on this server' : 'Will be installed on this server',
     ...installed.map((title) => `  • ${title}`),
-    '  • Tools for connecting AI subscriptions later',
     ...(connected.length
       ? ['', 'Will use your existing services', ...connected.map((title) => `  • ${title}`)]
       : []),
@@ -651,12 +642,25 @@ export function installationReview({ a, current, next, serverMiB, serverVcpus, d
 // --- side effects: sops, ssh, dns -------------------------------------------------------------
 
 const sshArgs = () => (process.env.DEPLOY_SSH_CONFIG ? ['-F', process.env.DEPLOY_SSH_CONFIG] : []);
-function ssh(dest, command, { input, capture = false, timeout = 10 } = {}) {
+function ssh(dest, command, { input, capture = false, timeout = 10, tty = false } = {}) {
   const out = capture ? 'pipe' : 'inherit';
   return spawnSync(
     'ssh',
-    [...sshArgs(), '-o', 'BatchMode=yes', '-o', `ConnectTimeout=${timeout}`, dest, command],
-    { input, encoding: 'utf8', stdio: [input === undefined ? 'ignore' : 'pipe', out, out] },
+    [
+      ...sshArgs(),
+      ...(tty ? ['-t'] : []),
+      '-o',
+      'BatchMode=yes',
+      '-o',
+      `ConnectTimeout=${timeout}`,
+      dest,
+      command,
+    ],
+    {
+      input,
+      encoding: 'utf8',
+      stdio: tty ? 'inherit' : [input === undefined ? 'ignore' : 'pipe', out, out],
+    },
   );
 }
 
@@ -872,36 +876,23 @@ function llmCli(env, source) {
   }
 }
 
-/** A subscription login on this machine, as each vendor's CLI does it (pinned like the image). */
-function login(cli) {
-  const version = (arg) =>
-    new RegExp(`ARG ${arg}=(\\S+)`).exec(read('services/llm-cli/Dockerfile'))?.[1];
-  const run = (bin, pkg, args, env) => {
-    const local = spawnSync(bin, ['--version'], { stdio: 'ignore' }).status === 0;
-    const [cmd, argv] = local ? [bin, args] : ['npx', ['-y', pkg, ...args]];
-    return spawnSync(cmd, argv, { stdio: 'inherit', env: { ...process.env, ...env } }).status;
-  };
-  if (cli === 'claude') {
-    console.log('Claude opens a sign-in page, then prints a token. Copy it, paste it below.');
-    run('claude', `@anthropic-ai/claude-code@${version('CLAUDE_CODE_VERSION')}`, ['setup-token']);
-    return undefined; // the token is pasted at the prompt that follows
-  }
-  // Codex: a device-code sign-in into a throwaway CODEX_HOME, so your own login is untouched.
-  const home = mkdtempSync(join(tmpdir(), 'codex-login-'));
-  try {
-    const status = run(
-      'codex',
-      `@openai/codex@${version('CODEX_VERSION')}`,
-      ['login', '--device-auth'],
-      {
-        CODEX_HOME: home,
-      },
-    );
-    if (status !== 0 || !existsSync(join(home, 'auth.json'))) die('codex login did not finish');
-    return readFileSync(join(home, 'auth.json')).toString('base64');
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+// ORGFOLD-87: only the operator's terminal sees vendor prompts. Serialize with deploy and rollback.
+const loginUsage = 'pnpm run infra -- login llm-cli <claude|codex|gemini> [environment]';
+function login(env, cli) {
+  if (!env.DEPLOY_HOST || !env.DEPLOY_PATH || !env.COMPOSE_PROFILES?.split(',').includes('llm-cli'))
+    die('run pnpm run infra -- add llm-cli first');
+  // The bridge is healthy even when it skipped a login it could not read.
+  const loaded =
+    "fetch('http://127.0.0.1:8080/healthz').then((r) => r.json()).then((h) => process.exit(h.clis.includes(process.argv[1]) ? 0 : 1), () => process.exit(1))";
+  // An attempt ID means startup finished. Allow login to recover failed verification.
+  const remote = `cd ${q(env.DEPLOY_PATH)} &&
+    exec 9>.deploy.lock && flock -n 9 &&
+    (test ! -f release.pending || grep -Exq '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' release.pending) &&
+    docker compose exec llm-cli node src/login.ts ${q(cli)} &&
+    docker compose up -d --no-deps --force-recreate --pull never --wait llm-cli >/dev/null 2>&1 &&
+    docker compose exec -T llm-cli node -e ${q(loaded)} ${q(cli)} >/dev/null 2>&1`;
+  if (ssh(env.DEPLOY_HOST, remote, { tty: true }).status !== 0)
+    die('llm-cli login or restart failed');
 }
 
 function verify(a, env, { org, mail }) {
@@ -929,7 +920,10 @@ function verify(a, env, { org, mail }) {
     // An approved component plan keeps its existing API image. Send the probe from this checkout.
     const input = id === 'tawk' ? read('apps/api/src/tawk-selfcheck.ts') : undefined;
     const r = at(cmd, input);
-    const last = `${r.stdout}${r.stderr}`.trim().split('\n').at(-1)?.slice(0, 160) ?? '';
+    const last =
+      id === 'llm-cli'
+        ? ''
+        : (`${r.stdout}${r.stderr}`.trim().split('\n').at(-1)?.slice(0, 160) ?? '');
     const state = r.status === 0 ? 'ok' : r.status === 3 && id !== 'smtp' ? 'skipped' : 'FAILED';
     if (state === 'FAILED') failed++;
     console.log(
@@ -1006,6 +1000,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
     if (ca.mode !== 'connect') return;
     if (only && c.offers?.length) p.log.info(offersText(c.offers));
     for (const f of connectionFields(c, ca)) {
+      if (f.login) continue;
       if (!f.secret) {
         const list = choices(f.key, ca);
         const label = (value) => ({ value, label: PROVIDER_LABEL[value] ?? value });
@@ -1033,9 +1028,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
           (c.id === 'dbhub' && !sameDbhubInstance(ca.mode, ca.DBHUB_URL, current)) ||
           !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))
       ) {
-        secrets[f.key] =
-          (f.login && login(f.login)) ??
-          ok(await p.password({ message: f.prompt, validate: check(f.validate) }));
+        secrets[f.key] = ok(await p.password({ message: f.prompt, validate: check(f.validate) }));
       }
     }
   };
@@ -1174,9 +1167,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
  */
 export function command(words) {
   const rest = [...words];
-  const i = rest.findIndex((w) =>
-    ['plan', 'add', 'verify', 'apply', 'init-wiki', 'backup', 'verify-backup'].includes(w),
-  );
+  const i = rest.findIndex((w) => infraCommands.includes(w));
   const cmd = i < 0 ? 'setup' : rest.splice(i, 1)[0];
   const only = cmd === 'add' ? rest.splice(i, 1)[0] : undefined;
   const planId = cmd === 'apply' ? rest.splice(i, 1)[0] : undefined;
@@ -1326,6 +1317,21 @@ async function main() {
     argv.filter((x, i) => !x.startsWith('--') && !VALUED.includes(argv[i - 1])),
   );
   const dry = cmd === 'plan' || argv.includes('--dry-run');
+  if (cmd === 'login') {
+    const [component, cli, name = 'production'] = words;
+    if (
+      component !== 'llm-cli' ||
+      !Object.hasOwn(LOGINS, cli) ||
+      words.length > 3 ||
+      argv.length !== words.length + 1 ||
+      !/^[a-z0-9][a-z0-9-]*$/.test(name)
+    )
+      die(`usage: ${loginUsage}`);
+    if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY)
+      die('llm-cli login requires an interactive terminal');
+    preflight(false);
+    return login(decrypt(process.env.DEPLOY_ENV_FILE ?? `deploy/env/${name}.enc.env`), cli);
+  }
   const envName = words[0] ?? 'production';
   if (cmd === 'backup' || cmd === 'verify-backup') {
     if (dry) die(`${cmd} cannot be run with --dry-run`);
@@ -1467,6 +1473,8 @@ async function main() {
     }
     if (fixed.linear) keys.add('TRACKER');
     const oldModes = modesOf(current.STACK_MODES);
+    // Older releases already installed this profile without recording it in STACK_MODES.
+    if (current.COMPOSE_PROFILES?.split(',').includes('llm-cli')) oldModes['llm-cli'] ??= 'install';
     const newModes = modesOf(out.env.STACK_MODES);
     const modeChanged = catalog.some(
       (c) => !fixed[c.id] && (oldModes[c.id] ?? 'skip') !== (newModes[c.id] ?? 'skip'),
@@ -1616,6 +1624,12 @@ async function main() {
     if (staging && !keepCandidate) rmSync(staging, { recursive: true, force: true });
   }
   console.log(`\n${summary(a, out.env, release)}`);
+  const subscription = models.providers[out.env.AI_PROJECT_SUMMARY_PROVIDER]?.kind === 'cli';
+  if (
+    interactive &&
+    (!current.DEPLOY_HOST || only === 'llm-cli' || (only === 'llm' && subscription))
+  )
+    console.log(loginUsage);
   if (interactive && cmd === 'setup' && modeOf(a, byId.smtp) === 'skip') {
     // The link is a credential. Print it only to the interactive operator's terminal.
     if (process.stdout.isTTY) {

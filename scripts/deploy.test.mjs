@@ -63,21 +63,13 @@ case "$1 $2" in
         *:/s|*:/s:ro) location=$(printf '%s' "$arg" | sed 's|:/s.*$||');;
         *:/r|*:/r:ro) recovery=$(printf '%s' "$arg" | sed 's|:/r.*$||');;
         claude-1.token|codex-1.auth.json) name="$arg";;
-        claude-1.token.*|codex-1.auth.json.*) checkpoint="$arg";;
-        *'mktemp -d /r/'*) snapshot=1;;
-        *'rm -f'*) remove=1;;
       esac
     done
-    if [ "\${snapshot:-}" = 1 ]; then
-      rm -rf "$recovery/$checkpoint"
-      mkdir "$recovery/$checkpoint"
-      if [ -f "$location/$name" ]; then cp -p "$location/$name" "$recovery/$checkpoint/login"; fi
-    elif [ "\${remove:-}" = 1 ]; then
-      if [ -f "$recovery/$checkpoint/login" ]; then
-        cp -p "$recovery/$checkpoint/login" "$location/$name"
-      else
-        rm -f "$location/$name"
-      fi
+    if [ -n "\${recovery:-}" ]; then
+      while [ "$1" != -c ]; do shift; done
+      body=$(printf '%s' "$2" | sed "s|/s/|$location/|g;s|/r/|$recovery/|g")
+      shift 2
+      exec sh -c "$body" "$@"
     elif [ "$write" = -i ]; then
       if [ "$DEPLOY_TEST_MIGRATE" = fail-login ]; then exit 5; fi
       cat > "$location/$name"
@@ -237,7 +229,21 @@ esac`,
   assert.equal(read(login), 'refreshed-in-console');
   assert.equal(read('running-login'), 'refreshed-in-console');
 
+  // ORGFOLD-87: an SSH login supersedes both the import and its older console checkpoint.
+  writeFileSync(join(target, login), 'signed-in-over-ssh');
+  writeFileSync(join(target, `${login}.ssh`), String(statSync(join(target, login)).ino));
+  run('new.example.test', 'b', ['--version', 'v3', '--skip-backup']);
+  assert.equal(read(login), 'signed-in-over-ssh');
+  // It keeps that ownership through a rollback, so a later token refresh is not lost.
+  deploy('old.example.test', 'a', ['--version', 'v4', '--skip-backup'], 'interrupt-login');
+  assert.equal(read(login), 'fixture-old.example.test');
+  run('new.example.test', 'b', ['--rollback']);
+  assert.equal(read(login), 'signed-in-over-ssh');
+  writeFileSync(join(target, login), 'refreshed-over-ssh');
   run('console.example.test', 'a', ['--version', 'v4', '--skip-backup']);
+  assert.equal(read(login), 'refreshed-over-ssh');
+  assert.equal(read('running-login'), 'refreshed-over-ssh');
+  assert.throws(() => read('llm-cli-secrets/codex-1.auth.json'), { code: 'ENOENT' });
   rmSync(join(target, '.installer-logins'), { recursive: true });
   writeFileSync(join(target, login), 'owned-by-console');
   const unmanaged = deploy(

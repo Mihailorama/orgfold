@@ -82,6 +82,6 @@ users and Ollama only for dev.
 - Serving many users through consumer subscriptions can break the vendors' terms; documented in
   docs/llm-providers.md, the mode stays on.
 - The llm-cli image contains the proprietary Claude Code CLI: CI does not publish it; operators
-  build it and keep it in a private registry.
+  build it and keep it on the target server (ORGFOLD-87).
 - `OPENAI_BASE_URL` is replaced by `OPENAI_COMPATIBLE_BASE_URL`/`_API_KEY` (provider
   `openai_compatible`), because `openai` is now the first-party OpenAI API provider.

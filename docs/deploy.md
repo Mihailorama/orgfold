@@ -50,12 +50,10 @@ included, so it waits for `caldiy`). The `CI` workflow (tsc release typecheck) r
   reads them from repository **variables** (unset = feature off). Environments that need
   different browser config need their own web build.
 - Images are linux/amd64 only.
-- The `llm-cli` image (vendor CLI subscriptions, docs/llm-providers.md) is not built here: it
-  contains the proprietary Claude Code CLI. Build it yourself
-  (`docker build -f services/llm-cli/Dockerfile -t <private registry>/llm-cli:<tag> .`), push it
-  to a private registry, and put `IMAGE_LLM_CLI=<repo>@sha256:...`, `llm-cli` in
-  `COMPOSE_PROFILES`, `LLM_CLI_TOKEN` (32+ random characters) and `LLM_CLI_SECRETS_DIR` (a
-  host directory with the login files, mode 600) in the env file.
+- The `llm-cli` image contains proprietary CLIs. [Setup](setup.md) builds it on the target
+  and sets `IMAGE_LLM_CLI` to the local tag. Never push this image to a registry. Use
+  `pnpm run infra -- add llm-cli` before deploying to a server missing that image.
+  [Interactive logins](llm-providers.md#signing-in-over-ssh) stay in the mounted directory.
 
 ## 2. Secrets: SOPS + age
 
@@ -149,6 +147,8 @@ The private `.installer-logins/` directory also retains the login file as it was
 installer credential replaced it. Rollback can restore that file even if the provider refreshed
 the login after the previous release. Stop llm-cli before replacing credentials so the old
 process cannot write its cached login back.
+It can hold a login made over SSH too. Deleting a login from the mounted directory leaves that
+copy: delete both, and revoke the login at the vendor.
 Day-to-day commands work there directly: `cd /opt/app && docker compose logs -f api`.
 
 Profiles in `COMPOSE_PROFILES`: `db` (Postgres on the box), `s3` (SeaweedFS on the box; Caddy
