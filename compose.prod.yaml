@@ -938,6 +938,8 @@ services:
         STORAGE_FORCE_PATH_STYLE: "true"
         DISABLE_TELEMETRY: "true"
         ENABLE_PUSH_RELAY_SERVER: "false"
+        # Only for an app on a private address (docs/support.md): lets Chatwoot call it.
+        SAFE_FETCH_ALLOW_PRIVATE_NETWORK: ${CHATWOOT_ALLOW_PRIVATE_NETWORK:-false}
         MAILER_SENDER_EMAIL: ${CHATWOOT_MAILER_SENDER:-${MAIL_FROM:-}}
         SMTP_ADDRESS: ${CHATWOOT_SMTP_ADDRESS:-}
         SMTP_PORT: ${CHATWOOT_SMTP_PORT:-587}

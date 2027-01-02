@@ -58,6 +58,12 @@ includes this bucket by default. Include it yourself if you override `BACKUP_APP
 Set `CHATWOOT_SMTP_ADDRESS`, `CHATWOOT_SMTP_PORT`, `CHATWOOT_SMTP_USERNAME` and
 `CHATWOOT_SMTP_PASSWORD` for invitations and outbound mail. The sender defaults to `MAIL_FROM`.
 
+**App on a private address** (an intranet, or `internal` certificates): Chatwoot refuses to call
+private addresses, so triage and CRM sync would stay silent. Set
+`CHATWOOT_ALLOW_PRIVATE_NETWORK=true` in the encrypted env, deploy, and use
+`http://api:3000/api/hooks/chatwoot` as the webhook URL below. Desk administrators can then point
+webhooks at any address on that network, so leave it off when the app has a public address.
+
 **Create the first administrator over SSH.** Caddy blocks the public
 [installation routes](https://github.com/chatwoot/chatwoot/blob/v4.19.1/config/routes.rb)
 so only someone with server access can claim the desk. On your computer, substitute the

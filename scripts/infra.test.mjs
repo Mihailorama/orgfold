@@ -1492,6 +1492,7 @@ test('ORGFOLD-166: Rails and Sidekiq share storage, signed hooks reach the API a
   const a = answers();
   a.components.support = { mode: 'install' };
   const current = {
+    CHATWOOT_ALLOW_PRIVATE_NETWORK: 'true',
     CHATWOOT_API_TOKEN: 'local-dev-agent',
     CHATWOOT_WEBHOOK_SECRET: 'local-dev-webhook',
     CHATWOOT_HMAC_TOKEN: 'local-dev-widget',
@@ -1538,6 +1539,7 @@ test('ORGFOLD-166: Rails and Sidekiq share storage, signed hooks reach the API a
     assert.equal(service.environment.POSTGRES_PASSWORD, db.environment.DB_PASSWORD);
     assert.equal(service.environment.REDIS_URL, 'redis://redis:6379/2');
     assert.equal(service.environment.STORAGE_BUCKET_NAME, 'chatwoot');
+    assert.equal(service.environment.SAFE_FETCH_ALLOW_PRIVATE_NETWORK, 'true');
     assert.equal(service.environment.STORAGE_ENDPOINT, env.S3_ENDPOINT);
     assert.equal(service.environment.STORAGE_SECRET_ACCESS_KEY, env.S3_SECRET_ACCESS_KEY);
     assert.equal(service.volumes[0].target, '/app/config/initializers/storage_proxy.rb');
