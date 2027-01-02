@@ -117,7 +117,7 @@ services/worker-py  Python, Temporal workflows + activities (AI/data work goes h
   worker/flags.py     is_enabled(): feature flags, twin of apps/api/src/flags.ts (posthog SDK)
   worker/pii.py       redact(): Presidio PII redaction; `python -m worker.pii` = API sidecar
   worker/mail.py      SMTP delivery activity for SendEmailWorkflow (smtplib, SMTP_URL)
-  worker/selfcheck.py post-deploy checks for `pnpm run infra -- verify` (s3, smtp, llm)
+  worker/selfcheck.py post-deploy checks for `pnpm run infra -- verify` (s3, smtp, llm, Langfuse)
   worker/billing.py   LLM spend limit, provider events -> subscriptions
   worker/rewards.py   RewardWorkflow activities: hold, conditions, cap, apply, reward_grants
   worker/privacy.py   data export/deletion in DB, S3 and each tool (PostHog, Langfuse, Chatwoot,

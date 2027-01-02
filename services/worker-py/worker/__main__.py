@@ -9,7 +9,6 @@ import asyncpg
 import httpx2
 from opentelemetry import metrics, trace
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
@@ -26,7 +25,7 @@ from worker.ai import Byo, Gateway, load_registry
 from worker.billing import BillingActivities, load_plans
 from worker.credits import CreditActivities, Credits, StripeCredits
 from worker.crm import CrmActivities, Twenty, load_config
-from worker.errors import ErrorInterceptor, setup_errors
+from worker.errors import ErrorInterceptor, SafeSpanExporter, setup_errors
 from worker.log import configure_logging
 from worker.mail import send_email
 from worker.mcp import McpConfig
@@ -76,7 +75,7 @@ def setup_tracing() -> Runtime | None:
     resource = Resource.create({"service.name": "worker"})
     provider = TracerProvider(resource=resource)
     if settings.OTEL_ENDPOINT or settings.OTEL_TRACES_ENDPOINT:  # the latter: e.g. Langfuse
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+        provider.add_span_processor(BatchSpanProcessor(SafeSpanExporter()))
     trace.set_tracer_provider(provider)
     if not settings.OTEL_ENDPOINT:
         return None

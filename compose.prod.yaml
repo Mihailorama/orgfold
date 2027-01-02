@@ -7,6 +7,7 @@
 # llm-cli (vendor CLI subscriptions, an image you build yourself: docs/llm-providers.md),
 # booking (Cal.diy, image built by CI from a pinned upstream commit, IMAGE_CALDIY),
 # vault (Vaultwarden, the secrets vault, docs/secrets.md), analytics (Umami, docs/product-analytics.md),
+# llmops (Langfuse tracing, docs/setup.md),
 # gate (oauth2-proxy: the staff sign-in gate, docs/sso.md), openhands and bolt (app builders behind
 # the gate, docs/app-builders.md), hermes (a personal agent for staff behind the gate,
 # docs/app-builders.md), allure and reportportal (test reports, docs/test-reports.md),
@@ -185,6 +186,7 @@ services:
       GATE_PUBLIC_URL: ${GATE_PUBLIC_URL:-}
       OPS_PUBLIC_URL: ${OPS_PUBLIC_URL:-}
       GRAFANA_PUBLIC_URL: ${GRAFANA_PUBLIC_URL:-}
+      LANGFUSE_PUBLIC_URL: ${LANGFUSE_PUBLIC_URL:-}
       OPENHANDS_PUBLIC_URL: ${OPENHANDS_PUBLIC_URL:-}
       BOLT_PUBLIC_URL: ${BOLT_PUBLIC_URL:-}
       HERMES_PUBLIC_URL: ${HERMES_PUBLIC_URL:-}
@@ -268,6 +270,8 @@ services:
       # Staff SSO into the tools (docs/sso.md): one secret + callback list per tool on this host.
       - SSO_GRAFANA_SECRET
       - SSO_GRAFANA_REDIRECT_URIS
+      - SSO_LANGFUSE_SECRET
+      - SSO_LANGFUSE_REDIRECT_URIS
       - SSO_VAULTWARDEN_SECRET
       - SSO_VAULTWARDEN_REDIRECT_URIS
       - SSO_OAUTH2_PROXY_SECRET
@@ -293,6 +297,8 @@ services:
       - STACK_MODES
       - OPS_PUBLIC_URL
       - GRAFANA_PUBLIC_URL
+      - LANGFUSE_PUBLIC_URL
+      - LANGFUSE_HOST
       - STACK_CONFIG_REVISION
       - STAFF_AGENT_SEATS
       - SSO_STAFF_AGENT_GATE_SECRET
@@ -549,7 +555,7 @@ services:
     depends_on:
       api: { condition: service_healthy }
 
-  # Rate-limit store only (ADR 0007); nothing to persist. Deliveries that ban AGPL/SSPL set
+  # Rate limits and profile queues. Keep noeviction for Langfuse. Deliveries that ban AGPL/SSPL set
   # REDIS_IMAGE=valkey/valkey:9.1-alpine (BSD-3-Clause, docs/LICENSES.md permissive twin).
   redis:
     <<: *filesystem-init
@@ -758,6 +764,136 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz >/dev/null"]
       interval: 2s
+      retries: 30
+
+  # --- profile llmops: self-hosted Langfuse (ADR 0009). Only Caddy publishes the web UI.
+  langfuse-db:
+    <<: *unprivileged
+    profiles: [llmops]
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    logging: *logging
+    mem_limit: 64m
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: app
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:-}
+      DB_NAME: langfuse
+    entrypoint: ["/bin/sh", "/db-init.sh"]
+    volumes: ["./db-init.sh:/db-init.sh:ro"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  langfuse-s3:
+    <<: *unprivileged
+    profiles: [llmops]
+    image: ${IMAGE_WORKER:?no release, deploy with scripts/deploy.mjs}
+    logging: *logging
+    mem_limit: 128m
+    # The existing S3 check creates a missing bucket and checks read/write access.
+    command: [python, -m, worker.selfcheck, s3]
+    environment:
+      DATABASE_URL: ""
+      S3_BUCKET: langfuse
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    depends_on:
+      s3: { condition: service_healthy }
+
+  clickhouse:
+    profiles: [llmops]
+    image: clickhouse/clickhouse-server:26.3.62.3@sha256:de3e47c64078aa196dae2349e048fc98ba81947f651f5c20e06e46baea8ae40a
+    user: "101:101"
+    logging: *logging
+    mem_limit: 1536m
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+    volumes:
+      - clickhousedata:/var/lib/clickhouse
+      - ./infra/langfuse/clickhouse-low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ./infra/langfuse/clickhouse-low-memory-users.xml:/etc/clickhouse-server/users.d/low-memory.xml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      retries: 30
+
+  langfuse-worker:
+    profiles: [llmops]
+    image: langfuse/langfuse-worker:4.76.0@sha256:27e8b49d619a013bca38ed9b0853456e19f5667a23e8e26e3a10d4e28485f49c
+    logging: *logging
+    mem_limit: 1024m
+    restart: unless-stopped
+    depends_on: &langfuse-deps
+      langfuse-db: { condition: service_completed_successfully }
+      langfuse-s3: { condition: service_completed_successfully }
+      clickhouse: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment: &langfuse-env
+      NODE_OPTIONS: --max-old-space-size=768
+      NEXTAUTH_URL: ${LANGFUSE_PUBLIC_URL:-}
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-}@postgres:5432/langfuse
+      SALT: ${LANGFUSE_SALT:-}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_CONNECTION_STRING: redis://redis:6379/1
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: ${S3_REGION:-us-east-1}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: ${S3_ENDPOINT:-}
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: ${S3_REGION:-us-east-1}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: ${S3_ENDPOINT:-}
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3030/api/health"]
+      interval: 10s
+      retries: 30
+
+  langfuse-web:
+    profiles: [llmops]
+    image: langfuse/langfuse:4.76.0@sha256:59abb54faacf45b63d09f4076d45683dae26a6661974d497836543d350b16575
+    logging: *logging
+    mem_limit: 1536m
+    restart: unless-stopped
+    depends_on: *langfuse-deps
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-}
+      AUTH_CUSTOM_CLIENT_ID: langfuse
+      AUTH_CUSTOM_CLIENT_SECRET: ${SSO_LANGFUSE_SECRET:-}
+      AUTH_CUSTOM_ISSUER: ${BETTER_AUTH_URL:-https://${APP_DOMAIN}}/api/auth
+      AUTH_CUSTOM_NAME: ${APP_NAME:-Orgfold}
+      AUTH_DISABLE_USERNAME_PASSWORD: "true"
+      # Only verified operators can sign in. Give them access to the project seeded at startup.
+      LANGFUSE_INIT_ORG_ID: orgfold
+      LANGFUSE_INIT_ORG_NAME: ${APP_NAME:-Orgfold}
+      LANGFUSE_DEFAULT_ORG_ID: orgfold
+      LANGFUSE_DEFAULT_ORG_ROLE: OWNER
+      LANGFUSE_INIT_PROJECT_ID: orgfold
+      LANGFUSE_INIT_PROJECT_NAME: ${APP_NAME:-Orgfold}
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+    healthcheck:
+      # Next.js binds to the container hostname, not localhost.
+      test: ["CMD-SHELL", "wget -qO- http://$${HOSTNAME}:3000/api/public/health >/dev/null"]
+      interval: 10s
       retries: 30
 
   # --- profile booking: Cal.diy (MIT) on this host (docs/crm.md "Booking", ADR 0026). The image
@@ -1884,6 +2020,7 @@ services:
     networks: [seo]
 
 volumes:
+  clickhousedata:
   grafana_data:
   dbhub_copy:
   # managed staff volumes

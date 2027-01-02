@@ -81,8 +81,8 @@
   tier S (one Debian/Ubuntu VPS) with Postgres, S3, SMTP, analytics, LLM and the vault. Still to
   do, each a separate change:
   - [ORGFOLD-86 · Remaining setup components](https://tasks.aiagentlbs.com/sg/browse/ORGFOLD-86/):
-    `infra add` for pii, booking, support (Chatwoot), billing (Stripe) and langfuse.
-    Chatwoot and Langfuse also need production Compose services for on-server installs.
+    `infra add` for pii, booking, support (Chatwoot) and billing (Stripe).
+    Chatwoot also needs production Compose services for on-server installs.
   - (SAASSTARTER-87) The llm-cli install: the image holds proprietary CLIs, so the wizard would have to build it
     on the server and walk the human through the logins; LLM is connect-only for now.
   - (SAASSTARTER-70) DNS automation (Cloudflare, Porkbun APIs) to create the A records instead of only checking them.
@@ -119,8 +119,8 @@
   like AI providers). Fix: OAuth via the SDK's client auth provider with tokens stored like the
   auth header; e2e with `VITE_FLAGS_ON=mcp-tools` on the consent build or a third dev server.
 - **Staff SSO: only Grafana runs end to end** (SAASSTARTER-97) (docs/sso.md). The app is the tools' OIDC
-  provider and Vaultwarden is wired in compose.prod.yaml, but Temporal UI, Langfuse, GlitchTip and
-  Postiz are documented settings only. oauth2-proxy is now the `gate` profile (SAASSTARTER-104) in
+  provider. Vaultwarden and Langfuse are wired in compose.prod.yaml. GlitchTip and Postiz
+  are documented settings only. oauth2-proxy is now the `gate` profile (SAASSTARTER-104) in
   front of the app builders; Prometheus, Jaeger and Mailpit are not behind it yet. Twenty, Chatwoot CE, Plane CE and Cal.diy have SSO only in paid editions
   or not at all: owner decision whether a gate in front (double login) is worth it. To do: wire
   each tool where it runs on this host, one e2e per tool like `e2e/sso.spec.ts`.

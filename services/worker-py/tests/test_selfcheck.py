@@ -10,6 +10,9 @@ from decimal import Decimal
 import asyncpg
 import httpx2
 import pytest
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace.export import SpanExportResult
 
 from tests.conftest import new_org
 from tests.test_mail import MAILPIT_URL
@@ -226,3 +229,60 @@ def test_connected_twenty_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "TWENTY_API_URL", "https://twenty.example.test")
     monkeypatch.setattr(settings, "TWENTY_API_KEY", "")
     assert selfcheck.main(["twenty"]) == 1
+
+
+@pytest.mark.parametrize("failure", ["health", "auth", "missing", None])
+def test_langfuse_requires_health_and_one_matching_span(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: str | None
+) -> None:
+    host = "https://traces.example.com"
+    monkeypatch.setattr(settings, "LANGFUSE_HOST", host)
+    monkeypatch.setattr(settings, "LANGFUSE_PUBLIC_KEY", "pk-lf-fixture")
+    monkeypatch.setattr(settings, "LANGFUSE_SECRET_KEY", "sk-lf-fixture")
+    monkeypatch.setattr(settings, "OTEL_TRACES_ENDPOINT", f"{host}/api/public/otel/v1/traces")
+    spans: list[ReadableSpan] = []
+    requests: list[httpx2.Request] = []
+
+    def export(_: OTLPSpanExporter, batch: Sequence[ReadableSpan]) -> SpanExportResult:
+        spans.extend(batch)
+        return SpanExportResult.SUCCESS
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.url.path == "/api/public/health":
+            assert "authorization" not in request.headers
+            return httpx2.Response(503 if failure == "health" else 200)
+        assert request.url.path == "/api/public/v2/observations"
+        assert request.headers["authorization"].startswith("Basic ")
+        assert request.url.params["fields"] == "core"
+        if failure == "auth":
+            return httpx2.Response(401, text="private response")
+        trace_id = request.url.params["traceId"]
+        if len(requests) == 2 or failure == "missing":
+            trace_id = "unrelated"
+        return httpx2.Response(200, json={"data": [{"traceId": trace_id}]})
+
+    async def no_wait(_: int) -> None:
+        pass
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+
+    def make_client(*, timeout: int, follow_redirects: bool) -> httpx2.AsyncClient:
+        assert timeout > 0 and not follow_redirects
+        return client
+
+    monkeypatch.setattr(httpx2, "AsyncClient", make_client)
+    monkeypatch.setattr(OTLPSpanExporter, "export", export)
+    monkeypatch.setattr("asyncio.sleep", no_wait)
+    assert selfcheck.main(["langfuse"]) == (1 if failure else 0)
+    stdout, stderr = capsys.readouterr()
+    assert "private response" not in stderr and "sk-lf-fixture" not in stdout + stderr
+    assert requests[0].url.path == "/api/public/health"
+    if failure == "health":
+        assert not spans
+    else:
+        [span] = spans
+        assert span.name == "orgfold.selfcheck" and not span.attributes and not span.events
+        assert (
+            span.context and f"{span.context.trace_id:032x}" == requests[-1].url.params["traceId"]
+        )

@@ -708,6 +708,15 @@ export const adminStackRoutes: FastifyPluginAsyncZod<{ redis: Redis }> = async (
           : [];
         if (!fields.length) throw httpError(400, 'this plan does not connect that component');
         const mine = { ...plan.connect?.[component] };
+        // Saved keys belong to the service they were entered for: a new address asks for them again.
+        const moved = fields.some(
+          (f) =>
+            /_(URL|HOST|ENDPOINT|PORT)$/.test(f.key) &&
+            !f.secret &&
+            req.body.values[f.key] !== undefined &&
+            req.body.values[f.key] !== (mine[f.key]?.value ?? f.default),
+        );
+        if (moved) for (const f of fields) if (f.secret) delete mine[f.key];
         for (const [key, v] of Object.entries(req.body.values)) {
           const f = fields.find((x) => x.key === key);
           if (!f) throw httpError(400, `unknown field ${key}`);

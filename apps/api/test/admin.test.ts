@@ -598,6 +598,11 @@ describe('stack (docs/admin.md "Stack")', () => {
       'local-dev-twenty-key',
     );
     expect(() => openSecret(cipher, `stack-plan/${plan.id}/crm/OTHER`)).toThrow();
+    // ORGFOLD-86: the key stays with its address and is never sent to another one.
+    const entered = async (url: string) =>
+      (await enter({ TWENTY_API_URL: url })).json().actions[0].fields[1].entered;
+    expect(await entered('https://crm.example.com')).toBe('…-key');
+    expect(await entered('https://other.example.com')).toBeNull();
     // crm is not added (crm:skip in STACK_MODES of .env.example): removing it plans nothing.
     const same = await post(op, '/api/admin/stack/plans', { component: 'crm', mode: 'skip' });
     expect(same.statusCode).toBe(409);

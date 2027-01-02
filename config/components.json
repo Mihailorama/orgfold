@@ -1120,12 +1120,60 @@
       "id": "langfuse",
       "title": "LLM tracing (Langfuse)",
       "tier": "optional",
-      "description": "Langfuse LLM-ops, self-hosted (ADR 0009)",
-      "modes": ["install", "connect", "skip"],
-      "available": false,
+      "description": "Trace AI calls without sending prompts or replies to Langfuse",
+      "modes": ["skip", "install", "connect"],
+      "requires": {
+        "install": ["postgres:install", "s3:install"]
+      },
       "install": {
-        "ramMiB": 4096
-      }
+        "profile": "llmops",
+        "ramMiB": 1946,
+        "site": "LANGFUSE_PUBLIC_URL",
+        "env": {
+          "LANGFUSE_PUBLIC_URL": "https://langfuse.{domain}{httpsPort}",
+          "LANGFUSE_DB_PASSWORD": "{hex:24}",
+          "LANGFUSE_CLICKHOUSE_PASSWORD": "{hex:24}",
+          "LANGFUSE_SALT": "{hex:32}",
+          "LANGFUSE_ENCRYPTION_KEY": "{hex:32}",
+          "LANGFUSE_NEXTAUTH_SECRET": "{hex:32}",
+          "SSO_LANGFUSE_SECRET": "{hex:32}",
+          "SSO_LANGFUSE_REDIRECT_URIS": "{LANGFUSE_PUBLIC_URL}/api/auth/callback/custom",
+          "LANGFUSE_INIT_PROJECT_PUBLIC_KEY": "pk-lf-{hex:16}",
+          "LANGFUSE_INIT_PROJECT_SECRET_KEY": "sk-lf-{hex:32}",
+          "LANGFUSE_HOST": "http://langfuse-web:3000",
+          "LANGFUSE_PUBLIC_KEY": "{LANGFUSE_INIT_PROJECT_PUBLIC_KEY}",
+          "LANGFUSE_SECRET_KEY": "{LANGFUSE_INIT_PROJECT_SECRET_KEY}"
+        },
+        "retain": [
+          "LANGFUSE_SALT",
+          "LANGFUSE_ENCRYPTION_KEY",
+          "LANGFUSE_INIT_PROJECT_PUBLIC_KEY",
+          "LANGFUSE_INIT_PROJECT_SECRET_KEY"
+        ],
+        "rotate": ["LANGFUSE_DB_PASSWORD", "SSO_LANGFUSE_SECRET", "LANGFUSE_NEXTAUTH_SECRET"]
+      },
+      "connectSite": "LANGFUSE_HOST",
+      "connect": [
+        {
+          "key": "LANGFUSE_HOST",
+          "prompt": "Langfuse HTTPS address, for example https://langfuse.example.com",
+          "secret": false,
+          "validate": "^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$"
+        },
+        {
+          "key": "LANGFUSE_PUBLIC_KEY",
+          "prompt": "Langfuse project public key (pk-lf-…)",
+          "secret": true,
+          "validate": "^pk-lf-[A-Za-z0-9_-]+$"
+        },
+        {
+          "key": "LANGFUSE_SECRET_KEY",
+          "prompt": "Langfuse project secret key (sk-lf-…)",
+          "secret": true,
+          "validate": "^sk-lf-[A-Za-z0-9_-]+$"
+        }
+      ],
+      "verify": "docker compose exec -T worker python - langfuse"
     }
   ],
   "organizationIntegrations": [

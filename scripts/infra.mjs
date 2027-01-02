@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -14,7 +15,7 @@ import {
 } from 'node:fs';
 import { BlockList, isIPv4 } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { companyLogoUrl } from '../config/company-logo.ts';
@@ -29,8 +30,8 @@ import { companyLogoUrl } from '../config/company-logo.ts';
 // Options: --answers <file> (default deploy/setup/<env>.answers.json; <env> default production),
 // --yes (no questions: connect secrets from INFRA_<KEY> variables, or KEY=value lines on stdin
 // with --secrets-stdin), --rotate <KEY> (repeatable: regenerate a generated secret).
-// The answers file holds choices, hosts and URLs, never a secret. Secrets go only into
-// deploy/env/<env>.enc.env (DEPLOY_ENV_FILE), piped into sops on stdin. Nothing prints a value:
+// The answers file holds choices, hosts and URLs, never a secret. The env and pending
+// install keys are encrypted through sops on stdin. Nothing prints a value:
 // Dry-run plans show key names. SSH: your ssh config and agent (DEPLOY_SSH_CONFIG: another config file).
 import {
   docmostMail,
@@ -172,7 +173,7 @@ export function* connectionFields(c, ca) {
 }
 const fields = (c, ca) => connectionFields(c, ca ?? {});
 
-export function validateAnswers(a) {
+export function validateAnswers(a, current = {}) {
   const errors = [];
   const need = (ok, msg) => ok || errors.push(msg);
   const name = /^[a-z_][a-z0-9_-]*$/;
@@ -198,8 +199,16 @@ export function validateAnswers(a) {
     a.images?.source === undefined || ['server', 'registry'].includes(a.images.source),
     'images.source: server or registry',
   );
+  const operators =
+    a.operators === undefined && a.components?.langfuse?.mode === 'install'
+      ? (current.OPERATOR_EMAILS ?? '')
+          .split(',')
+          .map((email) => email.trim())
+          .join(',')
+      : a.operators;
   need(
-    a.operators === undefined || /^[^@\s,]+@[^@\s,]+(,[^@\s,]+@[^@\s,]+)*$/.test(a.operators),
+    operators === undefined ||
+      (typeof operators === 'string' && /^[^@\s,]+@[^@\s,]+(,[^@\s,]+@[^@\s,]+)*$/.test(operators)),
     'operators: e-mail addresses, comma-separated',
   );
   need(/^\w[\w.-]*$/.test(a.images?.version ?? ''), 'images.version: a release tag, e.g. v1.0.0');
@@ -247,6 +256,9 @@ export function validateAnswers(a) {
         `${at}: the staff sign-in gate needs a publicly trusted HTTPS certificate`,
       );
     }
+    if (c.id === 'langfuse' && ca.mode === 'install') {
+      need(a.tls !== 'internal', 'Langfuse sign-in needs a publicly trusted HTTPS certificate.');
+    }
     for (const r of c.requires?.[ca.mode] ?? []) {
       const [id, mode] = r.split(':');
       need(modeOf(a, byId[id]) === mode, `${at}: ${ca.mode} needs ${id} ${mode}`);
@@ -286,6 +298,13 @@ function sameDbhubInstance(mode, url, current) {
   return Boolean(origin && origin === URL.parse(current.DBHUB_URL ?? '')?.origin);
 }
 
+function changedLangfuseHost(ca, current) {
+  return (
+    modesOf(current.STACK_MODES).langfuse !== 'connect' ||
+    ca.LANGFUSE_HOST !== current.LANGFUSE_HOST
+  );
+}
+
 function changedBackupHost(ca, current) {
   return (
     ca.BACKUP_S3_ENDPOINT !== current.BACKUP_S3_ENDPOINT ||
@@ -293,11 +312,16 @@ function changedBackupHost(ca, current) {
   );
 }
 
+/** @param {{ HTTPS_PORT?: string }} env */
+const httpsPort = (env) => env.HTTPS_PORT || '443';
+
 /** The env file for the answers. Generated secrets are kept from `current` unless rotated. */
 export function render(a, current = {}, { rotate = [], secrets = {}, previous, source } = {}) {
+  const port = httpsPort(current);
   const vars = {
     ...a.server,
     domain: a.domain,
+    httpsPort: port === '443' ? '' : `:${port}`,
     project: a.project,
     repo: a.images.repo,
     tls: a.tls,
@@ -316,6 +340,14 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     const mode = modeOf(a, c);
     // ORGFOLD-98: leave manually managed overlays alone until the operator opts in.
     if (c.id === 'backups' && mode === 'skip' && modesOf(current.STACK_MODES).backups !== 'connect')
+      continue;
+    // Keep hand-managed worker credentials until the wizard takes over.
+    if (
+      c.id === 'langfuse' &&
+      mode === 'skip' &&
+      !a.components?.langfuse &&
+      !['install', 'connect'].includes(modesOf(current.STACK_MODES).langfuse)
+    )
       continue;
     for (const k of [...Object.keys(c.install?.env ?? {}), ...(c.keys ?? [])]) owned.add(k);
     const ca = a.components?.[c.id] ?? {};
@@ -355,6 +387,7 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
     }
     const settings =
       (c.id === 'backups' && changedBackupHost(ca, current)) ||
+      (c.id === 'langfuse' && changedLangfuseHost(ca, current)) ||
       (c.id === 'solidtime' && !sameSolidtimeInstance(mode, ca.SOLIDTIME_URL, current, env)) ||
       (c.id === 'dbhub' && !sameDbhubInstance(mode, ca.DBHUB_URL, current))
         ? {}
@@ -444,6 +477,13 @@ export function render(a, current = {}, { rotate = [], secrets = {}, previous, s
   for (const key of [...solidtimeMailKeys, ...docmostMailKeys]) owned.add(key);
   // Keys no component owns (added by hand with `sops edit`) stay as they are.
   for (const [k, v] of Object.entries(current)) if (!owned.has(k)) env[k] = v;
+  // The app's public address (API, SSO issuer of every tool) carries a custom HTTPS port. An
+  // address written here follows the domain; any other one was set by hand and stays.
+  if (
+    port !== '443' &&
+    (!env.BETTER_AUTH_URL || env.BETTER_AUTH_URL === `https://${current.APP_DOMAIN}:${port}`)
+  )
+    env.BETTER_AUTH_URL = `https://${a.domain}:${port}`;
   try {
     solidtimeMail(env);
     docmostMail(env);
@@ -907,7 +947,7 @@ function login(cli) {
 function verify(a, env, { org, mail }) {
   const at = (cmd, input) =>
     ssh(env.DEPLOY_HOST, `cd ${q(env.DEPLOY_PATH)} && ${cmd}`, { capture: true, input });
-  const port = env.HTTPS_PORT ?? '443';
+  const port = httpsPort(env);
   const ca = env.CADDY_TLS === 'internal' ? '--cacert .caddy-root.crt' : '';
   const checks = [
     [
@@ -926,8 +966,12 @@ function verify(a, env, { org, mail }) {
   }
   let failed = 0;
   for (const [id, cmd] of checks) {
-    // An approved component plan keeps its existing API image. Send the probe from this checkout.
-    const input = id === 'tawk' ? read('apps/api/src/tawk-selfcheck.ts') : undefined;
+    // A component added later keeps the running images. Send the probe from this checkout.
+    const probe = {
+      tawk: 'apps/api/src/tawk-selfcheck.ts',
+      langfuse: 'services/worker-py/worker/selfcheck.py',
+    }[id];
+    const input = probe && read(probe);
     const r = at(cmd, input);
     const last = `${r.stdout}${r.stderr}`.trim().split('\n').at(-1)?.slice(0, 160) ?? '';
     const state = r.status === 0 ? 'ok' : r.status === 3 && id !== 'smtp' ? 'skipped' : 'FAILED';
@@ -1029,6 +1073,7 @@ async function ask(a, current, secrets, only, approvedPlan) {
         secrets[f.key] === undefined &&
         (!current[f.key] ||
           (c.id === 'backups' && changedBackupHost(ca, current)) ||
+          (c.id === 'langfuse' && changedLangfuseHost(ca, current)) ||
           (c.id === 'solidtime' && !sameSolidtimeInstance(ca.mode, ca.SOLIDTIME_URL, current)) ||
           (c.id === 'dbhub' && !sameDbhubInstance(ca.mode, ca.DBHUB_URL, current)) ||
           !ok(await p.confirm({ message: `Keep the current ${f.key}?` })))
@@ -1447,14 +1492,31 @@ async function main() {
     takeEntered(a, secrets, got.connect, Object.keys(fixed));
   }
   const confirm = interactive ? await ask(a, current, secrets, only, Boolean(fixed)) : undefined;
-  const errors = validateAnswers(a);
+  const errors = validateAnswers(a, current);
   if (errors.length) die(`${file}:\n  ${errors.join('\n  ')}`);
   const source =
     releaseToKeep?.INSTALLER_COMMIT ??
     (a.images.source === 'server'
       ? execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' }).trim()
       : undefined);
-  const out = render(a, current, { rotate, secrets, previous: saved, source });
+  // A rollback restores configuration, but databases may already have consumed these keys.
+  // Only recover missing generated keys for local installs, never a candidate's other settings.
+  const target = fingerprint(JSON.stringify([basename(envFile), a.server.host, a.project]));
+  const recovery = join(dirname(envFile), `.orgfold-candidate-${target}`);
+  const pending = new Map();
+  const inputs = { ...current };
+  for (const c of catalog) {
+    if (!c.install?.retain || !runsLocally(c, modeOf(a, c))) continue;
+    const keys = Object.keys(c.install.env ?? {}).filter(
+      (k) => c.install.retain.includes(k) && c.install.env[k].includes('{hex:') && !current[k],
+    );
+    if (!keys.length) continue;
+    const path = join(recovery, `${c.id}.enc.env`);
+    const prior = decrypt(path);
+    for (const key of keys) if (prior[key]) inputs[key] = prior[key];
+    pending.set(path, { keys, prior });
+  }
+  const out = render(a, inputs, { rotate, secrets, previous: saved, source });
   if (releaseToKeep) out.env.IMAGE_LLM_CLI = current.IMAGE_LLM_CLI;
   if (fixed) {
     const selected = Object.keys(fixed).map((id) => byId[id]);
@@ -1466,6 +1528,8 @@ async function main() {
       }
     }
     if (fixed.linear) keys.add('TRACKER');
+    // An upgraded server with a custom port gets the address it already answers on written down.
+    if (!current.BETTER_AUTH_URL) keys.add('BETTER_AUTH_URL');
     const oldModes = modesOf(current.STACK_MODES);
     const newModes = modesOf(out.env.STACK_MODES);
     const modeChanged = catalog.some(
@@ -1542,6 +1606,16 @@ async function main() {
       staging = mkdtempSync(join(dirname(envFile), '.orgfold-candidate-'));
       deployEnv = join(staging, 'candidate.enc.env');
       encrypt(deployEnv, out.env, envFile);
+      for (const [path, { keys, prior }] of pending) {
+        const values = Object.entries(out.env).filter(([k]) => keys.includes(k));
+        if (values.every(([k, v]) => prior[k] === v)) continue;
+        const temp = join(staging, basename(path));
+        encrypt(temp, Object.fromEntries(values), envFile);
+        mkdirSync(recovery, { recursive: true, mode: 0o700 });
+        // A concurrent first install must not overwrite the keys that won the race.
+        if (Object.keys(prior).length) renameSync(temp, path);
+        else linkSync(temp, path);
+      }
     }
     if (!planId) await bootstrap(a, out.env, interactive);
     if (!releaseToKeep && out.env.COMPOSE_PROFILES.split(',').includes('llm-cli'))
@@ -1593,6 +1667,7 @@ async function main() {
       die('could not record the verified release; inspect the target before retrying');
     if (staging) renameSync(deployEnv, envFile);
     keepCandidate = false;
+    for (const path of pending.keys()) rmSync(path, { force: true });
     if (interactive && !planId && modeOf(a, byId.vault) !== 'skip') {
       vaultPush(a, out.env, out.generated);
     }
