@@ -450,6 +450,13 @@ describe('HTTP shim', () => {
       assert.equal(old.status, 200);
       assert.equal(await readFile(codexFile, 'utf8'), '{"tokens":"new-login"}');
 
+      // The same for a second console sign-in: it replaces the file instead of rewriting it.
+      const { ino } = await stat(codexFile);
+      await call('POST', '/logins/codex');
+      for (let i = 0; i < 50 && (await stat(codexFile)).ino === ino; i++)
+        await new Promise((r) => setTimeout(r, 50));
+      assert.notEqual((await stat(codexFile)).ino, ino);
+
       assert.equal((await call('DELETE', '/logins/claude')).status, 200);
       assert.equal(existsSync(claudeFile), false);
     } finally {

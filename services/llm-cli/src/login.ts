@@ -47,7 +47,7 @@ async function login() {
     child.stdout?.pipe(process.stdout, { end: false });
     let output = '';
     child.stdout?.on('data', (chunk) => {
-      output = (output + chunk).slice(-4096);
+      output = (output + chunk).slice(-65_536);
     });
     const [status] = await once(child, 'close');
     if (status !== 0) return false;

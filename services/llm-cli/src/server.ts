@@ -8,6 +8,7 @@ import {
   mkdtemp,
   open,
   readFile,
+  rename,
   rm,
   stat,
   writeFile,
@@ -209,8 +210,11 @@ function deviceLogin(bin: string, file: string, onDone: () => Promise<void>) {
         try {
           if (code !== 0) throw new Error(`exit ${code}`);
           await mkdir(dirname(file), { recursive: true });
-          await copyFile(join(home, 'auth.json'), file);
-          await chmod(file, 0o600);
+          // A new inode, so a call still running on the old login cannot write it back (persist).
+          const staged = `${file}.next`;
+          await copyFile(join(home, 'auth.json'), staged);
+          await chmod(staged, 0o600);
+          await rename(staged, file);
           await onDone(); // served before the console sees "done"
           device.state = 'done';
         } catch (err) {
